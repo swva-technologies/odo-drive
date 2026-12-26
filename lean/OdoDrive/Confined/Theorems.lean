@@ -1,29 +1,15 @@
 -- SPDX-License-Identifier: MIT
-import OdoDrive.Promises
+import OdoDrive.Confined.Spec
 
 /-!
 # The main theorem in its general form
 
-`Driver.Promise.confined` says that a controller can touch only the memory its driver was given. A
-controller may have come to a place long ago, so a proof has to talk about everything that ever happened.
-This file does that part once, for every kind of controller.
-
-**What a driver still has to show** is in `Hardware.Rules`: which events it lets happen, which places it
-prepared for the controller, and four facts about a single moment. The controller begins only at
-prepared places, goes on only to prepared places, finds only memory of the grant there, and
-no event that the driver lets happen spoils a place that was prepared. `Rules.confined` turns that into
-the main theorem, and `Driver.confined_of_rules` into the first two promises of a driver.
-
-What a device, a cable, a card or a network says comes in as reads and loads with any value. A driver
-cannot choose them, so its rules have to allow them all, or its steps could not keep the rules.
+A driver that keeps the rules in `OdoDrive.Confined.Spec` is confined. This is proved once, for every kind of
+controller: `Rules.confined` turns the rules into the main theorem, and `Driver.confined_of_rules` into the first
+two promises of a driver.
 -/
 
 namespace OdoDrive
-
-/-- Each event was allowed when it happened. -/
-def Trace.Kept (allows : Event → Trace → Prop) : Trace → Prop
-  | [] => True
-  | e :: t => allows e t ∧ Trace.Kept allows t
 
 /-- What was kept at the end was kept at every moment before. -/
 theorem Trace.Kept.suffix {allows : Event → Trace → Prop} {t t' : Trace} (h : t.Kept allows)
@@ -34,24 +20,6 @@ theorem Trace.Kept.suffix {allows : Event → Trace → Prop} {t t' : Trace} (h 
     rcases List.suffix_cons_iff.mp hs with rfl | hs
     · exact h
     · exact ih h.2 hs
-
-/-- What a driver shows of the way it uses its controller. -/
-structure Hardware.Rules (h : Hardware) (g : Grant) where
-  /-- This event may happen after this trace. -/
-  Allows : Event → Trace → Prop
-  /-- The driver has prepared this place: whatever the controller may find there keeps to the grant. -/
-  Prepared : Trace → h.Place → Prop
-  /-- The controller begins only at places that are prepared. -/
-  begins : ∀ {t p}, t.Kept Allows → h.Begins t p → Prepared t p
-  /-- From there it goes on only to others that are. -/
-  moves : ∀ {t p q}, t.Kept Allows → Prepared t p → h.Moves t p q → Prepared t q
-  /-- What is prepared stays so. -/
-  stays : ∀ {e t p}, Allows e t → t.Kept Allows → Prepared t p → Prepared (e :: t) p
-  /-- **Every address and length there lies in the memory that the driver was given.** -/
-  touches : ∀ {t p s}, t.Kept Allows → Prepared t p → h.Touches t p s → g.Covers s
-  /-- The driver writes descriptors only where they belong. -/
-  stores : ∀ {a words last t}, Allows (.store a words last) t →
-    Span.Within ⟨a, 4 * words.length⟩ g.rings
 
 namespace Hardware.Rules
 

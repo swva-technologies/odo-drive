@@ -12,8 +12,8 @@ use std::process::Command;
 fn main() -> Result<(), Box<dyn Error>> {
     core::Core {
         name: "odo_drive_test",
-        module: "OdoDriveTest.Writer",
-        proofs: &["OdoDrive.Refinement.Actions"],
+        module: "OdoDriveTest.Writer.Impl",
+        proofs: &["OdoDrive.Actions.Refinement"],
         calls: &[(
             "odo_drive_test_list",
             "(size: u64, script: u64, count: u64, memory: *mut u64) -> *mut u64",

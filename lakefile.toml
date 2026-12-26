@@ -12,11 +12,11 @@ leanOptions = { autoImplicit = false, relaxedAutoImplicit = false, warningAsErro
 # A core that only the test program links.
 [[lean_lib]]
 name = "OdoDriveTest"
-roots = ["OdoDriveTest.Writer"]
+roots = ["OdoDriveTest.Writer.Impl"]
 leanOptions = { autoImplicit = false, relaxedAutoImplicit = false, warningAsError = true, linter.missingDocs = true }
 
 # Building this library checks the two above.
 [[lean_lib]]
 name = "OdoDriveAudit"
-roots = ["OdoDriveAudit.Audit", "OdoDriveAudit.Compiled", "OdoDriveAudit.Examples", "OdoDriveAudit.Kept", "OdoDriveAudit.Mailbox"]
+roots = ["OdoDriveAudit.Audit", "OdoDriveAudit.Compiled", "OdoDriveAudit.Examples", "OdoDriveAudit.Kept", "OdoDriveAudit.Layout", "OdoDriveAudit.Mailbox"]
 leanOptions = { autoImplicit = false, relaxedAutoImplicit = false, warningAsError = true, linter.missingDocs = true }

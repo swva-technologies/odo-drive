@@ -2,6 +2,8 @@
 import Lean
 import OdoDrive
 import OdoDriveAudit.Kept
+import OdoDriveAudit.Layout
+import OdoDriveTest.Writer.Impl
 
 /-!
 # Audit
@@ -12,10 +14,11 @@ from source text:
 * **Axioms.** Every declaration in an `OdoDrive` module rests on `propext`, `Classical.choice` and
   `Quot.sound` at most. That rules out `sorry`, a stray `axiom` and `native_decide`.
 * **Imports.** Everything an `OdoDrive` module reaches is `Init`, `Std` or `OdoDrive`.
-* **Layers.** What a controller follows (`Hardware`) imports nothing of the layers above it. The
-  promises and the specifications import only that and each other, so none can be written in
-  terms of the code that runs or of what is proved about it. A module in no known layer is refused.
-* **Coverage.** Every file under `lean/OdoDrive/` is a module this audit loaded.
+* **Layout.** Every module is the `Spec`, `Impl`, `Refinement` or `Theorems` file of a unit. A specification
+  imports only specifications, so none can be written in terms of the code that runs or of what is proved about
+  it. Only `Theorems` imports `Theorems`. What a controller follows (`Hardware`) imports nothing else. The rules
+  are in `OdoDriveAudit.Layout`, and a module outside of them is refused.
+* **Coverage.** Every file under `lean/OdoDrive/` and `lean/OdoDriveTest/` is a module this audit loaded.
 
 * **Promises.** A theorem in `OdoDriveAudit.Kept` states a whole list of promises and assumes nothing. One
   about a core is about the code that runs: `running` and `rounds` name the exported function, and
@@ -31,18 +34,6 @@ open Lean Elab Command
 
 /-- The axioms a proof may rest on. -/
 def allowedAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
-
-/-- The layer of an `OdoDrive` module, or `none` in no known layer. -/
-def moduleLayer? : Name → Option Nat
-  | `OdoDrive => some 4
-  | `OdoDrive.Promises => some 1
-  | n => match n.components with
-    | `OdoDrive :: `Hardware :: _ => some 0
-    | `OdoDrive :: `Spec :: _ => some 1
-    | `OdoDrive :: `Theorems :: _ => some 2
-    | `OdoDrive :: `Core :: _ => some 2
-    | `OdoDrive :: `Refinement :: _ => some 3
-    | _ => none
 
 /-- The module a source path under `root` names. -/
 def moduleOfPath (root path : System.FilePath) : Name :=
@@ -68,14 +59,14 @@ partial def axiomsReached (env : Environment) (todo : Array Name) : Array Name :
       unless seen.contains c do todo := todo.push c
   return axioms
 
-/-- Whether a term reaches something that a module of a core defines. -/
+/-- Whether a term reaches something that an `Impl` module defines. -/
 partial def reachesCore (env : Environment) (term : Expr) : Bool :=
   let rec visit (decl : Name) : StateM NameSet Bool := do
     if (← get).contains decl then return false
     modify (·.insert decl)
     let some i := env.getModuleIdxFor? decl | return true
     let home := env.header.moduleNames[i]!
-    if (`OdoDrive.Core).isPrefixOf home then return true
+    if roleOf? home == some .impl then return true
     unless home.getRoot == `OdoDrive do return false
     let some info := env.find? decl | return true
     let own := info.type.getUsedConstants ++ (info.value?.map (·.getUsedConstants)).getD #[]
@@ -106,7 +97,7 @@ def judgeKept (env : Environment) (promised : Array Name) (t : TheoremVal) :
 run_cmd do
   let env ← getEnv
   let names := env.header.moduleNames
-  let mut violations : Array String := #[]
+  let mut violations : Array String := layoutFaults env
   -- Modules come after everything they import, so walking backwards meets every importer before
   -- what it imports.
   let mut reached : NameSet := {}
@@ -132,13 +123,6 @@ run_cmd do
     if name == `OdoDrive.Promises then
       promised := data.constNames.filter fun n =>
         (n matches .str _ "Promise") && isStructure env n
-    let some layer := moduleLayer? name
-      | violations := violations.push s!"{name} is in no known layer"
-        continue
-    for imp in data.imports do
-      if let some l := moduleLayer? imp.module then
-        if l > layer then
-          violations := violations.push s!"{name} imports {imp.module} from a higher layer"
   for decl in decls do
     if let some (.axiomInfo _) := env.find? decl then
       violations := violations.push s!"{decl} is an axiom declaration"
@@ -162,9 +146,10 @@ run_cmd do
   if promised.isEmpty then
     violations := violations.push "no promises found: the audit read nothing"
   let src : System.FilePath := "lean"
-  for file in (← System.FilePath.walkDir (src / "OdoDrive")).filter (·.extension == some "lean") do
-    unless names.contains (moduleOfPath src file) do
-      violations := violations.push s!"{file} is not imported from OdoDrive.lean"
+  for library in unitLibraries do
+    for file in (← System.FilePath.walkDir (src / library.toString)).filter (·.extension == some "lean") do
+      unless names.contains (moduleOfPath src file) do
+        violations := violations.push s!"{file} is not imported from {library}"
   unless violations.isEmpty do
     throwError m!"OdoDrive audit failed:\n{"\n".intercalate violations.toList}"
   logInfo m!"OdoDrive audit: {decls.size} declarations, standard axioms and imports only; \

@@ -1,11 +1,11 @@
 -- SPDX-License-Identifier: MIT
 import OdoDrive.Spec.Sdhci
-import OdoDrive.Theorems.Confined
+import OdoDrive.Confined.Theorems
 
 /-!
 # How the SD card driver keeps its controller inside
 
-The rules that the driver keeps (`rules`), for the general theorem in `OdoDrive.Theorems.Confined`. It
+The rules that the driver keeps (`rules`), for the general theorem in `OdoDrive.Confined.Theorems`. It
 writes nothing to shared memory but whole tables of descriptors, always at the same place, whose last entry
 is marked as the end. And it sends a command with data only after it turned DMA off, or after it wrote
 the address of the table to the controller.

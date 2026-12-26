@@ -78,8 +78,8 @@ const fn replaced(
 }
 
 const PROMISES: &str = "lean/OdoDrive/Promises.lean";
-const WORDS: &str = "lean/OdoDrive/Core/Words.lean";
-const WRITER: &str = "lean/OdoDriveTest/Writer.lean";
+const WORDS: &str = "lean/OdoDrive/Words/Impl.lean";
+const WRITER: &str = "lean/OdoDriveTest/Writer/Impl.lean";
 const DRIVER: &str = "crates/odo-drive-sd/src/driver.rs";
 const CARRY: &str = "crates/odo-drive-core/src/carry.rs";
 const REGISTERS: &str = "crates/odo-drive-core/src/registers.rs";

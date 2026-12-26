@@ -1,11 +1,11 @@
 -- SPDX-License-Identifier: MIT
-import OdoDrive.Core.Memory
+import OdoDrive.Memory.Impl
 
 /-!
 # Lists of actions: the core
 
 The code that writes a list of actions into a core's memory, and the code that reads it back for the Rust
-part. `OdoDrive.Spec.Actions` says what the words mean. `OdoDrive.Refinement.Actions` proves that
+part. `OdoDrive.Actions.Spec` says what the words mean. `OdoDrive.Actions.Refinement` proves that
 what was written is what is read.
 
 The writers are for the cores of the drivers, which build them in. Each takes a proof that there is room,

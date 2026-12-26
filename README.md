@@ -23,7 +23,7 @@ was given for that device, whatever the device, the cable, the card or the netwo
 |---|---|
 | [`lean/OdoDrive/Promises.lean`](lean/OdoDrive/Promises.lean) | **start here:** every promised theorem, in one file |
 | [`lean/OdoDrive/Hardware/`](lean/OdoDrive/Hardware/) | what each kind of controller follows in memory, from its standard |
-| [`lean/OdoDrive/Theorems/Confined.lean`](lean/OdoDrive/Theorems/Confined.lean) | the general theorem: what a driver has to show to be confined |
+| [`lean/OdoDrive/Confined/`](lean/OdoDrive/Confined/) | the general theorem: what a driver has to show to be confined |
 | [`lean/OdoDrive/Spec/`](lean/OdoDrive/Spec/), [`Core/`](lean/OdoDrive/Core/), [`Refinement/`](lean/OdoDrive/Refinement/) | what a core does, the code that runs, and the proof that they agree |
 | [`lean/OdoDriveAudit/`](lean/OdoDriveAudit/) | the audits, the promises that are kept, and checks of the definitions |
 | [`crates/odo-drive-core/`](crates/odo-drive-core/) | registers, shared memory, barriers, and the loop that carries out a core's actions |

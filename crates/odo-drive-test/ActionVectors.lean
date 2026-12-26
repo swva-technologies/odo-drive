@@ -1,11 +1,11 @@
 -- SPDX-License-Identifier: MIT
-import OdoDrive.Spec.Actions
+import OdoDrive.Actions.Spec
 
 /-!
 # Vectors for lists of actions
 
 Prints what the specification says, as numbers. A line that begins with 1 is a list: the script for
-`OdoDriveTest.Writer`, the words that have to come of it, and the actions that have to be read back. One
+`OdoDriveTest.Writer.Impl`, the words that have to come of it, and the actions that have to be read back. One
 that begins with 2 is any memory: its words, what the reader has to find and where it is then. The numbers
 are the same on every run.
 -/
