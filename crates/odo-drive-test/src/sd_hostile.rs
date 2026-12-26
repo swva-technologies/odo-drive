@@ -721,12 +721,12 @@ fn hears(
         }
     }
     if let Some(ticket) = heard.returned {
-        let one = open.take().ok_or("buffers of nothing")?;
+        let one = open.take().ok_or("buffers came back for no request")?;
         if one.ticket != ticket || !one.finished {
             return Err("buffers of another request, or before its end");
         }
         if machine.moving {
-            return Err("a buffer came back while the device may write it");
+            return Err("buffers came back while the device may write them");
         }
         let good = matches!(heard.finished, Some((_, Ok(_))));
         let owed = machine

@@ -301,7 +301,7 @@ const FAULTS: &[Fault] = &[
         "3 => (Some(Err(Failed)), false),",
         "3 => (Some(Err(Failed)), true),",
         Gate::Host,
-        "a buffer came back while the device may write it",
+        "buffers came back ",
     ),
     replaced(
         "a card's register in another place",
