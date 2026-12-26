@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Threat model
 
-The shared part is built, and no driver is. This says what the drivers will protect, from whom, and where
+The shared part and the SD card driver are built. This says what the drivers protect, from whom, and where
 the proofs stop.
 
 ## What is protected
@@ -34,7 +34,7 @@ Each is a named assumption and a part of the statements' meaning. None is an axi
 |---|---|---|
 | A1 | The controller touches only what `lean/OdoDrive/Hardware/` says for its kind, in the sizes that its own registers state | a controller that follows a pointer the file does not name |
 | A2 | It follows addresses as the driver wrote them. It does not follow one that it wrote into shared memory itself | the same |
-| A3 | When it says that it finished with a buffer or has stopped, it no longer touches that memory. A write that was on its way has arrived before the word that reports it | a late write, for which `docs/BOARD_TEST.md` will have a test (step 3) |
+| A3 | When it says that it finished with a buffer or has stopped, it no longer touches that memory. A write that was on its way has arrived before the word that reports it | a late write, for which `docs/BOARD_TEST.md` has a test |
 | A4 | A board's own registers do not change what the controller follows | a board part that writes such a register |
 | A5 | The Rust part, `carry.rs` and what it calls in `odo-drive-core`, carries out each action as `Action` in `Promises.lean` describes it: in order, words of a descriptor whole and in the stated order, with the barriers and cache operations that the configuration asks for. It gives an answer to the core before it does anything else | the tests of the order, the barriers and the single reads. Whether the cache operations suffice needs a machine that does not snoop, and QEMU has none |
 | A6 | A bus address in the grant leads to the memory that the caller means, and to nothing else | the caller, or the firmware that set up the bridge |
@@ -54,6 +54,16 @@ for the end of receiving. Step 5 has to test this on the board.
   still write it"** conflict when a controller never says that it stopped. So the answer and the buffers
   are separate news: the request fails in time, and its buffers stay lent until the controller stops.
   They may be lost until the board cuts its power.
+
+## The SD card driver
+
+- **One word is trusted to end a transfer:** Transfer Complete, or the end of a reset (A3). A controller that lies
+  there writes to a buffer that its caller has back. Nothing in a driver can see that.
+- **A card that is changed in silence.** The driver learns of another card only when a request fails. A request never
+  goes to another card than the one that was started, because a new card answers nothing before a new start.
+- **A card that says it is larger than it is** gets requests that it cannot carry out. They fail.
+- **A card can keep a caller busy.** While it says that it is at work, the driver looks again every 100
+  microseconds or every millisecond, until the limit of the request.
 
 ## What is not covered
 

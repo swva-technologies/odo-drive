@@ -4,14 +4,15 @@
 The order of work for version 0.1.2 and after. Steps run in order, and each starts when the one before is
 merged. The numbers are the order.
 
-**Status: step 2 is under review. The shared part is proved, and there is no driver.**
+**Status: step 3 is under review. The SD card driver is proved and runs on two emulated machines. It has not run
+on a real board.**
 
 | Step | Result | Status |
 |---|---|---|
 | 1 | Rules, threat model, plan and theorem statements | merged |
-| 2 | The shared part: memory, the general theorem, register access, gates | under review |
-| 3 | SD card on SDHCI, the pilot. It is measured, and the maintainer decides how to go on | next |
-| 4 | USB on xHCI: hubs, keyboards and mice | |
+| 2 | The shared part: memory, the general theorem, register access, gates | merged |
+| 3 | SD card on SDHCI, the pilot. It is measured, and the maintainer decides how to go on | under review |
+| 4 | USB on xHCI: hubs, keyboards and mice | next |
 | 5 | Ethernet on the Cadence GEM family | |
 
 ## The three layers
@@ -83,10 +84,52 @@ than half as many instructions again as its Rust version.
 | 3.6 | Tests: read, write, flush and capacity on both machines, hostile cards and controllers, a card pulled out | 3.5 |
 | 3.7 | Measurements, below. **The maintainer decides before step 4** | 3.6 |
 | 3.8 | `docs/BOARD_TEST.md`: the test on a real Raspberry Pi 5, which the maintainer runs, and `docs/ADDING_A_BOARD.md`, shown on the second machine | 3.5 |
+| 3.9 | Not built: a check of sorted buffers, for requests with very many. Only if Odo asks for it | 3.7 |
 
 It runs at 3.3 volts, up to 50 MHz and four wires, which the bus limits to 25 MB/s (decision D19). The
 modes at 1.8 volts are a step of their own, after the pilot is measured. They need a real board, because
 QEMU's cards do not offer them.
+
+**What it measured.** Instructions under QEMU, `cargo xtask image`, on 26 December 2026. They are no times.
+
+| Work of the core for a request, with care for the cache | Compiled from Lean | Written in Rust |
+|---|---|---|
+| Take a read or write in 1 buffer, of up to 64 KiB | 300 | 525 |
+| Take one in 16 buffers | 3,484 | 2,955 |
+| Take one in 128 buffers | 126,796 | 85,107 |
+| From the interrupt to the end of a read, 1 buffer | 301 | 217 |
+| The same with 128 buffers | 1,067 | 1,868 |
+| From the interrupt to the end of a write | 379 | 239 |
+
+The whole driver takes 1,826 instructions for a read into 1 buffer, whether it is 4 KiB or 64 KiB. The bare accesses
+to the device, with their addresses checked, take 424 of them. The test fails if the core takes more than twice as
+many as the Rust version.
+
+| Size | |
+|---|---|
+| Machine code of the core | 6,816 bytes, and 152 bytes of constants |
+| The core in Lean | 670 lines |
+| What it has to do, in Lean: the specification and the hardware | 935 lines |
+| Proofs: that the specification keeps the promises, and that the core is the specification | 2,206 and 3,122 lines |
+| The driver in Rust, with its registers and board parts | 543 lines |
+
+**What this says.**
+
+- **A core that lists actions is fast enough for this driver, as far as counts can say.** A request costs about 1,400
+  instructions more than the bare accesses, and a request can move up to 8 MiB. Only the board can tell the time.
+- **Many small buffers are dear.** Each buffer is compared with every other, so 128 of them take about 36 times as
+  much as 16. The Rust version has the same shape. A caller that joins neighbors pays little. If Odo needs many, a
+  check of sorted buffers would take a number of steps that grows with their count (row 3.9).
+- **What was harder than planned.** The controller moves the address of the table on by itself, so the
+  model of the hardware in step 1 said too little: it is corrected, and the driver writes the address each time.
+  About 8 lines of proof stand for each line of the core. Most of those are about loops over buffers and about the
+  order of steps between a command and its end.
+- **What this means for USB.** The list of actions, the reader, the build and the tests carry over as they are. The
+  xHCI driver keeps far more state at once than one request, so its proof should be cut into rings, slots and
+  devices, each with an invariant of its own, before any of its code is written.
+
+**Recommendation:** go on with USB in the same way, and put the 1.8 volt modes after Ethernet. They need a board on
+which the pilot has run first.
 
 ## Step 4: USB
 
@@ -123,7 +166,7 @@ marked "started" was 8.2.2, and their controllers' registers were read there on 
 
 | Driver | First machine | Second machine | Seen |
 |---|---|---|---|
-| SD card | `raspi5b` of `swva-technologies/rpi5_machine` | `xlnx-versal-virt`, SDHCI version 3 with ADMA2 and long addresses | the first in its source only, the second started |
+| SD card | `raspi5b` of `swva-technologies/rpi5_machine` | `xlnx-versal-virt`, SDHCI version 3 with ADMA2 and long addresses | both, with this driver |
 | USB | `virt` with `qemu-xhci` on PCI | `xlnx-versal-virt`, an xHCI inside a DWC3 as in RP1 | both started |
 | Ethernet | `xlnx-versal-virt`, GEM with two queues and long addresses | `xlnx-zcu102`, another revision of it, on Cortex-A53 | both started |
 
@@ -136,7 +179,7 @@ board got into the driver. They do not show that it works on other silicon. The 
 |---|---|
 | all | the caches always agree with the devices, so a missing cache operation or barrier does not show. A test counts them instead |
 | all | a device answers at once, so races are rare. The hostile devices bring them |
-| SDHCI | cards never offer 1.8 volts, the clock does nothing, and the Raspberry Pi's own registers are missing or do little |
+| SDHCI | cards never offer 1.8 volts, the clock does nothing, a transfer is over at once, and the Raspberry Pi's own registers only keep what was written |
 | xHCI in Versal | only 2 device slots. A hub with a keyboard fits, a mouse beside them does not, so that test runs on `virt` |
 | DWC3 | its own registers mostly just hold what was written |
 | GEM | the link chip is simple, and there is no delay between a clock change and its effect |
@@ -176,7 +219,7 @@ in Odo's pull request #43, at commit `4531bc9`. They were not yet on its `main`.
 
 | Question | Closes in |
 |---|---|
-| Whether a core that lists actions is fast enough | 3.7 |
+| How long a request takes, and whether the driver works on a real Raspberry Pi 5 | `docs/BOARD_TEST.md` |
 | How the driver learns that a GEM stopped receiving | 5.1 |
 | How many queues RP1's GEM has | 5.1 |
-| Where the step for the SD card's 1.8 volt modes stands in the order | 3.7 |
+| Where the step for the SD card's 1.8 volt modes stands in the order. Recommended: after step 5 | the maintainer, now |

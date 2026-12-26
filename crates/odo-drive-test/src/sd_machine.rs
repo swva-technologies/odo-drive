@@ -347,9 +347,10 @@ impl<M: Machine> Caller<'_, M> {
             .map_err(|_| Failure("a fault", self.calls))
     }
 
-    /// Waits for a card.
+    /// Waits for a card, up to three minutes.
     fn card(&mut self) -> Result<Card, Failure> {
-        for _ in 0..200 {
+        let since = now();
+        while now() - since < 180_000_000 {
             if let Some(card) = self.driver.card() {
                 return Ok(card);
             }

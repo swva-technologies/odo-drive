@@ -29,6 +29,14 @@ technical choice made while planning; the maintainer can change any of them. Num
 | D21 | An action that asks the device for something is the last of its list. The promise `asks_last` says so | Default |
 | D22 | The caller brings the cache operations, behind the trait `Cache`. The barriers are `dmb oshst` and `dmb oshld` | Default |
 | D23 | A device that changes its memory is tested in two layers: a machine in the program that answers each read with another value, and a real register of QEMU's machine that does so | Default |
+| D24 | The SD card driver has one request open at a time. A caller that wants more keeps its own queue | Default |
+| D25 | Whatever goes wrong with a card leads to a reset of the controller and a new start of the card. There is no other way to handle an error | Default |
+| D26 | A request has up to 128 buffers of up to 64 KiB each, so at most 8 MiB | Default |
+| D27 | Only controllers of version 3.00 or later with ADMA2 and 3.3 volts are served | Default |
+| D28 | A flush asks the card until it has stored everything. It fails if anything went wrong since the last flush, even if the request that it hit has said so | Default |
+| D29 | The driver counts the cards that it saw, by what they say of themselves. So a caller can tell that the card is another one | Default |
+| D30 | The driver takes its grant from the machine that carries out its actions. `Machine` and `Cache` say what memory there is and how large a cache line is, so the two cannot differ | Default |
+| D31 | The emulated Raspberry Pi 5 is built from source, from one pinned commit of `rpi5_machine`. Its build may use Git, Make, Ninja, a C compiler, Python 3 and the headers of GLib, Pixman and libfdt | Default |
 
 ## D7: a core that lists actions
 
@@ -74,6 +82,23 @@ trace would have them in the wrong order. A theorem about that trace would then 
 device. So a list ends with its question, and Rust gives the answer to the core first.
 
 This adds a promise that each driver has to keep. It takes none away.
+
+## D25: one way to handle an error
+
+After an error, the standard lets a driver reset only a part of the controller, stop the card and go on. That is
+quicker, and it adds states in which nobody knows for sure whether the controller still writes to a buffer. A reset
+of everything ends each transfer, and the standard says when it is over. The card then starts as after power on,
+which takes a moment. Errors are rare, so this costs little.
+
+## D28: what a flush says
+
+A write that failed is known to whoever asked for it. The next flush says so once more, because the one who
+flushes may be another: Odo's guest may flush what an earlier request of its own lost.
+
+## D31: a machine from source
+
+No package has a QEMU with a Raspberry Pi 5. `cargo xtask emulator` fetches the commit that `xtask/src/machines.rs`
+names and builds only what the test needs. Nothing of it is part of a driver or of this repository.
 
 ## D23: two layers of tests
 

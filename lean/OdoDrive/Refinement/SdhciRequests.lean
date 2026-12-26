@@ -439,7 +439,7 @@ theorem lay_does (m : M) (n long : UInt64) (h : n.toNat ≤ 128) :
           (128 + (i + i) + 1) (m.words (384 + 2 * i.toNat + 1)) (by simp; omega)).set place w0 (by simp; omega)).set
           (place + 1) (m.words (384 + 2 * i.toNat) % 4294967296) (by rw [e1]; simp; omega) := ⟨_, rfl⟩
         rw [← hm2]
-        have wo : ∀ j, m2.words j = 
+        have wo : ∀ j, m2.words j =
             if j = place.toNat + 1 then m.words (384 + 2 * i.toNat) % 4294967296 else
             if j = place.toNat then w0 else if j = 128 + 2 * i.toNat + 1 then m.words (384 + 2 * i.toNat + 1) else
             if j = 128 + 2 * i.toNat then m.words (384 + 2 * i.toNat) else m'.words j := by
