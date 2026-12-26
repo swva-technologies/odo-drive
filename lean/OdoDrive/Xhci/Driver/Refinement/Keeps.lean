@@ -384,4 +384,17 @@ theorem stepper_keeps : stepper.Promise := by
       · cases hs
   exact ⟨fun _ i => (both i).1, fun _ i => (both i).2⟩
 
+/-- **After a call the memory is still a driver's,** so the next call has an answer too. -/
+theorem step_shaped {words : Nat → UInt64} {i : Input Work} (hi : OdoDrive.Xhci.callOf words = some i)
+    (sh : OdoDrive.Xhci.Shaped words) : OdoDrive.Xhci.Shaped (step ⟨words, 0⟩).words := by
+  obtain ⟨n, -, x⟩ := (step_ends (m := ⟨words, 0⟩) rfl hi sh).is_
+  have b := x.bounded
+  rw [← x.state] at b
+  have f := fun j hj => x.fixed j hj
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, -⟩ := sh
+  unfold OdoDrive.Xhci.Shaped
+  rw [f 14 (by unfold Fixed; omega), f 15 (by unfold Fixed; omega), f 17 (by unfold Fixed; omega), f 18 (by unfold Fixed; omega),
+    f 19 (by unfold Fixed; omega), f 21 (by unfold Fixed; omega), f 23 (by unfold Fixed; omega)]
+  exact ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, b.kind, b.slot, b.first, b.second, b.serial⟩
+
 end OdoDrive.Core.Xhci
