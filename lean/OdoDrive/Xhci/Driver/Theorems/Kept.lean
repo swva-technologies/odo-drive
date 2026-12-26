@@ -155,7 +155,7 @@ theorem lines_apart (v : c.Valid) {t : Trace} (k : t.Kept (Allows c)) {n : Nat} 
   case events b m =>
     obtain ⟨rfl, rfl⟩ := at_
     subst ht
-    exact ⟨by simp only; omega, by decide⟩
+    exact ⟨by simp only; omega, (show 16 * 32 % 256 = 0 by decide)⟩
   all_goals exact hw.elim
 
 /-! ## Work with a limit -/
