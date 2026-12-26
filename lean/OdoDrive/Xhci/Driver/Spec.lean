@@ -358,7 +358,7 @@ def contexts (c : Config) (s : State) : List Action :=
       (if q.second.number = 0 then [] else
         c.endpoint (at_ + (q.second.number + 1) * c.context) s.slot 2 q.second.interval 7 q.second.packet
           (cycle 2)) ++
-      flags (1 + 2 ^ q.first.number + if q.second.number = 0 then 0 else 2 ^ q.second.number)
+      flags (low (1 + 2 ^ q.first.number + if q.second.number = 0 then 0 else 2 ^ q.second.number))
   else []
 
 /-- Gives the controller the command that the state names. -/
@@ -382,7 +382,7 @@ instance (e : Endpoint) : Decidable e.good := inferInstanceAs (Decidable (_ ∧ 
 /-- Whether the driver can carry out this command now. -/
 def Allowed (c : Config) (s : State) (kind slot : Nat) (q : Shape) : Prop :=
   let mode := fun e => (s.lanes (4 * slot + e)).mode
-  if kind = 9 then slot = 0
+  (q.first.number < 32 ∧ q.second.number < 32) ∧ if kind = 9 then slot = 0
   else (1 ≤ slot ∧ slot ≤ c.slots) ∧
     (kind = 10 ∨ mode 3 = 1 ∧
       (kind = 11 ∧ mode 0 = 0 ∨ kind = 13 ∧ mode 0 = 1 ∨
@@ -409,10 +409,14 @@ def interrupt (at_ cycle : Nat) (b : Span) : List Action :=
   [.store (at_ + 16) (link at_ cycle) 3,
     .store at_ [low b.start, high b.start, b.length, last 1 (32 + 4) cycle] 3]
 
+/-- So many requests may be made. At a million each second they last for a thousand years, and every ticket has
+room in 64 bits. -/
+abbrev tickets : Nat := 2 ^ 55
+
 /-- The caller wants something. -/
 def submit (c : Config) (s : State) (q : Work) : Answer :=
   let refused : Answer := (s, [], [.refused q])
-  if s.phase ≠ running then refused
+  if s.phase ≠ running ∨ tickets ≤ s.serial then refused
   else match q with
     | .command kind slot shape =>
       if s.work = 0 ∧ Allowed c s kind slot shape then
@@ -632,5 +636,135 @@ def host : Host where
   start := start
   step := step
   wake := wake
+
+/-! ## The driver as words
+
+The core works on 880 words that belong to its caller and that no device can reach. This part says what they mean, so
+that the theorem about the core is about every content that they can have.
+
+| Words | Hold |
+|---|---|
+| 0 to 7 | the reader's, see `OdoDrive.Actions` |
+| 8 to 22 | what is known of the controller and its memory: `configOf` |
+| 23 | where the driver's own part of the memory begins |
+| 24 to 52 | the fields of `State`, in their order, without the lanes |
+| 56 | the answer: 1 if there is one |
+| 57 to 68 | the news: up to four, each with its kind, its ticket and how many bytes |
+| 72 to 84 | the call: what it is, and its numbers |
+| 96 to 127 | the ports |
+| 128 to 787 | the lanes, five words each |
+| from 800 on | the list of actions |
+-/
+
+/-- How many words there are. -/
+abbrev room : Nat := 880
+
+/-- How memory is shared. -/
+def sharingOf (n : Nat) : Sharing := if n = 0 then .same else .lines n
+
+/-- The configuration in some words. -/
+def configOf (words : Nat → UInt64) : Config where
+  memory :=
+    { grant := ⟨⟨(words 23).toNat - (words 18).toNat * (words 19).toNat, (words 9).toNat⟩,
+        [⟨(words 21).toNat, (words 22).toNat⟩]⟩
+      addressBits := (words 12).toNat
+      rings := sharingOf (words 10).toNat
+      buffers := sharingOf (words 11).toNat }
+  wide := words 13 = 1
+  slots := (words 14).toNat
+  ports := (List.range (words 15).toNat).map fun i => (words (96 + i)).toNat % 256
+  perPort := (words 16).toNat
+  context := (words 17).toNat
+  page := (words 18).toNat
+  scratchpads := (words 19).toNat
+  limit := (words 20).toNat
+
+/-- The lane with this number in some words. -/
+def laneOf (words : Nat → UInt64) (key : Nat) : Lane where
+  mode := (words (128 + 5 * key)).toNat
+  cycle := (words (128 + 5 * key + 1)).toNat % 2
+  ticket := (words (128 + 5 * key + 2)).toNat
+  length := (words (128 + 5 * key + 3)).toNat
+  door := (words (128 + 5 * key + 4)).toNat % 256
+
+/-- The driver's memory in some words. -/
+def stateOf (words : Nat → UInt64) : State where
+  phase := (words 24).toNat
+  step := (words 25).toNat
+  now := (words 26).toNat
+  rest := (words 27).toNat
+  work := (words 28).toNat
+  due := (words 29).toNat
+  kind := (words 30).toNat
+  slot := (words 31).toNat
+  ticket := (words 32).toNat
+  cleared := (words 33).toNat
+  shape :=
+    { slot := ((words 34).toNat, (words 35).toNat, (words 36).toNat)
+      packet := (words 37).toNat
+      first := ⟨(words 38).toNat, (words 39).toNat, (words 40).toNat⟩
+      second := ⟨(words 41).toNat, (words 42).toNat, (words 43).toNat⟩ }
+  cycle := (words 44).toNat % 2
+  turn := (words 45).toNat % 32
+  lap := (words 46).toNat % 2
+  batch := (words 47).toNat
+  look := (words 48).toNat
+  serial := (words 49).toNat
+  given := (words 50).toNat
+  port := (words 51).toNat
+  status := (words 52).toNat
+  lanes key := if key < 132 then laneOf words key else .fresh
+
+/-- The numbers in the words fit together, so that they can say something at all. -/
+def Shaped (words : Nat → UInt64) : Prop :=
+  (words 14).toNat ≤ 32 ∧ (words 15).toNat ≤ 32 ∧ ((words 17).toNat = 32 ∨ (words 17).toNat = 64) ∧
+    (words 18).toNat ≤ 2 ^ 27 ∧ (words 19).toNat ≤ 128 ∧ (words 18).toNat * (words 19).toNat ≤ (words 23).toNat ∧
+    (words 23).toNat % 64 = 0 ∧ (words 23).toNat ≤ 2 ^ 64 - 2 ^ 18 ∧ (words 21).toNat ≤ 2 ^ 64 - 2 ^ 18 ∧
+    (words 30).toNat ≤ 13 ∧ (words 31).toNat ≤ 32 ∧ (words 38).toNat < 32 ∧ (words 41).toNat < 32 ∧
+    (words 49).toNat ≤ tickets
+
+instance (words : Nat → UInt64) : Decidable (Shaped words) := inferInstanceAs (Decidable (_ ∧ _))
+
+/-- The call in some words. -/
+def callOf (words : Nat → UInt64) : Option (Input Work) :=
+  let n := fun i => (words i).toNat
+  match n 72 with
+  | 0 => some (.time (n 73))
+  | 1 => some (.register (n 73) (n 74))
+  | 2 => some (.words (n 73) [n 75, n 76, n 77, n 78] (n 74))
+  | 3 => some (.submit (.reset (n 73)))
+  | 4 => some (.submit (.command (n 73) (n 74) ⟨(n 75, n 76, n 77), n 78, ⟨n 79, n 80, n 81⟩, ⟨n 82, n 83, n 84⟩⟩))
+  | 5 => some (.submit (.transfer (n 73) (n 74) (some (n 75)) none))
+  | 6 => some (.submit (.transfer (n 73) (n 74) (some (n 75)) (some ⟨n 76, n 77⟩)))
+  | 7 => some (.submit (.transfer (n 73) (n 74) none (some ⟨n 76, n 77⟩)))
+  | _ => none
+
+/-- One of the news in some words. The request that it may be about is the one in the call. -/
+def tidingOf (words : Nat → UInt64) (q : Work) (i : Nat) : List (News Work) :=
+  let ticket := (words (57 + 3 * i + 1)).toNat
+  match (words (57 + 3 * i)).toNat with
+  | 0 => []
+  | 1 => [.accepted ticket q]
+  | 2 => [.refused q]
+  | 3 => [.finished ticket none]
+  | 4 => [.returned ticket]
+  | 5 => closed ticket none
+  | _ => closed ticket (some (words (57 + 3 * i + 2)).toNat)
+
+/-- The news in some words. -/
+def newsOf (words : Nat → UInt64) (q : Work) : List (News Work) :=
+  tidingOf words q 0 ++ (tidingOf words q 1 ++ (tidingOf words q 2 ++ tidingOf words q 3))
+
+/-- The request in a call. -/
+def asked : Input Work → Work
+  | .submit q => q
+  | _ => .reset 0
+
+/-- What a call has to answer to some words: the configuration, which stays, the new state, the actions and the news.
+`none` if the words are not a driver's, or the call is none. -/
+def stepped (words : Nat → UInt64) : Option (Config × Answer) :=
+  match callOf words with
+  | some i => if Shaped words then some (configOf words, step (configOf words) (stateOf words) i) else none
+  | none => none
 
 end OdoDrive.Xhci

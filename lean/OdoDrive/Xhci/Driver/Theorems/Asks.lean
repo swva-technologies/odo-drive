@@ -443,10 +443,10 @@ theorem Good.submits (z : c.Sizes) (g : Good c s t time loans)
   have no := fun q => fully_refused (n := n) g tu q
   unfold submit
   simp only
-  by_cases hr : s.phase = running
-  rotate_left
-  · rw [ite_eq_left hr]; exact no q
-  rw [ite_eq_right (not_not_intro hr)]
+  by_cases hr' : s.phase ≠ running ∨ tickets ≤ s.serial
+  · rw [ite_eq_left hr']; exact no q
+  rw [ite_eq_right hr']
+  have hr : s.phase = running := Decidable.byContradiction fun h => hr' (.inl h)
   have tr := tu (.inr hr)
   cases q with
   | command kind slot shape =>
@@ -464,6 +464,7 @@ theorem Good.submits (z : c.Sizes) (g : Good c s t time loans)
         (kind = 12 → (s.lanes (4 * slot + 1)).mode = 0 ∧ (s.lanes (4 * slot + 2)).mode = 0) := by
       unfold Allowed at ha
       simp only [Nat.add_zero] at ha
+      replace ha := ha.2
       split at ha
       · next h9 => exact ⟨by omega, by omega, by omega, by omega, by omega, by omega, by omega⟩
       · obtain ⟨a1, a2⟩ := ha
