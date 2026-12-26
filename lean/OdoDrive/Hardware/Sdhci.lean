@@ -1,0 +1,98 @@
+-- SPDX-License-Identifier: MIT
+import OdoDrive.Hardware.Bus
+
+/-!
+# What an SD host controller follows
+
+From the SD Host Controller Simplified Specification, version 3.00 (ADMA2, and the registers of
+section 2.2). A controller of version 4 is used in its version 3 mode.
+
+A data command makes the controller walk one table of descriptors (ADMA2). Each entry names one
+buffer or the next entry. The older way, SDMA, takes one address and goes on from there by
+itself; the driver never uses it, so here it means "anywhere".
+-/
+
+namespace OdoDrive.Sdhci
+
+/-! ## Registers, by their offset -/
+
+/-- Transfer Mode: bit 0 is DMA, bit 4 is card to memory. -/
+def transferMode : Nat := 0x0c
+/-- Command: bits 8 to 13 are the command's number, bit 5 says that data follow. -/
+def command : Nat := 0x0e
+/-- Block Count. -/
+def blockCount : Nat := 0x06
+/-- Argument. -/
+def argument : Nat := 0x08
+/-- Host Control 1: bits 3 and 4 select the kind of DMA. -/
+def hostControl : Nat := 0x28
+/-- Software Reset: bit 0 is everything, bit 2 is the data line and its DMA. -/
+def softwareReset : Nat := 0x2f
+/-- Normal Interrupt Status: bit 1 is Transfer Complete. -/
+def status : Nat := 0x30
+/-- Host Control 2: bit 12 turns on version 4 mode, bit 10 longer descriptor lengths. -/
+def hostControl2 : Nat := 0x3e
+/-- ADMA System Address, low half. -/
+def tableLow : Nat := 0x58
+/-- ADMA System Address, high half. -/
+def tableHigh : Nat := 0x5c
+
+/-- A reset of everything puts every register back to zero. -/
+def resets : Event → Bool
+  | .write 0x2f v => bit v 0
+  | _ => false
+
+/-- What a register may hold. Nothing is known at the start. -/
+abbrev Register (t : Trace) := t.Register resets fun _ => false
+
+/-- An entry of the descriptor table. -/
+structure Place where
+  /-- Its address. -/
+  entry : Nat
+  /-- Whether addresses have 64 bits. An entry has then 12 bytes, otherwise 8. -/
+  wide : Bool
+
+/-- How many bytes an entry has. -/
+def Place.size (p : Place) : Nat := if p.wide then 12 else 8
+
+/-- The entry's first word may be this one, and the address in it this one. -/
+def Place.Reads (t : Trace) (p : Place) (word address : Nat) : Prop :=
+  ∃ low high, t.Word p.entry word ∧ t.Word (p.entry + 4) low ∧
+    (if p.wide then t.Word (p.entry + 8) high else high = 0) ∧ address = OdoDrive.wide low high
+
+/-- How many bytes the entry with this first word names. Zero stands for 65,536. -/
+def lengthOf (word : Nat) : Nat := if bits word 16 16 = 0 then 65536 else bits word 16 16
+
+/-- What an SD host controller follows. -/
+def hardware : Hardware where
+  Place := Place
+  Begins t p := ∃ c mode control control2 low high rest,
+    t = .write command c :: rest ∧ bit c 5 ∧
+    Register t transferMode mode ∧ bit mode 0 ∧
+    Register t hostControl control ∧ Register t hostControl2 control2 ∧
+    Register t tableLow low ∧ Register t tableHigh high ∧
+    -- Any way but the two kinds of ADMA2 may begin anywhere.
+    (bits control 3 2 < 2 ∨ bit control2 12 ∨ bit control2 10 ∨
+      bits control 3 2 = 2 ∧ p = ⟨low, false⟩ ∨
+      bits control 3 2 = 3 ∧ p = ⟨OdoDrive.wide low high, true⟩)
+  Moves t p q := ∃ word address, p.Reads t word address ∧ q.wide = p.wide ∧
+    -- Bit 0 is Valid, bit 1 is End, and bits 4 and 5 say what the entry is: 3 is a link.
+    bit word 0 ∧ ¬ bit word 1 ∧
+      q.entry = if bits word 4 2 = 3 then address else p.entry + p.size
+  Touches t p s := s = ⟨p.entry, p.size⟩ ∨
+    ∃ word address, p.Reads t word address ∧ bit word 0 ∧ bits word 4 2 = 2 ∧
+      s = ⟨address, lengthOf word⟩
+  Writes _ := False
+  Owner _ _ _ _ := False
+  Done e t _ :=
+    -- Transfer Complete, which was cleared after the command before this one.
+    (∃ v, e = .read status v ∧ bit v 1 ∧ ∃ before c since, t = since ++ .write command c :: before ∧
+      bit c 5 ∧ (∀ e ∈ since, ∀ c', e ≠ .write command c') ∧
+      ∃ older v' between, before = between ++ .write status v' :: older ∧ bit v' 1 ∧
+        ∀ e ∈ between, ∀ c', e ≠ .write command c') ∨
+    -- Or a reset that has ended, of everything or of the data line.
+    ∃ v v' since before n, (n = 0 ∨ n = 2) ∧ e = .read softwareReset v ∧ ¬ bit v n ∧
+      t = since ++ .write softwareReset v' :: before ∧ bit v' n ∧
+      ∀ e ∈ since, ∀ c', e ≠ .write command c'
+
+end OdoDrive.Sdhci

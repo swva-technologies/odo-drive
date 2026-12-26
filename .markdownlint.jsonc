@@ -1,0 +1,8 @@
+{
+  "default": true,
+  // Lines, tables and lists are as wide as they need to be.
+  "MD013": false,
+  "MD060": false,
+  // Files begin with a comment that names the license.
+  "MD041": false
+}

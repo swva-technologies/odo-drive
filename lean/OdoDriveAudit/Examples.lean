@@ -1,0 +1,357 @@
+-- SPDX-License-Identifier: MIT
+import OdoDrive
+
+/-!
+# Checks of the definitions that the promises use
+
+A promise is only as good as the definitions it is written in. Here the definitions are run on known
+values, small faults of a driver are shown to break the main theorem, and one correct transfer is shown to
+keep it. The build fails if one of these does not hold.
+-/
+
+namespace OdoDriveAudit
+
+open OdoDrive
+
+/-! ## Values known from elsewhere -/
+
+-- The CSD of an SDHC card of 8 GB with C_SIZE 0x3b37, and one of version 1, which is refused.
+#guard Sdhci.blocks (2 ^ 126 + 0x3b37 * 2 ^ 48) = some 15523840
+#guard Sdhci.blocks (0x3b37 * 2 ^ 48) = none
+
+/-- The configuration of a common keyboard: a configuration, an interface, a HID descriptor and an
+endpoint. -/
+def keyboard : List UInt8 :=
+  [9, 2, 34, 0, 1, 1, 0, 0xa0, 50] ++ [9, 4, 0, 0, 1, 3, 1, 1, 0] ++
+    [9, 0x21, 0x11, 1, 0, 1, 0x22, 63, 0] ++ [7, 5, 0x81, 3, 8, 0, 10]
+
+#guard (Usb.descriptors keyboard).length = 4
+#guard Usb.boots none (Usb.descriptors keyboard) = [⟨0, true, 1, 8⟩]
+-- Lengths that lie: zero, and more than there is.
+#guard Usb.descriptors [0, 4, 0] = []
+#guard Usb.descriptors [9, 4, 0] = []
+-- An endpoint without its interface is nobody's.
+#guard Usb.boots none (Usb.descriptors (keyboard.drop 18)) = []
+
+-- Left shift, then the keys A and B, one of them twice.
+#guard Usb.keys [2, 0, 4, 5, 4, 0, 0, 0] = some [225, 4, 5]
+-- Too many keys at once, and a report that is too short.
+#guard Usb.keys [0, 0, 1, 1, 1, 1, 1, 1] = none
+#guard Usb.keys [2, 0, 4] = none
+#guard Usb.buttons [5, 1, 255] = some [1, 3]
+-- One to the right and one up, the farthest to the left, standing still, and a report too short.
+#guard Usb.motion [5, 1, 255] = some (1, -1)
+#guard Usb.motion [0, 128, 0] = some (-128, 0)
+#guard Usb.motion [1, 0, 0] = none
+#guard Usb.motion [0, 1] = none
+
+/-! ## Configurations that are accepted
+
+The first has the shape of a Raspberry Pi 5's SD controller, the second of a USB controller with few
+slots, as in QEMU's Versal machine. No theorem names a board; these show that `Valid` has room for them. -/
+
+/-- Memory for the rings at 1 MiB and one buffer at 2 MiB, beyond the first 64 GiB. -/
+def memory : Memory :=
+  { grant := ⟨⟨0x10_0010_0000, 0x10000⟩, [⟨0x10_0020_0000, 0x10000⟩]⟩
+    addressBits := 40, rings := .same, buffers := .lines 64 }
+
+/-- It is as every device's memory has to be. -/
+theorem memory_valid : memory.Valid :=
+  ⟨by decide, by decide, by decide, by simp [memory, Sharing.Whole]⟩
+
+example : Sdhci.Config.Valid ⟨memory, true, 128, 1000⟩ :=
+  ⟨memory_valid, by decide, by decide⟩
+
+example : Xhci.Config.Valid
+    ⟨memory, true, 2, [1, 2], 1, 32, 4096, 0, 1000⟩ :=
+  ⟨memory_valid, by decide, by decide, by decide, ⟨⟨0, by decide, by decide⟩, by decide⟩, by decide⟩
+
+example : Gem.Config.Valid ⟨memory, true, 2, 64, 64, 1536, 1000⟩ :=
+  ⟨memory_valid, by decide, by simp [memory], by decide, by decide, by decide⟩
+
+-- A GEM's descriptors may not share cache lines that need care.
+example (c : Gem.Config) (h : c.memory.rings = .lines 64) : ¬ c.Valid := fun v => by
+  have := (v.marks 64 h).1
+  unfold Gem.Config.entry at this
+  split at this <;> omega
+
+/-! ## The main theorem can be kept, and can be broken -/
+
+/-- The driver's memory in the traces below: a table at 4096 and a buffer at 8192. -/
+def grant : Grant := ⟨⟨4096, 4096⟩, [⟨8192, 4096⟩]⟩
+
+/-- A card is read through a table of one entry, which names this address and has this first word. -/
+def reading (address word : Nat) : Trace :=
+  [ .write Sdhci.command 0x1220, .write Sdhci.transferMode 0x33, .write Sdhci.tableHigh 0,
+    .write Sdhci.tableLow 4096, .write Sdhci.hostControl2 0, .write Sdhci.hostControl 0x10,
+    .store 4096 [word, address] 1 ]
+
+/-- The controller begins at the table's one entry, and nowhere else. -/
+theorem reading_begins {address word : Nat} {p : Sdhci.Place}
+    (h : Sdhci.hardware.Begins (reading address word) p) : p = ⟨4096, false⟩ := by
+  obtain ⟨c, mode, control, control2, low, high, rest, -, -, -, -, h1, h2, h3, -, h4⟩ := h
+  simp [reading, Trace.Register, Sdhci.resets, Sdhci.command, Sdhci.transferMode, Sdhci.tableHigh,
+    Sdhci.tableLow, Sdhci.hostControl, Sdhci.hostControl2] at h1 h2 h3
+  subst h1 h2 h3
+  simpa [bits, bit] using h4
+
+/-- What the controller finds in that entry. -/
+theorem reading_entry {address word w a : Nat}
+    (h : Sdhci.Place.Reads (reading address word) ⟨4096, false⟩ w a) : w = word ∧ a = address := by
+  obtain ⟨low, high, h1, h2, h3, h4⟩ := h
+  simp [reading, Trace.Word] at h1 h2 h3
+  subst h1 h2 h3
+  exact ⟨rfl, by simp [h4, wide]⟩
+
+/-- No proper part of the trace has a command in it, so the controller has not begun there. -/
+theorem before_reading {address word : Nat} {t : Trace} (ht : t <:+ (reading address word).tail)
+    (p : Sdhci.hardware.Place) : ¬ Sdhci.hardware.Follows t p := by
+  intro h
+  induction h with
+  | begins h =>
+    obtain ⟨c, _, _, _, _, _, rest, rfl, -⟩ := h
+    have := ht.subset List.mem_cons_self
+    simp [reading, Sdhci.command, Sdhci.transferMode, Sdhci.tableHigh, Sdhci.tableLow,
+      Sdhci.hostControl, Sdhci.hostControl2] at this
+  | moves _ _ ih => exact ih ht
+  | stays e _ ih => exact ih ((List.suffix_cons e _).trans ht)
+
+/-- With the entry marked as the last one, the controller is at that entry and nowhere else. -/
+theorem reading_follows {address : Nat} {p : Sdhci.hardware.Place}
+    (h : Sdhci.hardware.Follows (reading address 0x02000023) p) : p = ⟨4096, false⟩ := by
+  generalize ht : reading address 0x02000023 = t at h
+  induction h with
+  | begins h => subst ht; exact reading_begins h
+  | moves _ h ih =>
+    subst ht
+    obtain ⟨w, a, hr, -, -, he, -⟩ := h
+    rw [ih rfl] at hr
+    rw [(reading_entry hr).1] at he
+    exact absurd (by decide) he
+  | stays e h _ =>
+    refine absurd h (before_reading (address := address) (word := 0x02000023) ?_ _)
+    rw [ht]; exact List.suffix_refl _
+
+/-- A correct transfer keeps the main theorem: 512 bytes into the buffer. -/
+example : Sdhci.hardware.Confined grant (reading 8192 0x02000023) := by
+  rintro s ⟨p, hp, ht⟩
+  obtain rfl := reading_follows hp
+  rcases ht with rfl | ⟨w, a, hr, -, -, rfl⟩
+  · decide
+  · obtain ⟨rfl, rfl⟩ := reading_entry hr
+    decide
+
+/-- The controller does begin at the entry, whatever is in it. -/
+theorem reading_starts (address word : Nat) :
+    Sdhci.hardware.Follows (reading address word) ⟨4096, false⟩ :=
+  .begins ⟨0x1220, 0x33, 0x10, 0, 4096, 0, _, rfl, by decide,
+    by simp [reading, Trace.Register, Sdhci.resets, Sdhci.command, Sdhci.transferMode], by decide,
+    by simp [reading, Trace.Register, Sdhci.resets, Sdhci.command, Sdhci.transferMode,
+      Sdhci.tableHigh, Sdhci.tableLow, Sdhci.hostControl, Sdhci.hostControl2],
+    by simp [reading, Trace.Register, Sdhci.resets, Sdhci.command, Sdhci.transferMode,
+      Sdhci.tableHigh, Sdhci.tableLow, Sdhci.hostControl2],
+    by simp [reading, Trace.Register, Sdhci.resets, Sdhci.command, Sdhci.transferMode,
+      Sdhci.tableHigh, Sdhci.tableLow],
+    by simp [reading, Trace.Register, Sdhci.resets, Sdhci.command, Sdhci.transferMode,
+      Sdhci.tableHigh],
+    by simp [bits, bit]⟩
+
+/-- What the entry names is touched. -/
+theorem reading_touches (address word : Nat) (hv : bit word 0) (ha : bits word 4 2 = 2) :
+    Sdhci.hardware.MayTouch (reading address word) ⟨address, Sdhci.lengthOf word⟩ :=
+  ⟨_, reading_starts address word, .inr ⟨word, address,
+    ⟨address, 0, by simp [reading, Trace.Word], by simp [reading, Trace.Word], by simp,
+      by simp [wide]⟩, hv, ha, rfl⟩⟩
+
+/-- An address outside breaks it. -/
+example : ¬ Sdhci.hardware.Confined grant (reading 0 0x02000023) := fun h =>
+  absurd (h _ (reading_touches 0 0x02000023 (by decide) (by decide))) (by decide)
+
+/-- So does a length of zero, which the controller takes for 65,536. -/
+example : ¬ Sdhci.hardware.Confined grant (reading 8192 0x23) := fun h =>
+  absurd (h _ (reading_touches 8192 0x23 (by decide) (by decide))) (by decide)
+
+/-- A command for data, before anything was set up, may touch anything. -/
+example : ¬ Sdhci.hardware.Confined grant [.write Sdhci.command 0x1220] := fun h =>
+  absurd (h ⟨0, 8⟩ ⟨⟨0, false⟩, .begins ⟨0x1220, 1, 0, 0, 0, 0, [], rfl, by decide,
+    by simp [Trace.Register, Sdhci.resets, Sdhci.command, Sdhci.transferMode], by decide,
+    by simp [Trace.Register, Sdhci.resets, Sdhci.command, Sdhci.hostControl],
+    by simp [Trace.Register, Sdhci.resets, Sdhci.command, Sdhci.hostControl2],
+    by simp [Trace.Register, Sdhci.resets, Sdhci.command, Sdhci.tableLow],
+    by simp [Trace.Register, Sdhci.resets, Sdhci.command, Sdhci.tableHigh],
+    .inl (by decide)⟩, .inl rfl⟩) (by decide)
+
+/-- A GEM whose second queue was forgotten: both rings of the first are set, and receiving is turned on.
+The controller looks for the second queue's ring wherever its register points. -/
+example : ¬ Gem.hardware.Confined grant
+    [.write Gem.control 4, .write Gem.receiveHigh 0, .write (Gem.receiveRing 0) 4096,
+      .write Gem.dma 0x180000, .read Gem.design 2] := fun h =>
+  absurd (h ⟨0, 8⟩ ⟨⟨true, 1, 0, 0⟩, .begins ⟨4, 0, 0x180000, 0,
+    by simp [Trace.Register], by decide, .inr ⟨by decide, by simp; decide⟩,
+    by simp [Trace.Register, Gem.receiveRing, Gem.control, Gem.receiveHigh, Gem.dma],
+    by simp [Trace.Register, Gem.dma, Gem.receiveRing, Gem.control, Gem.receiveHigh],
+    by simp [Trace.Register, Gem.receiveHigh, Gem.control], by decide, rfl⟩,
+    .inl ⟨8, ⟨0x180000,
+      by simp [Trace.Register, Gem.dma, Gem.receiveRing, Gem.control, Gem.receiveHigh],
+      by decide⟩, rfl⟩⟩) (by decide)
+
+/-- A GEM that receives into one buffer. Its second queue has a ring too, of one descriptor that is
+marked as the driver's. -/
+def receiving : Trace :=
+  [ .write Gem.control 4, .write Gem.receiveHigh 0, .write (Gem.receiveRing 1) 4112,
+    .write (Gem.receiveRing 0) 4096, .write Gem.dma 0x180000, .store 4112 [3, 0] 0,
+    .store 4096 [8194, 0] 0, .read Gem.design 2 ]
+
+/-- The controller begins at one of the two rings. -/
+theorem receiving_begins {p : Gem.hardware.Place} (h : Gem.hardware.Begins receiving p) :
+    p = ⟨true, 0, 4096, 4096⟩ ∨ p = ⟨true, 1, 4112, 4112⟩ := by
+  obtain ⟨receives, queue, ring, entry⟩ := p
+  obtain ⟨c, low, d, high, h1, h2, h3, h4, h5, -, h7, h8⟩ := h
+  simp [receiving, Trace.Register, Gem.control] at h1
+  simp [receiving, Trace.Register, Gem.control, Gem.receiveHigh, Gem.receiveRing, Gem.dma] at h5
+  subst h1 h5
+  cases receives with
+  | false => exact absurd h2 (show ¬ bit 4 3 = true by decide)
+  | true =>
+    have hq : queue = 0 ∨ queue = 1 := by
+      rcases h3 with h3 | ⟨h3, h3'⟩
+      · exact .inl h3
+      · have := h3' 2 (by simp [receiving])
+        simp only at h3 this
+        revert this
+        exact (show ∀ q < 16, bit 2 q = true → q = 0 ∨ q = 1 by decide) queue h3
+    have hd : bit 0x180000 30 = false := by decide
+    rcases hq with rfl | rfl <;>
+      simp [receiving, Trace.Register, Gem.control, Gem.receiveHigh, Gem.receiveRing] at h4 <;>
+      subst h4 <;> simp [hd, wide] at h7 h8 <;> subst h7 h8
+    · exact .inl rfl
+    · exact .inr rfl
+
+/-- Before receiving is turned on, the controller is nowhere. -/
+theorem before_receiving {t : Trace} (ht : t <:+ receiving.tail) (p : Gem.hardware.Place) :
+    ¬ Gem.hardware.Follows t p := by
+  intro h
+  induction h with
+  | @begins t p h =>
+    obtain ⟨c, low, d, high, h1, h2, -⟩ := h
+    have : c = 0 := by
+      simp only [receiving, List.tail_cons, List.suffix_cons_iff, List.suffix_nil] at ht
+      rcases ht with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+        simpa [Trace.Register, Gem.control, Gem.receiveHigh, Gem.receiveRing, Gem.dma] using h1
+    subst this
+    simp [bit] at h2
+  | moves _ _ ih => exact ih ht
+  | stays e _ ih => exact ih ((List.suffix_cons e _).trans ht)
+
+/-- Descriptors have 8 bytes here. -/
+theorem receiving_size {n : Nat} (h : Gem.Size receiving n) : n = 8 := by
+  obtain ⟨d, h1, h2⟩ := h
+  simp [receiving, Trace.Register, Gem.control, Gem.receiveHigh, Gem.receiveRing, Gem.dma] at h1
+  subst h1
+  simpa [show bit 0x180000 28 = false by decide, show bit 0x180000 29 = false by decide,
+    show bit 0x180000 30 = false by decide] using h2
+
+/-- The controller stays at the two rings, because each leads back to itself. -/
+theorem receiving_follows {p : Gem.hardware.Place} (h : Gem.hardware.Follows receiving p) :
+    p = ⟨true, 0, 4096, 4096⟩ ∨ p = ⟨true, 1, 4112, 4112⟩ := by
+  generalize ht : receiving = t at h
+  induction h with
+  | begins h => subst ht; exact receiving_begins h
+  | @moves t p q _ h ih =>
+    subst ht
+    obtain ⟨receives, queue, ring, entry⟩ := q
+    obtain ⟨h1, h2, h3, word, size, -, hw, he⟩ := h
+    rcases ih rfl with rfl | rfl <;> simp only at h1 h2 h3 <;> subst h1 h2 h3 <;>
+      simp [receiving, Trace.Word] at hw <;> subst hw <;>
+      simp [show bit 8194 1 = true by decide, show bit 3 1 = true by decide] at he <;>
+      subst he
+    · exact .inl rfl
+    · exact .inr rfl
+  | stays e h _ =>
+    refine absurd h (before_receiving ?_ _)
+    rw [ht]; exact List.suffix_refl _
+
+/-- So it keeps the main theorem. -/
+example : Gem.hardware.Confined grant receiving := by
+  rintro s ⟨p, hp, ⟨size, hs, rfl⟩ | ⟨first, second, high, h1, -, h3, h4⟩⟩
+  · obtain rfl := receiving_size hs
+    rcases receiving_follows hp with rfl | rfl <;> decide
+  · obtain ⟨d, hd, h3⟩ := h3
+    simp [receiving, Trace.Register, Gem.control, Gem.receiveHigh, Gem.receiveRing, Gem.dma] at hd
+    subst hd
+    simp [show bit 0x180000 30 = false by decide] at h3
+    subst h3
+    rcases receiving_follows hp with rfl | rfl <;> simp [receiving, Trace.Word] at h1 <;> subst h1
+    · obtain ⟨-, size, ⟨units, h5, h6⟩, rfl⟩ := h4
+      simp [receiving, Trace.Register, Gem.control, Gem.receiveHigh, Gem.receiveRing,
+        Gem.dma] at h5
+      subst h5
+      rcases h6 with h6 | rfl
+      · exact absurd h6 (by decide)
+      · decide
+    · exact absurd (by decide) h4.1
+
+/-- An xHCI controller that is started before it is told where its array of contexts is. -/
+example : ¬ Xhci.hardware.Confined grant [.write Xhci.usbCommand 1] := fun h =>
+  absurd (h ⟨0, 8⟩ ⟨.array 0, .begins ⟨⟨1, by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, bit]; decide, by decide⟩,
+    0, 0, by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.arrayLow],
+    by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.arrayHigh], by decide⟩,
+    0, by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.configure], by decide⟩)
+    (by decide)
+
+/-! ## Ways to break a promise while reporting that all is well -/
+
+/-- A frame longer than its buffer. -/
+example (accept : Nat → Ethernet.Claim → Option Nat) (h : Ethernet.Frame.Promise accept) :
+    accept 1536 ⟨true, 8191⟩ = none :=
+  Option.eq_none_iff_forall_ne_some.mpr fun n hn => by
+    have := (h.right 1536 ⟨true, 8191⟩ n).mp hn
+    simp only at this; omega
+
+/-- A key that stays down when its keyboard is gone. -/
+example (keyboard mouse : List UInt8 → List UInt8 → List Usb.Act) :
+    ¬ Usb.Report.Promise keyboard mouse fun _ => [] := fun h =>
+  absurd (h.unplugged_right [4] (by decide)).1 (by decide)
+
+/-- A mouse that never moves. -/
+example (keyboard : List UInt8 → List UInt8 → List Usb.Act) (unplugged : List UInt8 → List Usb.Act) :
+    ¬ Usb.Report.Promise keyboard (fun _ _ => []) unplugged := fun h =>
+  absurd (h.mouse_moves [] [0, 1, 0]) (by decide)
+
+/-- A key that goes down and up again though the report says nothing of it. -/
+example (mouse : List UInt8 → List UInt8 → List Usb.Act) (unplugged : List UInt8 → List Usb.Act) :
+    ¬ Usb.Report.Promise (fun _ _ => [.down 4, .up 4]) mouse unplugged := fun h =>
+  absurd (((h.keyboard_only [] [] (by decide)).1 4).1 (by decide)).2 (by decide)
+
+/-- A request that the driver takes though nobody made it. -/
+example (d : Driver) (hd : d.Promise) (c : d.Config) (h : History d) (hv : d.Valid c)
+    (hh : d.Happens c h) (now k : Nat) (q : d.Request) :
+    .accepted k q ∉ (d.step c h.state (.time now)).2.2 := fun hq => by
+  have : q ∈ (d.step c h.state (.time now)).2.2.filterMap News.answer :=
+    List.mem_filterMap.mpr ⟨_, hq, rfl⟩
+  rw [hd.answers c h _ hv hh] at this
+  cases this
+
+/-- An entry of an xHCI ring that is handed over by its last word alone, before the others are there. -/
+example (host : Xhci.Host) (hd : host.driver.Promise) (c : Xhci.Config) (h : History host.driver)
+    (hv : c.Valid) (hh : host.driver.Happens c h) (a slot ready last : Nat) (cycle : Bool)
+    (hf : Xhci.hardware.Follows h.trace (.transfer slot a cycle)) :
+    .store (a + 12) [ready] last ∉ h.trace := fun hs => by
+  have := (hd.handed_last c h hv hh _ _ _ hs _ ⟨a, 16⟩ 3 hf ⟨rfl, rfl⟩
+    (by simp [Span.Apart]; omega)).1
+  simp only at this; omega
+
+/-- A hub that takes the room of another port. -/
+example (m : Usb.Machine) (limit port : Nat) (hm : m.Promise 1 limit) (s : m.State)
+    (hs : m.Reaches s) (a b : Usb.Device) (h : (m.serves s).filter (·.port = port) = [a, b]) :
+    False := by
+  have := hm.few s port hs
+  simp [h] at this
+
+/-- An answer for a ticket that was never given out. -/
+example (d : Driver) (hd : d.Promise) (c : d.Config) (h : History d) (hv : d.Valid c)
+    (hh : d.Happens c h) (k : Nat) (hk : k ∉ h.accepted) : k ∉ h.finished ∧ k ∉ h.returned :=
+  ⟨fun hf => hk ((hd.finishes_once c h hv hh).2 k hf),
+    fun hr => hk ((hd.returns_once c h hv hh).2 k hr)⟩
+
+end OdoDriveAudit

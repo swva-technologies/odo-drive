@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: MIT
+#
+# `cargo xtask` is the single entry point: it drives Rust and Lean, so contributors and CI run the
+# same commands. The drivers' crates join in `crates/` with their steps.
+[workspace]
+resolver = "2"
+members = ["xtask"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.94"
+repository = "https://github.com/swva-technologies/odo-drive"
+license = "MIT"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "warn"
