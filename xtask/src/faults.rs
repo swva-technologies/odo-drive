@@ -309,7 +309,7 @@ const FAULTS: &[Fault] = &[
         "0x30 | 0x34 | 0x36",
         "0x34 | 0x36",
         Gate::Host,
-        "a register or value that does not fit",
+        "a register that is not there",
     ),
     replaced(
         "a core that differs from its specification",
