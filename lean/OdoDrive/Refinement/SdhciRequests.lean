@@ -203,18 +203,18 @@ theorem apart_iff {a b x y : UInt64} (hx : 1 ≤ x.toNat) (hy : 1 ≤ y.toNat) :
     rw [decide_eq_true_eq, UInt64.le_iff_toNat_le, UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr (by omega))]
     omega
 
-/-- Each buffer with each one before it. -/
-def Distinct (w : Nat → UInt64) (n : Nat) : Prop :=
-  ∀ i j, j < i → i < n → Span.Apart (span w 384 j) (span w 384 i)
+/-- Each range with each one before it. -/
+def Distinct (w : Nat → UInt64) (p n : Nat) : Prop :=
+  ∀ i j, j < i → i < n → Span.Apart (span w p j) (span w p i)
 
-theorem distinct_iff (w : Nat → UInt64) (n : Nat) : (spans w 384 n).Pairwise Span.Apart ↔ Distinct w n := by
+theorem distinct_iff (w : Nat → UInt64) (p n : Nat) : (spans w p n).Pairwise Span.Apart ↔ Distinct w p n := by
   rw [spans_eq, List.pairwise_map, List.pairwise_iff_getElem]
   simp only [List.length_range, List.getElem_range]
   exact ⟨fun h i j h1 h2 => h j i (by omega) h2 h1, fun h i j _ h2 h1 => h j i h1 h2⟩
 
 theorem compare_says (m : M) (n : UInt64) (h : n.toNat ≤ 128) (h1 : m.words 44 = 1)
     (hl : ∀ i, i < n.toNat → 1 ≤ (span m.words 384 i).length) :
-    Same Rest m (compare m n h) ∧ ((compare m n h).words 44 = 1 ↔ Distinct m.words n.toNat) ∧
+    Same Rest m (compare m n h) ∧ ((compare m n h).words 44 = 1 ↔ Distinct m.words 384 n.toNat) ∧
       (compare m n h).rounds ≤ m.rounds + n.toNat * n.toNat := by
   unfold compare
   split
@@ -224,9 +224,9 @@ theorem compare_says (m : M) (n : UInt64) (h : n.toNat ≤ 128) (h1 : m.words 44
     refine loop_rule
       (inv := fun left i j _ m' => Same Rest m m' ∧ m'.words 44 = 1 ∧ j.toNat < i.toNat ∧ i.toNat < n.toNat ∧
         n.toNat * n.toNat ≤ left.toNat + (i.toNat * n.toNat + j.toNat) ∧
-        m'.rounds + left.toNat ≤ m.rounds + n.toNat * n.toNat ∧ Distinct m.words i.toNat ∧
+        m'.rounds + left.toNat ≤ m.rounds + n.toNat * n.toNat ∧ Distinct m.words 384 i.toNat ∧
         ∀ j', j' < j.toNat → Span.Apart (span m.words 384 j') (span m.words 384 i.toNat))
-      (result := fun m' => Same Rest m m' ∧ (m'.words 44 = 1 ↔ Distinct m.words n.toNat) ∧
+      (result := fun m' => Same Rest m m' ∧ (m'.words 44 = 1 ↔ Distinct m.words 384 n.toNat) ∧
         m'.rounds ≤ m.rounds + n.toNat * n.toNat)
       ?_ ?_ _ _ _ _ _ _ ⟨Same.rfl, h1, by decide, hn', by rw [fuel]; omega, by rw [fuel]; exact Nat.le_refl _,
         fun i j a b => by simp at b; omega, by simp⟩
@@ -268,7 +268,7 @@ theorem compare_says (m : M) (n : UInt64) (h : n.toNat ≤ 128) (h1 : m.words 44
           exact ⟨s1, a2, by omega, a4, b5, b6, a7, by rw [ej]; exact before⟩
         · rw [dite_eq_right hj]
           rw [UInt64.lt_iff_toNat_lt, ej] at hj
-          have all : Distinct m.words (i.toNat + 1) := by
+          have all : Distinct m.words 384 (i.toNat + 1) := by
             intro i' j' h1 h2
             by_cases e : i' = i.toNat
             · subst e; exact before j' (by omega)
@@ -669,13 +669,12 @@ theorem ready_iff (h : Shows m s) : m.words 18 = 15 ↔ s.phase = .ready := by
   | sent stage => cases stage <;> decide
   | _ => decide
 
-theorem capacity_eq (h : Shows m s) : (capacity m).toNat = (OdoDrive.Sdhci.blocks s.csd).getD 0 ∧
+/-- What `capacity` computes, of any words. -/
+theorem capacity_csd (m : M) : (capacity m).toNat =
+    (OdoDrive.Sdhci.blocks (2 ^ 40 * (m.words 28).toNat + 2 ^ 104 * (m.words 29).toNat)).getD 0 ∧
     (capacity m).toNat ≤ 2 ^ 32 := by
   have l := (m.words 28).toNat_lt
   have u := (m.words 29).toNat_lt
-  have c : s.csd = 2 ^ 40 * (m.words 28).toNat + 2 ^ 104 * (m.words 29).toNat := by
-    rw [h.csdLow, h.csdHigh]; rfl
-  rw [c]
   unfold capacity OdoDrive.Sdhci.blocks bits
   show (if m.words 29 / 4194304 % 4 = 1 then (m.words 28 / 256 % 4194304 + 1) * 1024 else 0).toNat = _ ∧
     (if m.words 29 / 4194304 % 4 = 1 then (m.words 28 / 256 % 4194304 + 1) * 1024 else 0).toNat ≤ _
@@ -687,6 +686,12 @@ theorem capacity_eq (h : Shows m s) : (capacity m).toNat = (OdoDrive.Sdhci.block
       UInt64.toNat_div]
     simp only [UInt64.reduceToNat]; omega
   · rw [ite_eq_right q, ite_eq_right (mt e.mpr q)]; exact ⟨rfl, by decide⟩
+
+theorem capacity_eq (h : Shows m s) : (capacity m).toNat = (OdoDrive.Sdhci.blocks s.csd).getD 0 ∧
+    (capacity m).toNat ≤ 2 ^ 32 := by
+  have c : s.csd = 2 ^ 40 * (m.words 28).toNat + 2 ^ 104 * (m.words 29).toNat := by
+    rw [h.csdLow, h.csdHigh]; rfl
+  rw [c]; exact capacity_csd m
 
 /-- A step after one that left the state as it is. -/
 theorem Does.later {m0 m' : M} {answer : Answer} {job : Job} {a b n : Nat} (d : Does m m' answer job b)
@@ -856,7 +861,7 @@ theorem submit_does (h : Shows m s) {kind first count n now : UInt64}
     unfold Rest; unfold Fixed at hj; omega
   have own : ∀ {m' : M}, Same Rest m1 m' → Shows m' s1 := fun q => sh1.through (fixed q) (q.less fun j hj => by
     unfold Rest; unfold Own at hj; omega)
-  have mov : OdoDrive.Sdhci.taken (configOf m.words) s1 job = true ↔ m2.words 44 = 1 ∧ Distinct m1.words n.toNat := by
+  have mov : OdoDrive.Sdhci.taken (configOf m.words) s1 job = true ↔ m2.words 44 = 1 ∧ Distinct m1.words 384 n.toNat := by
     rw [tk, k2, ← distinct_iff, bytes]
     unfold OdoDrive.Sdhci.movable OdoDrive.Sdhci.together total
     rw [decide_eq_true (cond.mp hc)]
@@ -892,7 +897,7 @@ theorem submit_does (h : Shows m s) {kind first count n now : UInt64}
   have r3 : m3.rounds ≤ m1.rounds + 18304 := by have := Nat.mul_le_mul hn hn; omega
   have x3 : spans m3.words 384 n.toNat = spans m1.words 384 n.toNat :=
     spans_congr fun j _ _ => k13 j (by unfold Rest; omega)
-  have dis : Distinct m2.words n.toNat ↔ Distinct m1.words n.toNat := by
+  have dis : Distinct m2.words 384 n.toNat ↔ Distinct m1.words 384 n.toNat := by
     rw [← distinct_iff, ← distinct_iff, spans_congr fun j _ _ => k1 j (by unfold Rest; omega)]
   rw [dis] at q2
   by_cases z : m3.words 44 = 1

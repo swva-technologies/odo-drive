@@ -189,6 +189,20 @@ def newsOf (words : Nat → UInt64) (job : Job) : List (News Job) :=
   | 5 => [.finished ticket none, .returned ticket]
   | _ => [.returned ticket]
 
+/-- What a step has to answer to some words and numbers: the configuration, which stays, the new state, the
+actions and the news. `none` if the words are not a driver's, or the call is none. -/
+def stepped (words : Nat → UInt64) (what a b count now : UInt64) :
+    Option (Config × State × List Action × List (News Job)) :=
+  match holds words, callOf words what a b count now with
+  | some (c, s), some x => some (c, call c s x)
+  | _, _ => none
+
+/-- How many blocks the card has that is ready, by some words. -/
+def blocksIn (words : Nat → UInt64) : Nat :=
+  match phaseOf (words 18).toNat with
+  | some p => capacityOf (stateIn words p)
+  | none => 0
+
 /-! ## The judge -/
 
 /-- The number of a refusal. 0 stands for none. -/
@@ -201,6 +215,18 @@ def Refusal.number : Refusal → Nat
   | .reach => 6
   | .memory => 7
   | .table => 8
+
+/-- The refusal with a number. -/
+def refusalOf : Nat → Option Refusal
+  | 1 => some .many
+  | 2 => some .version
+  | 3 => some .descriptors
+  | 4 => some .voltage
+  | 5 => some .clock
+  | 6 => some .reach
+  | 7 => some .memory
+  | 8 => some .table
+  | _ => none
 
 /-- What the judge has to answer to some words: the configuration and how the driver starts, or why not. -/
 def judged (words : Nat → UInt64) : Except Refusal (Config × State) :=
