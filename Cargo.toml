@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: MIT
 #
 # `cargo xtask` is the single entry point: it drives Rust and Lean, so contributors and CI run the
-# same commands. The drivers' crates join in `crates/` with their steps.
+# same commands. `crates/build` is not a crate: the build scripts include it.
 [workspace]
 resolver = "2"
-members = ["xtask"]
+members = ["crates/odo-drive-core", "crates/odo-drive-test", "xtask"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.94"
 repository = "https://github.com/swva-technologies/odo-drive"
@@ -21,3 +21,11 @@ unreachable_pub = "warn"
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 undocumented_unsafe_blocks = "warn"
+
+# Nothing here unwinds: the drivers are part of programs without a runtime.
+[profile.release]
+overflow-checks = true
+panic = "abort"
+
+[profile.dev]
+panic = "abort"

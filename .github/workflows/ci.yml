@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [fmt --check, lint, test, lean, gates]
+        part: [fmt --check, lint, test, image, lean, gates]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -30,6 +30,9 @@ jobs:
           persist-credentials: false
       - name: Install zstd and shellcheck
         run: sudo apt-get update -qq && sudo apt-get install -y -qq zstd shellcheck
+      - name: Install QEMU
+        if: matrix.part == 'image' || matrix.part == 'gates'
+        run: sudo apt-get install -y -qq qemu-system-arm
       - name: Install markdownlint
         if: matrix.part == 'lint'
         run: npm install --global --ignore-scripts markdownlint-cli2@0.18.1

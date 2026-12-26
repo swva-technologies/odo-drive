@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "odo-drive-test"
+description = "Test program: replays the specifications, plays hostile devices and counts instructions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+odo-drive-core = { path = "../odo-drive-core" }
+
+[lints]
+workspace = true

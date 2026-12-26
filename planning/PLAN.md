@@ -1,16 +1,16 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Plan
 
-The order of work for version 0.1.0 and after. Steps run in order, and each starts when the one before is
+The order of work for version 0.1.1 and after. Steps run in order, and each starts when the one before is
 merged. The numbers are the order.
 
-**Status: step 1 is under review. No promise is proved, and there is no driver.**
+**Status: step 2 is under review. The shared part is proved, and there is no driver.**
 
 | Step | Result | Status |
 |---|---|---|
-| 1 | Rules, threat model, plan and theorem statements | under review |
-| 2 | The shared part: memory, the general theorem, register access, gates | next |
-| 3 | SD card on SDHCI, the pilot. It is measured, and the maintainer decides how to go on | |
+| 1 | Rules, threat model, plan and theorem statements | merged |
+| 2 | The shared part: memory, the general theorem, register access, gates | under review |
+| 3 | SD card on SDHCI, the pilot. It is measured, and the maintainer decides how to go on | next |
 | 4 | USB on xHCI: hubs, keyboards and mice | |
 | 5 | Ethernet on the Cadence GEM family | |
 
@@ -54,6 +54,22 @@ that are replayed on the host and under QEMU, with an instruction count.
 | 2.8 | The audit learns to compare a promise with its proof | 2.2 |
 
 The step is done when a core of the shared part, 2.3, runs under QEMU by way of all of this.
+
+**What it measured.** Instructions under QEMU, `cargo xtask image`, on 26 December 2026. They are no times.
+
+| Work | Compiled from Lean | Written in Rust |
+|---|---|---|
+| Read a register write from a list | 68.5 | 57.8 |
+| Read a descriptor of 4 words from a list | 102.0 | 79.0 |
+| Write a descriptor of 4 words into a list, by the test's script | 201.0 | 172.0 |
+
+To read a descriptor of 4 words and a register write from a list, and carry them out, takes 362 instructions.
+The bare accesses, with their addresses checked, take 56. So a list costs about 300 instructions for
+such a request, on top of what the driver's core does. Row 3.7 weighs that. The test fails if a core takes more
+than half as many instructions again as its Rust version.
+
+**The Rust that touches registers or shared memory** is `registers.rs`, `shared.rs` and `barriers.rs` of
+`odo-drive-core`. `carry.rs` and `device.rs` say in which order.
 
 ## Step 3: SD card
 

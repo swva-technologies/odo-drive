@@ -12,11 +12,12 @@ theorems hold only if the duties are kept.
 | C2 | Give each device memory that nothing else uses, with its bus addresses. The bus address may differ from the processor's |
 | C3 | Say truthfully whether the device snoops the caches, and what the cache line size is |
 | C4 | Give access to that memory in the way the configuration states. See "Caches" |
-| C5 | Hand over the registers of the controller, and apart from them those of the board part |
+| C5 | Hand over the registers of the controller, and apart from them those of the board part, both mapped as device memory |
 | C6 | Tell the time, never backwards, and call when the time is due that the driver names. Without that no limit on time holds |
 | C7 | Do not touch a buffer between giving it to a driver and getting it back |
 | C8 | Treat what is in a buffer as hostile |
 | C9 | When a driver says that its controller did not stop, cut the controller's power or reset it by other means before that memory is used for anything else |
+| C10 | When a driver answers with a `Fault`, stop the device by other means and start the driver again. The proofs rule a fault out, so one means that a duty was not kept or that the Rust part has a bug |
 
 ## Caches
 
@@ -28,6 +29,9 @@ devices do not snoop the caches:
 | Data buffers, all drivers | yes | yes, in whole cache lines |
 | Rings of SDHCI and xHCI | yes | yes. The driver's words and the device's never share a line |
 | Rings of the GEM | yes | **no**, with lines of 64 bytes |
+
+The caller implements `Cache` of `odo-drive-core` for the kind of memory it gives: clean, and refresh, which
+invalidates. `Same` is for memory that needs neither.
 
 A GEM descriptor has 8 or 16 bytes, and the driver and the device both write it. Several share a cache
 line. When the driver cleans the line to hand over one, it writes back its old copy of the others, and

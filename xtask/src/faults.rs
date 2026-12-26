@@ -18,6 +18,12 @@ enum Gate {
     Audit,
     /// The checks in `checks.rs`.
     Tree,
+    /// The check in `unsafe_places.rs`.
+    Unsafe,
+    /// The test program on this machine, for which the cores are linked.
+    Host,
+    /// The test program under QEMU.
+    Emulated,
 }
 
 /// A fault: its name, the file it goes into, what is added at the end or replaced there, a module that
@@ -50,7 +56,31 @@ const fn added(
     }
 }
 
+const fn replaced(
+    name: &'static str,
+    file: &'static str,
+    old: &'static str,
+    text: &'static str,
+    gate: Gate,
+    says: &'static str,
+) -> Fault {
+    Fault {
+        name,
+        file,
+        replaces: Some(old),
+        text,
+        imported: None,
+        gate,
+        says,
+    }
+}
+
 const PROMISES: &str = "lean/OdoDrive/Promises.lean";
+const WORDS: &str = "lean/OdoDrive/Core/Words.lean";
+const WRITER: &str = "lean/OdoDriveTest/Writer.lean";
+const CARRY: &str = "crates/odo-drive-core/src/carry.rs";
+const REGISTERS: &str = "crates/odo-drive-core/src/registers.rs";
+const SHARED: &str = "crates/odo-drive-core/src/shared.rs";
 const ROOT_MODULE: &str = "lean/OdoDrive.lean";
 const GEM: &str = "lean/OdoDrive/Hardware/Gem.lean";
 
@@ -154,12 +184,131 @@ const FAULTS: &[Fault] = &[
         Gate::Tree,
         "a package from elsewhere",
     ),
+    replaced(
+        "a specification that imports a core",
+        "lean/OdoDrive/Spec/Actions.lean",
+        "import OdoDrive.Promises\n",
+        "import OdoDrive.Promises\nimport OdoDrive.Core.Words\n",
+        Gate::Audit,
+        "from a higher layer",
+    ),
+    added(
+        "a core that no theorem is about",
+        WORDS,
+        "\n/-- F. -/\n@[export odo_drive_f] def f (a : UInt64) : UInt64 := a\n",
+        Gate::Audit,
+        "no theorem in Kept is about it",
+    ),
+    added(
+        "a promise kept on an assumption",
+        "lean/OdoDriveAudit/Kept.lean",
+        "\n/-- F. -/\ntheorem f (h : False) : OdoDrive.Core.Actions.reader.Promise := h.elim\n",
+        Gate::Audit,
+        "rests on an assumption",
+    ),
+    replaced(
+        "a core that allocates",
+        WRITER,
+        "  else m\n\nend OdoDrive.Test",
+        ALLOCATES,
+        Gate::Build,
+        "Compiled.lean",
+    ),
+    replaced(
+        "a core that needs Lean's runtime",
+        WRITER,
+        "  else m\n\nend OdoDrive.Test",
+        ALLOCATES,
+        Gate::Host,
+        "the core does not stand alone",
+    ),
+    added(
+        "unsafe in a new place",
+        "crates/odo-drive-core/src/machine.rs",
+        "\n/// F.\n#[allow(unsafe_code)]\npub const unsafe fn f() {}\n",
+        Gate::Unsafe,
+        "unsafe is not allowed here",
+    ),
+    added(
+        "one more unsafe in an old place",
+        SHARED,
+        "\n/// F.\npub const unsafe fn f() {}\n",
+        Gate::Unsafe,
+        "and the list says",
+    ),
+    replaced(
+        "an action read wrongly by its Rust face",
+        "crates/odo-drive-core/src/actions.rs",
+        "        6 => Action::Clean(buffer),\n        7 => Action::Refresh(buffer),",
+        "        7 => Action::Clean(buffer),\n        6 => Action::Refresh(buffer),",
+        Gate::Host,
+        "another action was read",
+    ),
+    replaced(
+        "a descriptor's word read twice",
+        CARRY,
+        "        *word = machine.get(word_at(address, i)?)?;",
+        "        machine.get(word_at(address, i)?)?;\n        *word = machine.get(word_at(address, i)?)?;",
+        Gate::Host,
+        "an action was done wrongly",
+    ),
+    replaced(
+        "a missing barrier before the word that hands over",
+        CARRY,
+        "    machine.writes_first();\n    machine.put",
+        "    machine.put",
+        Gate::Host,
+        "an action was done wrongly",
+    ),
+    replaced(
+        "shared memory read twice",
+        SHARED,
+        "        Ok(unsafe { place.read_volatile() })",
+        "        Ok(unsafe {\n            place.read_volatile();\n            place.read_volatile()\n        })",
+        Gate::Emulated,
+        "a word of shared memory was not read once",
+    ),
+    replaced(
+        "a register read twice",
+        REGISTERS,
+        "Width::Byte => address.read_volatile().into(),",
+        "Width::Byte => (address.read_volatile(), address.read_volatile()).1.into(),",
+        Gate::Emulated,
+        "a register was not read once",
+    ),
+    replaced(
+        "a register outside of the window",
+        REGISTERS,
+        "place.offset.checked_add(bytes)? <= self.length",
+        "place.offset <= self.length",
+        Gate::Host,
+        "registers or shared memory went wrong",
+    ),
+    replaced(
+        "a core over its budget",
+        "crates/odo-drive-test/src/bare_metal.rs",
+        "const BUDGET: u64 = 3;",
+        "const BUDGET: u64 = 1;",
+        Gate::Emulated,
+        "over budget",
+    ),
 ];
+
+/// What makes the test program's core print a number.
+const ALLOCATES: &str =
+    "  else if (toString count).length = 99 then m.tick else m\n\nend OdoDrive.Test";
 
 /// Plants every fault and says whether every gate caught its own.
 pub(crate) fn all_caught(root: &Path) -> bool {
     // Each copy begins with what is built here, and every gate has to pass before a fault is in it.
-    for gate in [Gate::Build, Gate::Audit, Gate::Tree] {
+    for gate in [
+        Gate::Build,
+        Gate::Audit,
+        Gate::Tree,
+        Gate::Unsafe,
+        Gate::Host,
+        Gate::Emulated,
+    ] {
         if let (false, said) = ask(root, gate) {
             eprintln!("a gate fails without a fault: {said}");
             return false;
@@ -229,19 +378,26 @@ fn ask(dir: &Path, gate: Gate) -> (bool, String) {
     let audit = ["env", "lean", "lean/OdoDriveAudit/Audit.lean"];
     match gate {
         Gate::Build => output(dir, "lake", &["build"]),
-        // Only the library is built first, so that it is the audit that has to fail.
-        Gate::Audit => match output(dir, "lake", &["build", "OdoDrive"]) {
+        // Only what it reads is built first, so that it is the audit that has to fail.
+        Gate::Audit => match output(dir, "lake", &["build", AUDITED[0], AUDITED[1]]) {
             (true, _) => output(dir, "lake", &audit),
             failed => failed,
         },
-        Gate::Tree => match std::env::current_exe() {
-            Ok(me) => output(
-                dir,
-                &me.to_string_lossy(),
-                &["tree", &dir.to_string_lossy()],
-            ),
-            Err(error) => (false, error.to_string()),
-        },
+        Gate::Tree => itself(dir, "tree"),
+        Gate::Unsafe => itself(dir, "unsafe"),
+        Gate::Host => itself(dir, "host"),
+        Gate::Emulated => itself(dir, "emulated"),
+    }
+}
+
+/// What the audit reads.
+const AUDITED: [&str; 2] = ["OdoDrive", "OdoDriveAudit.Kept"];
+
+/// Runs one check of this program on another tree.
+fn itself(dir: &Path, check: &str) -> (bool, String) {
+    match std::env::current_exe() {
+        Ok(me) => output(dir, &me.to_string_lossy(), &[check, &dir.to_string_lossy()]),
+        Err(error) => (false, error.to_string()),
     }
 }
 
