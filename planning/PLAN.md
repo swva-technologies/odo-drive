@@ -107,7 +107,7 @@ many as the Rust version.
 
 | Size | |
 |---|---|
-| Machine code of the core | 6,816 bytes, and 152 bytes of constants |
+| Machine code of the core | 6,876 bytes, and 152 bytes of constants |
 | The core in Lean | 676 lines |
 | What it has to do, in Lean: the specification and the hardware | 943 lines |
 | Proofs: that the specification keeps the promises, and that the core is the specification | 2,353 and 3,149 lines |
