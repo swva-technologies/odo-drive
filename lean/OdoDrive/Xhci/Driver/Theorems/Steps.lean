@@ -202,10 +202,9 @@ theorem done_still {v : Nat} {b : Span} (h : ∀ v, Register t usbCommand v → 
   .inr ⟨v, rfl, hv, fun ⟨w, h1, h2⟩ => by rw [h w h1] at h2; cases h2⟩
 
 /-- A lane is closed, and its buffer comes back. -/
-theorem says_freed {k : Nat} (hk : 1 ≤ k) {e : Event} (h : ∀ k, 1 ≤ k → (s.lanes k).Has c t k (loans k))
+theorem says_freed {k : Nat} {e : Event} (hl : (s.lanes k).Has c t k (loans k))
     (d : ∀ x, loans k = some x → Lent c t (k / 4) (k % 4) (s.lanes k) x → x.Free driver (e :: t)) :
     Says c (e :: t) time n loans (freed (s.lanes k)) n (loans.set k none) := by
-  have hl := h k hk
   unfold freed
   by_cases h2 : (s.lanes k).mode = 2
   · rw [ite_eq_left h2]
@@ -235,7 +234,7 @@ theorem Good.releases (g : Good c s t time loans) (hp : s.phase = halting) {v : 
     · have hm := g.nowhere
       rw [h, Loans.set_same h0]
       unfold freed; rw [ite_eq_right (by omega), ite_eq_right (by omega)]; exact .nil
-    · exact says_freed (by omega) g.lanes fun x _ h4 => free_now h4.before fun b _ => done_still (g.still (.inl hp)) hv
+    · exact says_freed (g.lanes _ (by omega)) fun x _ h4 => free_now h4.before fun b _ => done_still (g.still (.inl hp)) hv
   · exact { now := g'.now, kept := g'.kept, told := g'.told, ports := g'.ports
             cycles := ⟨g.cycles.1, fun k => by rw [m0]; split; exact Nat.le_refl _; exact g.cycles.2 k⟩
             idle := g'.idle, still := g'.still, zero := g'.zero
