@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
-import OdoDrive.Spec.Actions
+import OdoDrive.Actions.Spec
 import OdoDrive.Spec.Sdhci
 import OdoDrive.Spec.SdhciJudge
 
@@ -11,7 +11,7 @@ what they mean, so that the theorem about the core is about every content that t
 
 | Words | Hold |
 |---|---|
-| 0 to 7 | the reader's, see `OdoDrive.Spec.Actions` |
+| 0 to 7 | the reader's, see `OdoDrive.Actions.Spec` |
 | 8 to 17 | how many ranges for buffers, how rings and buffers are shared, address bits, whether addresses are long, entries, limit, clock, whether it is fast, how many writes to the board |
 | 18 to 32 | the fields of `State`, in their order, without the loan |
 | 33 to 36 | the loan: its kind (0 none, 1 read, 2 write, 3 flush), first block, how many, how many buffers |

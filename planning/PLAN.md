@@ -1,17 +1,17 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Plan
 
-The order of work for version 0.1.2 and after. Steps run in order, and each starts when the one before is
+The order of work for version 0.1.3 and after. Steps run in order, and each starts when the one before is
 merged. The numbers are the order.
 
-**Status: step 3 is under review. The SD card driver is proved and runs on two emulated machines. It has not run
-on a real board.**
+**Status: step 3 is merged. The SD card driver is proved and runs on two emulated machines. It has not run
+on a real board. Step 4 is next, and beside it the Lean files move to one layout.**
 
 | Step | Result | Status |
 |---|---|---|
 | 1 | Rules, threat model, plan and theorem statements | merged |
 | 2 | The shared part: memory, the general theorem, register access, gates | merged |
-| 3 | SD card on SDHCI, the pilot. It is measured | under review |
+| 3 | SD card on SDHCI, the pilot. It is measured | merged |
 | 4 | USB on xHCI: hubs, keyboards and mice | next |
 | 5 | Ethernet on the Cadence GEM family | |
 
@@ -27,8 +27,8 @@ A layer is a module until a second controller needs it to be a crate.
 
 ## What every core owes
 
-Its specification, its code and its proof are three files, in `Spec/`, `Core/` and `Refinement/`. It gives
-the same answer as the specification, reaches only its own memory, always stops, and goes round its loops
+Its specification, its code and its proof are three files of one unit, `Spec`, `Impl` and `Refinement`
+(decision D33). The code gives the same answer as the specification, reaches only its own memory, always stops, and goes round its loops
 at most as often as its configuration allows (`Core.Promise`). It comes with answers of the specification
 that are replayed on the host and under QEMU, with an instruction count.
 
@@ -130,6 +130,16 @@ many as the Rust version.
 
 **The maintainer decided on 26 December 2026:** USB comes next, built in the same way. The 1.8 volt modes come after
 Ethernet. They need a board on which the pilot has run first.
+
+## Beside the steps: the layout of the Lean files
+
+Decision D33 says what the layout is. Names, statements and proofs stay as they are.
+
+| Row | Work | Status |
+|---|---|---|
+| L.1 | The shared units: `Memory`, `Words`, `Actions`, `Confined` and the test core. The gates, with a list of the modules that have not moved | under review |
+| L.2 | The SD card: `Sdhci/Driver` and `Sdhci/Judge`. The build learns to link a core from two modules | |
+| L.3 | `Hardware` and `Promises`, after step 4 is merged, which changes both. The list is then empty and goes. `CLAUDE.md` states the rule, and a document describes it | |
 
 ## Step 4: USB
 

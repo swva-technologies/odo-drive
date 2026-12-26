@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! The face of the proved reader, `OdoDrive.Core.Actions.next`.
 //!
-//! `OdoDrive.Refinement.Actions` proves that it reads any memory as `OdoDrive.Spec.Actions` says, and gives
+//! `OdoDrive.Actions.Refinement` proves that it reads any memory as `OdoDrive.Actions.Spec` says, and gives
 //! back the actions that a driver's core listed. `view` there and here turn the same words into an action, by
 //! the same table.
 

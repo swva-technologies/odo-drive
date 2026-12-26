@@ -1,7 +1,8 @@
 -- SPDX-License-Identifier: MIT
 import Lean
 import OdoDrive
-import OdoDriveTest.Writer
+import OdoDriveAudit.Layout
+import OdoDriveTest.Writer.Impl
 
 /-!
 # Audit of what the cores compile to
@@ -17,6 +18,8 @@ allowed, and anything this file does not recognise is refused:
   core, which would read 0.
 * **No recursion but the shared loop.** `OdoDrive.Core.loop` counts its rounds, so no work that grows with
   the input escapes the count.
+* **No code from elsewhere.** What is linked lies in the `Impl` file of a unit. A specification can be run, and the
+  test vectors do so, but no core runs one.
 
 It starts from the exported functions, since nothing else is linked: the build links
 each core by itself and drops the rest.
@@ -151,9 +154,10 @@ run_cmd do
         if isExport env decl then exported := decl :: exported
   if exported.isEmpty then throwError "no exported core found: the audit read nothing"
   let (size, wrong) := judge env exported
+  let wrong := wrong ++ homeFaults env (reach env exported).toList
   unless wrong.isEmpty do
     throwError m!"compiled-core audit failed:\n{"\n".intercalate wrong}"
   logInfo m!"compiled-core audit: {exported.length} exported calls reach {size} functions, \
-    with no allocation, no reference count and no loop but the shared one"
+    with no allocation, no reference count, no loop but the shared one, and all in Impl modules"
 
 end OdoDriveAudit
