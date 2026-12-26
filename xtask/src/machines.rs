@@ -178,12 +178,16 @@ pub(crate) fn board(root: &Path) -> bool {
 
 /// Compares a card, or a copy of one, with what the program had to leave on it.
 pub(crate) fn compare(card: &Path) -> bool {
-    match look(card, u64::MAX) {
-        Ok(None) => println!("the card holds what it has to"),
-        Ok(Some(why)) => eprintln!("{why}"),
-        Err(error) => eprintln!("{}: {error}", card.display()),
-    }
-    matches!(look(card, u64::MAX), Ok(None))
+    let why = match look(card, u64::MAX) {
+        Ok(None) => {
+            println!("the card holds what it has to");
+            return true;
+        }
+        Ok(Some(why)) => why,
+        Err(error) => error.to_string(),
+    };
+    eprintln!("{}: {why}", card.display());
+    false
 }
 
 /// Runs the test program on both machines, and the one for a real board on its emulation.

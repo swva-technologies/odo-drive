@@ -83,6 +83,13 @@ device. So a list ends with its question, and Rust gives the answer to the core 
 
 This adds a promise that each driver has to keep. It takes none away.
 
+## D23: two layers of tests
+
+The machine in the program notes every step. It sees a word that is read twice, a missing barrier and a
+wrong order in `carry.rs`. But it stands in for `registers.rs` and `shared.rs`, so it cannot see what
+they do. For those, the program reads the data register of QEMU's `fw_cfg` device, which gives the next
+byte of a text at each read. A second read loses a letter.
+
 ## D25: one way to handle an error
 
 After an error, the standard lets a driver reset only a part of the controller, stop the card and go on. That is
@@ -99,10 +106,3 @@ flushes may be another: Odo's guest may flush what an earlier request of its own
 
 No package has a QEMU with a Raspberry Pi 5. `cargo xtask emulator` fetches the commit that `xtask/src/machines.rs`
 names and builds only what the test needs. Nothing of it is part of a driver or of this repository.
-
-## D23: two layers of tests
-
-The machine in the program notes every step. It sees a word that is read twice, a missing barrier and a
-wrong order in `carry.rs`. But it stands in for `registers.rs` and `shared.rs`, so it cannot see what
-they do. For those, the program reads the data register of QEMU's `fw_cfg` device, which gives the next
-byte of a text at each read. A second read loses a letter.
