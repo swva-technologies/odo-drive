@@ -22,6 +22,10 @@ mod lists;
 mod memory;
 mod sd;
 mod sd_hostile;
+#[cfg(target_os = "none")]
+mod sd_machine;
+mod sd_measure;
+mod sd_written;
 mod vectors;
 mod written;
 
@@ -41,6 +45,8 @@ fn main() -> Result<(), vectors::Failure> {
     let [lists, sd] = all()?;
     println!("lists of actions: {lists} vectors agree with the specification");
     println!("SD card driver: {sd} vectors agree with the specification");
+    // Nothing is counted here, but both versions have to do the same.
+    sd_measure::measure(&mut String::new(), || 0)?;
     println!("hostile devices, registers and shared memory: as they should be");
     Ok(())
 }

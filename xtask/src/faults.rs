@@ -24,6 +24,8 @@ enum Gate {
     Host,
     /// The test program under QEMU.
     Emulated,
+    /// The SD card driver on two emulated machines.
+    Machines,
 }
 
 /// A fault: its name, the file it goes into, what is added at the end or replaced there, a module that
@@ -78,6 +80,7 @@ const fn replaced(
 const PROMISES: &str = "lean/OdoDrive/Promises.lean";
 const WORDS: &str = "lean/OdoDrive/Core/Words.lean";
 const WRITER: &str = "lean/OdoDriveTest/Writer.lean";
+const DRIVER: &str = "crates/odo-drive-sd/src/driver.rs";
 const CARRY: &str = "crates/odo-drive-core/src/carry.rs";
 const REGISTERS: &str = "crates/odo-drive-core/src/registers.rs";
 const SHARED: &str = "crates/odo-drive-core/src/shared.rs";
@@ -292,6 +295,54 @@ const FAULTS: &[Fault] = &[
         Gate::Emulated,
         "over budget",
     ),
+    replaced(
+        "a buffer given back before the controller has stopped",
+        DRIVER,
+        "3 => (Some(Err(Failed)), false),",
+        "3 => (Some(Err(Failed)), true),",
+        Gate::Host,
+        "buffers of nothing",
+    ),
+    replaced(
+        "a card's register in another place",
+        "crates/odo-drive-sd/src/registers.rs",
+        "0x30 | 0x34 | 0x36",
+        "0x34 | 0x36",
+        Gate::Host,
+        "a register or value that does not fit",
+    ),
+    replaced(
+        "a core that differs from its specification",
+        "lean/OdoDrive/Spec/Sdhci.lean",
+        "def moment : Nat := 100",
+        "def moment : Nat := 101",
+        Gate::Host,
+        "Refinement",
+    ),
+    replaced(
+        "another value for the board",
+        "crates/odo-drive-sd/src/board.rs",
+        "(PIN_SELECT, 2)",
+        "(PIN_SELECT, 1)",
+        Gate::Machines,
+        "the board part was not written",
+    ),
+    replaced(
+        "a controller's memory for descriptors at another address",
+        "crates/odo-drive-core/src/shared.rs",
+        "            address: self.address,\n            length: self.length,",
+        "            address: self.address + 8,\n            length: self.length - 8,",
+        Gate::Machines,
+        "xlnx-versal-virt: the program failed",
+    ),
+    replaced(
+        "a program that expects more of the card than was written",
+        "crates/odo-drive-test/src/sd_machine.rs",
+        "    move |i| !(first",
+        "    move |i| 1 ^ !(first",
+        Gate::Machines,
+        "of the card is not what it has to be",
+    ),
 ];
 
 /// What makes the test program's core print a number.
@@ -300,6 +351,9 @@ const ALLOCATES: &str =
 
 /// Plants every fault and says whether every gate caught its own.
 pub(crate) fn all_caught(root: &Path) -> bool {
+    if !crate::machines::emulator() {
+        return false;
+    }
     // Each copy begins with what is built here, and every gate has to pass before a fault is in it.
     for gate in [
         Gate::Build,
@@ -308,6 +362,7 @@ pub(crate) fn all_caught(root: &Path) -> bool {
         Gate::Unsafe,
         Gate::Host,
         Gate::Emulated,
+        Gate::Machines,
     ] {
         if let (false, said) = ask(root, gate) {
             eprintln!("a gate fails without a fault: {said}");
@@ -387,6 +442,7 @@ fn ask(dir: &Path, gate: Gate) -> (bool, String) {
         Gate::Unsafe => itself(dir, "unsafe"),
         Gate::Host => itself(dir, "host"),
         Gate::Emulated => itself(dir, "emulated"),
+        Gate::Machines => itself(dir, "both"),
     }
 }
 

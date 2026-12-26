@@ -335,7 +335,7 @@ impl Machine for Controller {
         }
         // It says what it says of itself only once, and that is true here.
         let good = match register {
-            0x40 => 0x112900b2 + (self.dice.below(200) as u32 + 1 << 8),
+            0x40 => 0x112900b2 + ((self.dice.below(200) as u32 + 1) << 8),
             0xfe => 2,
             _ => self.good(register),
         };

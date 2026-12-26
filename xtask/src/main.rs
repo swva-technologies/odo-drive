@@ -3,6 +3,7 @@
 
 mod checks;
 mod faults;
+mod machines;
 mod unsafe_places;
 
 use std::path::{Path, PathBuf};
@@ -14,14 +15,18 @@ const TARGET: &str = "aarch64-unknown-none-softfloat";
 const HELP: &str = "\
 cargo xtask <command>
 
-  setup   install the pinned Lean toolchain
-  fmt     rustfmt; with --check, only look
-  lint    clippy, where unsafe stands, the text checks, the versions, markdownlint and shellcheck
-  test    the tests of the tools
-  image   the test program on this machine and under QEMU, with its instruction counts
-  lean    build the Lean side and run the audit
-  gates   plant one fault for each gate and see that it is caught
-  ci      everything CI runs, in one go";
+  setup     install the pinned Lean toolchain
+  emulator  build the emulated Raspberry Pi 5 from its pinned commit, once
+  fmt       rustfmt; with --check, only look
+  lint      clippy, where unsafe stands, the text checks, the versions, markdownlint and shellcheck
+  test      the tests of the tools
+  image     the test program on this machine and under QEMU, with its instruction counts
+  machines  the SD card driver on two emulated machines, with a real card behind it
+  board     make the program and the card for the test on a real board
+  card      compare a card that was in that test, or a copy of it, with what has to be on it
+  lean      build the Lean side and run the audit
+  gates     plant one fault for each gate and see that it is caught
+  ci        everything CI runs, in one go";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -34,6 +39,10 @@ fn main() -> ExitCode {
         ["lint"] => lint(&root),
         ["test"] => test(&root),
         ["image"] => image(&root),
+        ["emulator"] => machines::emulator(),
+        ["machines"] => machines::run(&root),
+        ["board"] => machines::board(&root),
+        ["card", card] => machines::compare(Path::new(card)),
         ["lean"] => lean(&root),
         ["gates"] => faults::all_caught(&root),
         // For `gates`: one check alone, on another tree.
@@ -41,10 +50,19 @@ fn main() -> ExitCode {
         ["unsafe", dir] => unsafe_places::check(Path::new(dir)),
         ["host", dir] => on_host(Path::new(dir)),
         ["emulated", dir] => emulated(Path::new(dir)),
+        ["both", dir] => machines::both(Path::new(dir)),
         // Every part runs, so that one run shows every failure.
-        ["ci"] => [format_check, lint, test, image, lean, faults::all_caught]
-            .iter()
-            .fold(true, |good, part| part(&root) && good),
+        ["ci"] => [
+            format_check,
+            lint,
+            test,
+            image,
+            machines::run,
+            lean,
+            faults::all_caught,
+        ]
+        .iter()
+        .fold(true, |good, part| part(&root) && good),
         _ => {
             eprintln!("{HELP}");
             false
@@ -108,9 +126,10 @@ fn image(root: &Path) -> bool {
 fn lint(root: &Path) -> bool {
     let everything = "--workspace --all-targets".to_owned();
     // The code that only the target has.
-    let there = format!("-p odo-drive-core -p odo-drive-test --target {TARGET}");
+    let there = format!("-p odo-drive-core -p odo-drive-sd -p odo-drive-test --target {TARGET}");
+    let board = format!("-p odo-drive-test --features board --target {TARGET}");
     let mut good = true;
-    for part in [everything, there] {
+    for part in [everything, there, board] {
         let clippy = format!("clippy --locked {part} -- -D warnings");
         good &= run(root, "cargo", &clippy.split(' ').collect::<Vec<_>>());
     }

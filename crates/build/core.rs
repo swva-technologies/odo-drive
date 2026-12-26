@@ -93,7 +93,9 @@ impl Core {
         run(Command::new(tools.join("bin/clang"))
             .args(target_flags(&env::var("TARGET")?)?)
             .args(["-std=c11", "-O2", "-ffreestanding", "-nostdinc"])
-            .args(["-ffunction-sections", "-Wall", "-Werror"])
+            // What a core does not reach is dropped, functions and constants alike.
+            .args(["-ffunction-sections", "-fdata-sections"])
+            .args(["-Wall", "-Werror"])
             // Lean emits labels and temporaries it does not always use.
             .args(["-Wno-unused-label", "-Wno-unused-variable"])
             .args(["-Wno-unused-value", "-Wno-unused-but-set-variable"])

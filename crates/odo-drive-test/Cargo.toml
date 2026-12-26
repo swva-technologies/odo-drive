@@ -13,5 +13,9 @@ publish = false
 odo-drive-core = { path = "../odo-drive-core" }
 odo-drive-sd = { path = "../odo-drive-sd" }
 
+[features]
+# For a real Raspberry Pi 5: a plain image that talks through the serial port.
+board = []
+
 [lints]
 workspace = true
