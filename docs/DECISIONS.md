@@ -37,6 +37,7 @@ technical choice made while planning; the maintainer can change any of them. Num
 | D29 | The driver counts the cards that it saw, by what they say of themselves. So a caller can tell that the card is another one | Default |
 | D30 | The driver takes its grant from the machine that carries out its actions. `Machine` and `Cache` say what memory there is and how large a cache line is, so the two cannot differ | Default |
 | D31 | The emulated Raspberry Pi 5 is built from source, from one pinned commit of `rpi5_machine`. Its build may use Git, Make, Ninja, a C compiler, Python 3 and the headers of GLib, Pixman and libfdt | Default |
+| D32 | After the SD card pilot, USB is next and is built in the same way. The modes of SD cards at 1.8 volts come after Ethernet | Maintainer |
 
 ## D7: a core that lists actions
 

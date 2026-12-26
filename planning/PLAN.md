@@ -11,7 +11,7 @@ on a real board.**
 |---|---|---|
 | 1 | Rules, threat model, plan and theorem statements | merged |
 | 2 | The shared part: memory, the general theorem, register access, gates | merged |
-| 3 | SD card on SDHCI, the pilot. It is measured, and the maintainer decides how to go on | under review |
+| 3 | SD card on SDHCI, the pilot. It is measured | under review |
 | 4 | USB on xHCI: hubs, keyboards and mice | next |
 | 5 | Ethernet on the Cadence GEM family | |
 
@@ -82,7 +82,7 @@ than half as many instructions again as its Rust version.
 | 3.4 | Its core and proof | 3.3 |
 | 3.5 | `odo-drive-sd`, with the board parts of the Raspberry Pi 5 and of the second machine | 3.4 |
 | 3.6 | Tests: read, write, flush and capacity on both machines, hostile cards and controllers, a card pulled out | 3.5 |
-| 3.7 | Measurements, below. **The maintainer decides before step 4** | 3.6 |
+| 3.7 | Measurements, below. The maintainer has decided on step 4 | 3.6 |
 | 3.8 | `docs/BOARD_TEST.md`: the test on a real Raspberry Pi 5, which the maintainer runs, and `docs/ADDING_A_BOARD.md`, shown on the second machine | 3.5 |
 | 3.9 | Not built: a check of sorted buffers, for requests with very many. Only if Odo asks for it | 3.7 |
 
@@ -128,8 +128,8 @@ many as the Rust version.
   xHCI driver keeps far more state at once than one request, so its proof should be cut into rings, slots and
   devices, each with an invariant of its own, before any of its code is written.
 
-**Recommendation:** go on with USB in the same way, and put the 1.8 volt modes after Ethernet. They need a board on
-which the pilot has run first.
+**The maintainer decided on 26 December 2026:** USB comes next, built in the same way. The 1.8 volt modes come after
+Ethernet. They need a board on which the pilot has run first.
 
 ## Step 4: USB
 
@@ -222,4 +222,3 @@ in Odo's pull request #43, at commit `4531bc9`. They were not yet on its `main`.
 | How long a request takes, and whether the driver works on a real Raspberry Pi 5 | `docs/BOARD_TEST.md` |
 | How the driver learns that a GEM stopped receiving | 5.1 |
 | How many queues RP1's GEM has | 5.1 |
-| Where the step for the SD card's 1.8 volt modes stands in the order. Recommended: after step 5 | the maintainer, now |
