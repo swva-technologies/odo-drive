@@ -41,15 +41,19 @@ global_asm!(
 /// Runs everything and stops the machine with the result.
 extern "C" fn run() -> ! {
     let mut out = Console;
-    let result = crate::all().and_then(|agreed| {
+    let result = crate::all().and_then(|[lists, sd]| {
         let _ = writeln!(
             out,
-            "lists of actions: {agreed} vectors agree with the specification"
+            "lists of actions: {lists} vectors agree with the specification"
+        );
+        let _ = writeln!(
+            out,
+            "SD card driver: {sd} vectors agree with the specification"
         );
         changing()?;
         let _ = writeln!(
             out,
-            "hostile memory, registers and shared memory: as they should be"
+            "hostile devices, registers and shared memory: as they should be"
         );
         measure(&mut out)
     });

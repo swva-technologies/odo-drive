@@ -29,6 +29,6 @@ mod shared;
 pub use actions::{next_action, Action, Buffer, Malformed, Words};
 pub use carry::{carry_out, Answer, Loaded, MOST_LOADED};
 pub use device::Device;
-pub use machine::{Fault, Machine};
+pub use machine::{Fault, Lines, Machine};
 pub use registers::{BoardRegisters, Layout, NoRegisters, Place, Registers, Width};
 pub use shared::{Cache, Region, Same};

@@ -11,6 +11,7 @@ publish = false
 
 [dependencies]
 odo-drive-core = { path = "../odo-drive-core" }
+odo-drive-sd = { path = "../odo-drive-sd" }
 
 [lints]
 workspace = true

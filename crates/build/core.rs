@@ -23,8 +23,8 @@ pub(crate) struct Core {
     pub(crate) name: &'static str,
     /// The module.
     pub(crate) module: &'static str,
-    /// What Lake has to check before the core may be linked: the module with its proof.
-    pub(crate) proof: &'static str,
+    /// What Lake has to check before the core may be linked: the modules with its proofs.
+    pub(crate) proofs: &'static [&'static str],
     /// Its calls: the symbol, its type in Rust and its type in C. In C, the
     /// caller's memory is a `lean_object *`.
     pub(crate) calls: &'static [(&'static str, &'static str, &'static str)],
@@ -47,10 +47,10 @@ impl Core {
         turn.lock()?;
         run(Command::new("lake").current_dir(&root).args([
             "build",
-            // The proof is built too: a core never links without it.
-            self.proof,
             &format!("{}:c", self.module),
-        ]))?;
+        ])
+        // The proofs are built too: a core never links without them.
+        .args(self.proofs))?;
         let prefix =
             run(Command::new("lake")
                 .current_dir(&root)

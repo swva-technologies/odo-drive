@@ -26,9 +26,17 @@ pub(crate) struct Vectors {
 impl Vectors {
     /// The vectors of the action lists.
     pub(crate) fn actions() -> Self {
+        Self::new(include_str!(concat!(env!("OUT_DIR"), "/actions.vectors")))
+    }
+
+    /// The vectors of the SD card driver.
+    pub(crate) fn sd() -> Self {
+        Self::new(include_str!(concat!(env!("OUT_DIR"), "/sd.vectors")))
+    }
+
+    fn new(text: &'static str) -> Self {
         Self {
-            numbers: include_str!(concat!(env!("OUT_DIR"), "/actions.vectors"))
-                .split_ascii_whitespace(),
+            numbers: text.split_ascii_whitespace(),
             agreed: 0,
         }
     }
