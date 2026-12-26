@@ -479,6 +479,10 @@ fn plant(root: &Path, work: &Path, fault: &Fault) -> Result<(), String> {
         Some(old) if before.matches(old).count() == 1 => before.replace(old, fault.text),
         Some(_) => return Err("the text to replace is not there once".to_owned()),
     };
+    // A new module can lie in a new directory.
+    if let Some(directory) = path.parent() {
+        std::fs::create_dir_all(directory).map_err(|error| error.to_string())?;
+    }
     std::fs::write(&path, after).map_err(|error| error.to_string())?;
     if let Some(module) = fault.imported {
         let path = work.join(ROOT_MODULE);
