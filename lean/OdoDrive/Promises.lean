@@ -608,6 +608,24 @@ def buttons (report : List UInt8) : Option (List UInt8) :=
   else some (((List.range 3).filter fun i => bit (report.getD 0 0).toNat i).map
     fun i => 1 + i.toUInt8)
 
+/-- How far a mouse's report says that it moved. Its second and third byte are numbers from -128 to 127.
+`none` if the report is too short, or if the mouse stood still. -/
+def motion (report : List UInt8) : Option (Int × Int) :=
+  let x := (report.getD 1 0).toInt8.toInt
+  let y := (report.getD 2 0).toInt8.toInt
+  if report.length < 3 ∨ (x = 0 ∧ y = 0) then none else some (x, y)
+
+/-- The moves among some acts. -/
+def moves (acts : List Act) : List (Int × Int) :=
+  acts.filterMap fun act => match act with
+    | .move x y => some (x, y)
+    | _ => none
+
+/-- Keys and buttons go down or up only where what is held changes. So none is pressed and let go again
+within one report. -/
+def Changes (held now : List UInt8) (acts : List Act) : Prop :=
+  ∀ k, (.down k ∈ acts → k ∉ held ∧ k ∈ now) ∧ (.up k ∈ acts → k ∈ held ∧ k ∉ now)
+
 /-- What the readers of reports promise. Each is given what was held before. -/
 structure Report.Promise (keyboard mouse : List UInt8 → List UInt8 → List Act)
     (unplugged : List UInt8 → List Act) : Prop where
@@ -615,6 +633,10 @@ structure Report.Promise (keyboard mouse : List UInt8 → List UInt8 → List Ac
   changes nothing. -/
   keyboard_right : ∀ held report, held.Nodup →
     (after held (keyboard held report)).Perm ((keys report).getD held)
+  /-- A keyboard gives no act that its report does not call for, and never moves the mouse. -/
+  keyboard_only : ∀ held report, held.Nodup →
+    Changes held ((keys report).getD held) (keyboard held report) ∧
+    moves (keyboard held report) = []
   /-- A keyboard's report gives at most 20 acts: 8 for the keys 224 to 231, 6 keys that go up
   and 6 that go down. -/
   keyboard_few : ∀ before held report, keys before = some held →
@@ -622,6 +644,11 @@ structure Report.Promise (keyboard mouse : List UInt8 → List UInt8 → List Ac
   /-- So for a mouse. -/
   mouse_right : ∀ held report, held.Nodup →
     (after held (mouse held report)).Perm ((buttons report).getD held)
+  /-- A mouse's buttons, too, change only as its report says. -/
+  mouse_only : ∀ held report, held.Nodup →
+    Changes held ((buttons report).getD held) (mouse held report)
+  /-- The mouse moves as far as its report says, in one move, and otherwise not at all. -/
+  mouse_moves : ∀ held report, moves (mouse held report) = (motion report).toList
   /-- A mouse's report gives at most 4 acts: one for each button and one move. -/
   mouse_few : ∀ before held report, buttons before = some held →
     (mouse held report).length ≤ 4

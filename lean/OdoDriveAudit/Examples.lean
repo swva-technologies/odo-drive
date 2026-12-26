@@ -39,6 +39,11 @@ def keyboard : List UInt8 :=
 #guard Usb.keys [0, 0, 1, 1, 1, 1, 1, 1] = none
 #guard Usb.keys [2, 0, 4] = none
 #guard Usb.buttons [5, 1, 255] = some [1, 3]
+-- One to the right and one up, the farthest to the left, standing still, and a report too short.
+#guard Usb.motion [5, 1, 255] = some (1, -1)
+#guard Usb.motion [0, 128, 0] = some (-128, 0)
+#guard Usb.motion [1, 0, 0] = none
+#guard Usb.motion [0, 1] = none
 
 /-! ## Configurations that are accepted
 
@@ -307,6 +312,16 @@ example (accept : Nat → Ethernet.Claim → Option Nat) (h : Ethernet.Frame.Pro
 example (keyboard mouse : List UInt8 → List UInt8 → List Usb.Act) :
     ¬ Usb.Report.Promise keyboard mouse fun _ => [] := fun h =>
   absurd (h.unplugged_right [4] (by decide)).1 (by decide)
+
+/-- A mouse that never moves. -/
+example (keyboard : List UInt8 → List UInt8 → List Usb.Act) (unplugged : List UInt8 → List Usb.Act) :
+    ¬ Usb.Report.Promise keyboard (fun _ _ => []) unplugged := fun h =>
+  absurd (h.mouse_moves [] [0, 1, 0]) (by decide)
+
+/-- A key that goes down and up again though the report says nothing of it. -/
+example (mouse : List UInt8 → List UInt8 → List Usb.Act) (unplugged : List UInt8 → List Usb.Act) :
+    ¬ Usb.Report.Promise (fun _ _ => [.down 4, .up 4]) mouse unplugged := fun h =>
+  absurd (((h.keyboard_only [] [] (by decide)).1 4).1 (by decide)).2 (by decide)
 
 /-- An answer for a request that was never made. -/
 example (d : Driver) (hd : d.Promise) (c : d.Config) (h : History d) (hv : d.Valid c)
