@@ -38,6 +38,7 @@ technical choice made while planning; the maintainer can change any of them. Num
 | D30 | The driver takes its grant from the machine that carries out its actions. `Machine` and `Cache` say what memory there is and how large a cache line is, so the two cannot differ | Default |
 | D31 | The emulated Raspberry Pi 5 is built from source, from one pinned commit of `rpi5_machine`. Its build may use Git, Make, Ninja, a C compiler, Python 3 and the headers of GLib, Pixman and libfdt | Default |
 | D32 | After the SD card pilot, USB is next and is built in the same way. The modes of SD cards at 1.8 volts come after Ethernet | Maintainer |
+| D33 | Every Lean file is the `Spec`, `Impl`, `Refinement` or `Theorems` file of a unit, as in all of the maintainer's Lean projects. Specifications can still be run | Maintainer |
 
 ## D7: a core that lists actions
 
@@ -107,3 +108,23 @@ flushes may be another: Odo's guest may flush what an earlier request of its own
 
 No package has a QEMU with a Raspberry Pi 5. `cargo xtask emulator` fetches the commit that `xtask/src/machines.rs`
 names and builds only what the test needs. Nothing of it is part of a driver or of this repository.
+
+## D33: one layout for Lean files
+
+A unit is a directory for one thing that is specified. It holds up to four files:
+
+| File | Holds | May import |
+|---|---|---|
+| `Spec` | types, definitions that a person reads, and statements | `Spec` |
+| `Impl` | the code that is linked, and only the theorems that it needs to compile, such as bounds | `Spec`, `Impl`, `Refinement` |
+| `Refinement` | the proof that the code is the specification | `Spec`, `Impl`, `Refinement` |
+| `Theorems` | all other proofs | anything |
+
+A unit leaves out the files that it has nothing for. A file of more than about 2,000 lines becomes a directory of
+the same name. Names of declarations do not depend on where they lie, so `OdoDrive.Core.Actions.next` is in
+`Actions/Impl.lean`. The audit in `lean/OdoDriveAudit/` is no unit and stays as it is.
+
+The layout elsewhere makes specifications `noncomputable`, so that nobody runs the slow form by mistake. Here the
+test vectors are made by running the specification, and Lean refuses to run such a definition. So specifications
+stay runnable, and the audit holds the other side: nothing that is linked, or that an `Impl` file runs, may come from
+anywhere but an `Impl` file.

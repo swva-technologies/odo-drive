@@ -25,7 +25,8 @@ cargo xtask <command>
   board     make the program and the card for the test on a real board
   card      compare a card that was in that test, or a copy of it, with what has to be on it
   lean      build the Lean side and run the audit
-  gates     plant one fault for each gate and see that it is caught
+  gates     plant one fault for each gate and see that it is caught; with lean, program or
+            machines, only those gates
   ci        everything CI runs, in one go";
 
 fn main() -> ExitCode {
@@ -44,7 +45,10 @@ fn main() -> ExitCode {
         ["board"] => machines::board(&root),
         ["card", card] => machines::compare(Path::new(card)),
         ["lean"] => lean(&root),
-        ["gates"] => faults::all_caught(&root),
+        ["gates"] => faults::all_caught(&root, None),
+        ["gates", "lean"] => faults::all_caught(&root, Some(faults::Part::Lean)),
+        ["gates", "program"] => faults::all_caught(&root, Some(faults::Part::Program)),
+        ["gates", "machines"] => faults::all_caught(&root, Some(faults::Part::Machines)),
         // For `gates`: one check alone, on another tree.
         ["tree", dir] => checks::tree(Path::new(dir)),
         ["unsafe", dir] => unsafe_places::check(Path::new(dir)),
@@ -59,7 +63,7 @@ fn main() -> ExitCode {
             image,
             machines::run,
             lean,
-            faults::all_caught,
+            |root: &Path| faults::all_caught(root, None),
         ]
         .iter()
         .fold(true, |good, part| part(&root) && good),

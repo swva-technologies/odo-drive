@@ -1,13 +1,13 @@
 -- SPDX-License-Identifier: MIT
-import OdoDrive.Core.Actions
-import OdoDrive.Core.Words
+import OdoDrive.Actions.Impl
+import OdoDrive.Words.Impl
 
 /-!
 # A core for the test program
 
 It writes the list that a script asks for, with the writers that the drivers' cores build in. So the test
 program can hold them, compiled, against the specification, before there is a driver. Nothing else
-links it, and nothing is proved of it: of the writers it uses, `OdoDrive.Refinement.Actions` has the
+links it, and nothing is proved of it: of the writers it uses, `OdoDrive.Actions.Refinement` has the
 proof.
 
 The script lies in the same memory. Each step has four words: what to do, and up to three numbers. The

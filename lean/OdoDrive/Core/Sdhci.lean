@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
-import OdoDrive.Core.Memory
-import OdoDrive.Core.Words
+import OdoDrive.Memory.Impl
+import OdoDrive.Words.Impl
 
 /-!
 # The SD card driver: the core

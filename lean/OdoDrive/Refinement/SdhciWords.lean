@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
 import OdoDrive.Core.Sdhci
-import OdoDrive.Refinement.Actions
+import OdoDrive.Actions.Refinement
 import OdoDrive.Spec.SdhciWords
 
 /-!

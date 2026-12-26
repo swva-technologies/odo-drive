@@ -9,6 +9,17 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// How many faults are tried at the same time.
 const WORKERS: usize = 3;
 
+/// A share of the gates, which CI tries in a job of its own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Part {
+    /// The gates that build Lean and nothing else.
+    Lean,
+    /// The checks of the tree and the test program.
+    Program,
+    /// The drivers on emulated machines.
+    Machines,
+}
+
 /// The gate that has to catch a fault.
 #[derive(Clone, Copy)]
 enum Gate {
@@ -26,6 +37,28 @@ enum Gate {
     Emulated,
     /// The SD card driver on two emulated machines.
     Machines,
+}
+
+/// Every gate.
+const GATES: [Gate; 7] = [
+    Gate::Build,
+    Gate::Audit,
+    Gate::Tree,
+    Gate::Unsafe,
+    Gate::Host,
+    Gate::Emulated,
+    Gate::Machines,
+];
+
+impl Gate {
+    /// The part that it belongs to.
+    const fn part(self) -> Part {
+        match self {
+            Self::Build | Self::Audit => Part::Lean,
+            Self::Tree | Self::Unsafe | Self::Host | Self::Emulated => Part::Program,
+            Self::Machines => Part::Machines,
+        }
+    }
 }
 
 /// A fault: its name, the file it goes into, what is added at the end or replaced there, a module that
@@ -78,8 +111,8 @@ const fn replaced(
 }
 
 const PROMISES: &str = "lean/OdoDrive/Promises.lean";
-const WORDS: &str = "lean/OdoDrive/Core/Words.lean";
-const WRITER: &str = "lean/OdoDriveTest/Writer.lean";
+const WORDS: &str = "lean/OdoDrive/Words/Impl.lean";
+const WRITER: &str = "lean/OdoDriveTest/Writer/Impl.lean";
 const DRIVER: &str = "crates/odo-drive-sd/src/driver.rs";
 const CARRY: &str = "crates/odo-drive-core/src/carry.rs";
 const REGISTERS: &str = "crates/odo-drive-core/src/registers.rs";
@@ -120,12 +153,21 @@ const FAULTS: &[Fault] = &[
     },
     Fault {
         name: "hardware that imports a promise",
-        file: "lean/OdoDrive/Hardware/Late.lean",
+        file: "lean/OdoDrive/Hardware/Late/Spec.lean",
         replaces: None,
         text: "-- SPDX-License-Identifier: MIT\nimport OdoDrive.Promises\n",
-        imported: Some("OdoDrive.Hardware.Late"),
+        imported: Some("OdoDrive.Hardware.Late.Spec"),
         gate: Gate::Audit,
-        says: "from a higher layer",
+        says: "which is not about hardware",
+    },
+    Fault {
+        name: "a module outside of the layout",
+        file: "lean/OdoDrive/Loose.lean",
+        replaces: None,
+        text: "-- SPDX-License-Identifier: MIT\n",
+        imported: Some("OdoDrive.Loose"),
+        gate: Gate::Audit,
+        says: "OdoDrive.Loose lies outside of the layout",
     },
     added(
         "a file that nothing imports",
@@ -189,11 +231,35 @@ const FAULTS: &[Fault] = &[
     ),
     replaced(
         "a specification that imports a core",
-        "lean/OdoDrive/Spec/Actions.lean",
+        "lean/OdoDrive/Actions/Spec.lean",
         "import OdoDrive.Promises\n",
-        "import OdoDrive.Promises\nimport OdoDrive.Core.Words\n",
+        "import OdoDrive.Promises\nimport OdoDrive.Words.Impl\n",
         Gate::Audit,
-        "from a higher layer",
+        "OdoDrive.Actions.Spec may not import",
+    ),
+    replaced(
+        "a refinement that imports other theorems",
+        "lean/OdoDrive/Actions/Refinement.lean",
+        "import OdoDrive.Words.Impl\n",
+        "import OdoDrive.Words.Impl\nimport OdoDrive.Confined.Theorems\n",
+        Gate::Audit,
+        "OdoDrive.Actions.Refinement may not import",
+    ),
+    replaced(
+        "a module that has moved and is still on the list",
+        "lean/OdoDriveAudit/Layout.lean",
+        "  [(`OdoDrive.Hardware.Bus, .spec)",
+        "  [(`OdoDrive.Core.Words, .impl), (`OdoDrive.Hardware.Bus, .spec)",
+        Gate::Audit,
+        "it has to leave the list",
+    ),
+    replaced(
+        "a core that runs a specification",
+        WRITER,
+        "import OdoDrive.Words.Impl\n",
+        RUNS_A_SPECIFICATION,
+        Gate::Build,
+        "runs OdoDrive.bits, which does not lie in an Impl module",
     ),
     added(
         "a core that no theorem is about",
@@ -345,38 +411,41 @@ const FAULTS: &[Fault] = &[
     ),
 ];
 
+/// What makes a core of the test program use a function of a specification.
+const RUNS_A_SPECIFICATION: &str = "import OdoDrive.Words.Impl
+import OdoDrive.Hardware.Bus
+
+/-- F. -/
+@[export odo_drive_f] def f (a : UInt64) : UInt64 := .ofNat (OdoDrive.bits a.toNat 0 8)
+";
+
 /// What makes the test program's core print a number.
 const ALLOCATES: &str =
     "  else if (toString count).length = 99 then m.tick else m\n\nend OdoDrive.Test";
 
-/// Plants every fault and says whether every gate caught its own.
-pub(crate) fn all_caught(root: &Path) -> bool {
-    if !crate::machines::emulator() {
+/// Plants every fault of one part, or of all, and says whether every gate caught its own.
+pub(crate) fn all_caught(root: &Path, part: Option<Part>) -> bool {
+    let wanted = |gate: Gate| part.is_none_or(|part| gate.part() == part);
+    if wanted(Gate::Machines) && !crate::machines::emulator() {
         return false;
     }
     // Each copy begins with what is built here, and every gate has to pass before a fault is in it.
-    for gate in [
-        Gate::Build,
-        Gate::Audit,
-        Gate::Tree,
-        Gate::Unsafe,
-        Gate::Host,
-        Gate::Emulated,
-        Gate::Machines,
-    ] {
+    for gate in GATES.into_iter().filter(|gate| wanted(*gate)) {
         if let (false, said) = ask(root, gate) {
             eprintln!("a gate fails without a fault: {said}");
             return false;
         }
     }
+    let faults: Vec<&Fault> = FAULTS.iter().filter(|fault| wanted(fault.gate)).collect();
     let work = std::env::temp_dir().join(format!("odo-drive-gates-{}", std::process::id()));
     let next = AtomicUsize::new(0);
     let missed = AtomicUsize::new(0);
     std::thread::scope(|scope| {
         for worker in 0..WORKERS {
-            let (work, next, missed) = (work.join(worker.to_string()), &next, &missed);
+            let work = work.join(worker.to_string());
+            let (faults, next, missed) = (&faults, &next, &missed);
             scope.spawn(move || {
-                while let Some(fault) = FAULTS.get(next.fetch_add(1, Ordering::Relaxed)) {
+                while let Some(fault) = faults.get(next.fetch_add(1, Ordering::Relaxed)) {
                     match plant(root, &work, fault) {
                         Ok(()) => println!("caught: {}", fault.name),
                         Err(why) => {
@@ -410,6 +479,10 @@ fn plant(root: &Path, work: &Path, fault: &Fault) -> Result<(), String> {
         Some(old) if before.matches(old).count() == 1 => before.replace(old, fault.text),
         Some(_) => return Err("the text to replace is not there once".to_owned()),
     };
+    // A new module can lie in a new directory.
+    if let Some(directory) = path.parent() {
+        std::fs::create_dir_all(directory).map_err(|error| error.to_string())?;
+    }
     std::fs::write(&path, after).map_err(|error| error.to_string())?;
     if let Some(module) = fault.imported {
         let path = work.join(ROOT_MODULE);
@@ -434,7 +507,7 @@ fn ask(dir: &Path, gate: Gate) -> (bool, String) {
     match gate {
         Gate::Build => output(dir, "lake", &["build"]),
         // Only what it reads is built first, so that it is the audit that has to fail.
-        Gate::Audit => match output(dir, "lake", &["build", AUDITED[0], AUDITED[1]]) {
+        Gate::Audit => match output(dir, "lake", &AUDITED) {
             (true, _) => output(dir, "lake", &audit),
             failed => failed,
         },
@@ -446,8 +519,14 @@ fn ask(dir: &Path, gate: Gate) -> (bool, String) {
     }
 }
 
-/// What the audit reads.
-const AUDITED: [&str; 2] = ["OdoDrive", "OdoDriveAudit.Kept"];
+/// Builds what the audit reads.
+const AUDITED: [&str; 5] = [
+    "build",
+    "OdoDrive",
+    "OdoDriveTest",
+    "OdoDriveAudit.Kept",
+    "OdoDriveAudit.Layout",
+];
 
 /// Runs one check of this program on another tree.
 fn itself(dir: &Path, check: &str) -> (bool, String) {

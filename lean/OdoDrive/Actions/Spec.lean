@@ -117,49 +117,4 @@ def listIn (size : Nat) (words : Nat → UInt64) : Option (List Action) :=
     some (decodeAll (past - here) (between words here past))
   else none
 
-/-! ## What was written is what is read -/
-
-theorem first_parts {kind small big : Nat} (h1 : kind < 2 ^ 8) (h2 : small < 2 ^ 24) :
-    first kind small big % 2 ^ 8 = kind ∧ first kind small big / 2 ^ 8 % 2 ^ 24 = small ∧
-      first kind small big / 2 ^ 32 = big := by
-  unfold first; omega
-
-/-- An action that fits is read back as it was written, whatever comes after it. -/
-theorem decode_encode (a : Action) (h : Fits a) (rest : List Nat) :
-    decode (encode a ++ rest) = some (a, rest) := by
-  cases a with
-  | store a ws last =>
-    obtain ⟨-, h1, h2, -⟩ := h
-    obtain ⟨e1, e2, e3⟩ := first_parts (kind := 3) (small := last) (big := ws.length) (by decide) (by omega)
-    simp only [encode, List.cons_append, decode, e1, e2, e3]
-    simp
-  | load a count f =>
-    obtain ⟨-, h1, h2⟩ := h
-    unfold mostLoaded at h1
-    obtain ⟨e1, e2, e3⟩ := first_parts (kind := 4) (small := f) (big := count) (by decide) (by omega)
-    simp only [encode, List.cons_append, List.nil_append, decode, e1, e2, e3]
-  | write r _ | read r | board r _ =>
-    simp [encode, decode, first, Nat.add_mul_div_left,
-      show ∀ k n, k < 2 ^ 8 → (k + 2 ^ 32 * n) % 2 ^ 8 = k by omega]
-  | clean _ | refresh _ => simp [encode, decode, first]
-
-theorem encode_length_pos (a : Action) : 3 ≤ (encode a).length := by
-  cases a <;> simp [encode]
-
-/-- A list is read back as it was written. -/
-theorem decodeAll_encode (l : List Action) (h : ∀ a ∈ l, Fits a) (n : Nat) (hn : (l.flatMap encode).length ≤ n) :
-    decodeAll n (l.flatMap encode) = l := by
-  induction l generalizing n with
-  | nil => cases n <;> rfl
-  | cons a l ih =>
-    rw [List.flatMap_cons] at hn ⊢
-    have := encode_length_pos a
-    rw [List.length_append] at hn
-    cases n with
-    | zero => omega
-    | succ n =>
-      rw [decodeAll, decode_encode a (h a (.head _))]
-      simp only
-      rw [ih (fun b hb => h b (.tail _ hb)) n (by omega)]
-
 end OdoDrive.Actions
