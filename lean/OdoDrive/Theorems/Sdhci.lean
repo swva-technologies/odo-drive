@@ -487,6 +487,139 @@ theorem always {c : Config} (valid : c.Valid) {h : History card.driver}
       simp [card, Card.driver, capabilities] at this
   | next i _ inv => exact (inv.next valid i).1
 
+/-! ## When it asks to be called -/
+
+/-- While a request is open, the driver asks to be called no later than when it gives up. -/
+def State.InTime (s : State) : Prop := s.phase.working = true → s.wake ≤ s.due
+
+theorem step_in_time (c : Config) (s : State) (i : Input Job) (h : s.InTime) : (step c s i).1.InTime := by
+  have soon : ∀ wait, s.soon wait ≤ s.due := fun _ => Nat.min_le_right _ _
+  have failed : ∀ s : State, (fail s).1.InTime := fun _ e => by cases e
+  have issued : ∀ (s : State) stage before, (issue s stage before).1.InTime := fun s _ _ _ => Nat.le_refl s.due
+  have told : ∀ n, State.InTime { s with now := n } := fun _ => h
+  cases i with
+  | submit job =>
+    show (submit c s job).1.InTime
+    unfold submit
+    split
+    · cases job <;> exact fun _ => Nat.le_refl _
+    · exact h
+  | words => exact h
+  | time n =>
+    show (tick _).1.InTime
+    unfold tick
+    repeat' split
+    all_goals first
+      | exact told _
+      | exact failed _
+      | exact issued _ _ _
+      | (intro e; cases e)
+  | register r v =>
+    show (hear c s r v).1.InTime
+    have reached : ∀ stage, s.phase = .sent stage → (arrived c s stage).1.InTime := by
+      intro stage hp
+      cases stage with
+      | status => exact fun _ => h (by rw [hp]; rfl)
+      | wires =>
+        unfold arrived
+        dsimp only
+        split
+        · exact issued _ _ _
+        · intro e; cases e
+      | go | app | select | appWires => exact issued _ _ _
+      | _ => intro e; cases e
+    have succeeded : (succeed c s).1.InTime := by
+      unfold succeed
+      split
+      · intro e; cases e
+      · intro e; cases e
+      · exact failed _
+    have stays : (still s).1.InTime := h
+    have waits : s.phase.working = false → (again s).1.InTime := fun hw e => by
+      rw [show (again s).1.phase = s.phase from rfl, hw] at e; cases e
+    unfold hear
+    repeat' first
+      | split
+      | dsimp only
+    all_goals first
+      | exact reached _ (by assumption)
+      | exact succeeded
+      | with_reducible exact issued _ _ _
+      | with_reducible exact failed _
+      | exact waits (by simp only [*]; rfl)
+      | (intro e; simp only [speedUp, setUp, still, flushed, Phase.working, Bool.false_eq_true] at e; done)
+      | with_reducible exact stays
+      | (intro _; simp only [still]; with_reducible exact soon _)
+      | (intro _; (try dsimp only); with_reducible exact Nat.le_refl _)
+      | exact fun _ => h (by simp only [*]; rfl)
+      | (intro e; simp [*, Phase.working] at e; done)
+
+theorem always_in_time {c : Config} {h : History card.driver} (happens : card.driver.Happens c h) :
+    State.InTime h.state := by
+  induction happens with
+  | start => intro e; cases e
+  | next i _ inv => exact step_in_time c _ i inv
+
+/-! ## What a flush says -/
+
+/-- A write that fails leaves a doubt, whether or not anything was written before it. -/
+theorem failed_write_doubted {s : State} (h : s.writing = true) : (fail s).1.written = .doubtful := by
+  simp [fail, begin, h]
+
+/-- Only a flush ends a doubt. -/
+theorem doubt_stays (c : Config) (s : State) (i : Input Job) (h : s.written = .doubtful) :
+    (step c s i).1.written = .doubtful ∨ s.phase = .judged := by
+  have failed : ∀ s : State, s.written = .doubtful → (fail s).1.written = .doubtful := fun _ h => by
+    simp [fail, begin, h]
+  cases i with
+  | submit job =>
+    refine .inl ?_
+    show (submit c s job).1.written = _
+    unfold submit
+    split
+    · cases job <;> exact h
+    · exact h
+  | words => exact .inl h
+  | time n =>
+    refine .inl ?_
+    show (tick _).1.written = _
+    unfold tick
+    repeat' split
+    all_goals first
+      | exact h
+      | exact failed _ h
+  | register r v =>
+    by_cases hp : s.phase = .judged
+    · exact .inr hp
+    refine .inl ?_
+    show (hear c s r v).1.written = _
+    have reached : ∀ stage, (arrived c s stage).1.written = .doubtful := by
+      intro stage
+      cases stage with
+      | wires => unfold arrived; dsimp only; split <;> exact h
+      | _ => exact h
+    have succeeded : (succeed c s).1.written = .doubtful := by
+      unfold succeed
+      split
+      · exact h
+      · simp [h]
+      · exact failed _ h
+    unfold hear
+    repeat' first
+      | split
+      | dsimp only
+    all_goals first
+      | exact reached _
+      | exact succeeded
+      | contradiction
+      | exact h
+      | exact failed _ h
+
+/-- **A flush does not succeed in doubt.** -/
+theorem doubtful_flush_fails {s : State} (h : s.written = .doubtful) :
+    (flushed s).2.2 = [.finished (s.next - 1) none, .returned (s.next - 1)] := by
+  simp [flushed, h]
+
 /-! ## Work -/
 
 /-- How many questions in a row the driver may still ask, from a phase in which it asked one. -/
@@ -668,5 +801,19 @@ theorem card_keeps : card.Promise where
     rcases inv.closed k' hk' with a | ⟨-, b, -⟩
     · exact a.1
     · have := inv.below k hk; omega
+  wakes_in_time c h k job t n v happens ha hf := by
+    have inv := always v happens
+    rw [finished_eq] at hf
+    rcases inv.closed k (took_mem ha) with a | ⟨a, b, d⟩
+    · exact (hf a.1).elim
+    · cases hw : (State.phase h.state).working with
+      | false => exact (hf (d hw)).elim
+      | true =>
+        obtain ⟨q, hq⟩ := inv.sane.lent hw
+        obtain ⟨t0, n0, h1, -, h3, -⟩ := inv.loan q hq
+        subst b
+        obtain ⟨-, rfl, -⟩ := took_once inv.order ha h1
+        refine Nat.le_trans (always_in_time happens hw) ?_
+        rw [h3 hw]; exact Nat.min_le_left _ _
 
 end OdoDrive.Sdhci

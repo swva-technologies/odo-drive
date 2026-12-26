@@ -218,6 +218,14 @@ def start (_ : Config) : State :=
     identity := 0, number := 0, address := 0, csdLow := 0, csdHigh := 0, written := .nothing
     fetched := 0, quick := false }
 
+/-- When to look again after a pause, while a request is open: not after the time at which it ends anyway. -/
+def State.soon (s : State) (wait : Nat) : Nat := min (later s.now wait) s.due
+
+/-- Whether the request whose buffers are lent writes blocks. -/
+def State.writing (s : State) : Bool := match s.loan with
+  | some (.write ..) => true
+  | _ => false
+
 /-- The card's CSD register, as far as it was read. -/
 def State.csd (s : State) : Nat := 2 ^ 40 * s.csdLow + 2 ^ 104 * s.csdHigh
 
@@ -329,7 +337,7 @@ itself. A card that does not start gets a pause of a second, because there may b
 def fail (s : State) : Answer :=
   let (s', actions, _) := begin { s with
     rest := if s.phase.working then 10000 else 1000000
-    written := if s.written = .nothing then .nothing else .doubtful }
+    written := if s.written = .nothing ∧ s.writing = false then .nothing else .doubtful }
   (s', actions, if s.phase.working then [.finished (s.next - 1) none] else [])
 
 /-- Sends a command of the start, after some other actions. -/
@@ -429,7 +437,7 @@ def hear (c : Config) (s : State) (register v : Nat) : Answer :=
     | .judged => if complains v then fail s
       -- State 4, and ready for data.
       else if v / 512 % 16 = 4 ∧ bit v 8 then flushed s
-      else still { s with phase := .programming, wake := later s.now 1000 }
+      else still { s with phase := .programming, wake := s.soon 1000 }
     | _ => still s
   else if register = response1 then match s.phase with
     | .identity =>
@@ -453,7 +461,7 @@ def hear (c : Config) (s : State) (register v : Nat) : Answer :=
     | _ => still s
   else if register = present then match s.phase with
     | .busy => if bit v 20 then ({ s with phase := .checking, wake := s.due }, [.read response3], [])
-      else again s
+      else still { s with wake := s.soon moment }
     | _ => still s
   else still s
 
@@ -510,6 +518,6 @@ def step (c : Config) (s : State) : Input Job → Answer
   | .time now => tick { s with now := max now s.now }
 
 /-- The SD card driver. -/
-def card : Card := { State, start, step, ready }
+def card : Card := { State, start, step, ready, wake := State.wake }
 
 end OdoDrive.Sdhci

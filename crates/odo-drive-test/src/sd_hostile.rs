@@ -463,8 +463,9 @@ impl Machine for Watched<'_> {
     }
 }
 
-/// How long a request may take, in microseconds.
-const LIMIT: u64 = 1_000_000;
+/// How long a request may take, in microseconds. The first ones are shorter than some pauses of the driver, or
+/// no multiple of them.
+const LIMITS: [u64; 4] = [70, 1_250, 1_000_000, 1_000_000];
 
 /// What was seen.
 #[derive(Default)]
@@ -484,6 +485,7 @@ struct Open {
     ticket: Ticket,
     deadline: u64,
     bytes: u64,
+    write: bool,
     finished: bool,
 }
 
@@ -567,16 +569,19 @@ fn request(dice: &mut Dice, ranges: [Buffer; 2], line: u64) -> (Asked, bool) {
 fn life(seed: u64, memory: &mut Memory, seen: &mut Seen) -> Result<(), Failure> {
     let at = seed as usize;
     let mut dice = Dice(!seed);
+    let limit = dice.one_of(LIMITS);
     let controller = RefCell::new(Controller::new(seed));
     let (bits, line, ranges) = {
         let it = controller.borrow();
         let bits = if it.long { 37 } else { 32 };
         (bits, it.line, [it.range(0), it.range(1)])
     };
-    let mut driver = Driver::new(memory, Watched(&controller), &PLAIN, bits, LIMIT)
+    let mut driver = Driver::new(memory, Watched(&controller), &PLAIN, bits, limit)
         .map_err(|_| Failure("a controller was refused", at))?;
     let mut now = 0;
     let mut open: Option<Open> = None;
+    // A write failed since the last flush.
+    let mut lost = false;
     for _ in 0..1000 {
         let ready = driver.card();
         if ready.is_some() && (open.is_none() || dice.rarely(10)) {
@@ -613,8 +618,9 @@ fn life(seed: u64, memory: &mut Memory, seen: &mut Seen) -> Result<(), Failure> 
                     ensure(right, "a request was taken that is wrong", at)?;
                     open = Some(Open {
                         ticket,
-                        deadline: now + LIMIT,
+                        deadline: now + limit,
                         bytes: if flush { 0 } else { 512 * asked.blocks },
+                        write: !flush && asked.write,
                         finished: false,
                     });
                 }
@@ -635,7 +641,11 @@ fn life(seed: u64, memory: &mut Memory, seen: &mut Seen) -> Result<(), Failure> 
         let heard = driver.poll(now);
         let heard = heard.map_err(|_| Failure("a fault", at))?;
         let mut machine = controller.borrow_mut();
-        hears(heard, now, &mut open, &machine, seen).map_err(|what| Failure(what, at))?;
+        hears(heard, now, &mut open, &mut lost, &machine, seen)
+            .map_err(|what| Failure(what, at))?;
+        let late = matches!((&open, driver.wake()), (Some(open), wake)
+            if !open.finished && wake.is_none_or(|wake| wake > open.deadline));
+        ensure(!late, "it asks to be called after a request's time", at)?;
         seen.most_steps = seen.most_steps.max(machine.steps);
         machine.steps = 0;
         if let Some(what) = machine.wrong {
@@ -651,6 +661,7 @@ fn hears(
     heard: Heard,
     now: u64,
     open: &mut Option<Open>,
+    lost: &mut bool,
     machine: &Controller,
     seen: &mut Seen,
 ) -> Result<(), &'static str> {
@@ -660,6 +671,15 @@ fn hears(
             return Err("a request ended twice, or another one");
         }
         open.finished = true;
+        if open.write {
+            *lost |= end.is_err();
+        } else if open.bytes == 0 {
+            if *lost && end.is_ok() {
+                return Err("a flush hides that a write failed");
+            }
+            // One that ends at once has told it. One that was given up has not.
+            *lost &= heard.returned.is_none();
+        }
         match end {
             Ok(bytes) => {
                 if bytes != open.bytes || heard.returned != Some(ticket) {
@@ -772,7 +792,7 @@ fn judges(memory: &mut Memory) -> Result<(), Failure> {
         ),
     ];
     for (i, (says, version, rings, bits, refusal)) in cases.into_iter().enumerate() {
-        let answer = Driver::new(memory, Says(says, version, rings), &PLAIN, bits, LIMIT);
+        let answer = Driver::new(memory, Says(says, version, rings), &PLAIN, bits, LIMITS[3]);
         let found = match answer {
             Ok(_) => None,
             Err(Refused::Judged(refusal)) => Some(refusal),

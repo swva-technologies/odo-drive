@@ -226,10 +226,9 @@ theorem hear_response (h : Shows m s) (h0 : m.words 41 = 0) (v : UInt64) (job : 
     · exact fails h h0 job _
     · split
       · exact (flushed_does h job).later (a := 0) Same.rfl (Nat.le_refl _) (by decide)
-      · have t : Shows (soon (phase m 20) 1000)
-            { s with phase := .programming, wake := OdoDrive.Sdhci.later s.now 1000 } := by
-          unfold soon phase wake; state h
-        exact (quiet_goes t).quietly (by unfold soon phase wake; same) (by unfold soon phase wake; same) rfl h0
+      · have t : Shows (phase m 20) { s with phase := .programming } := by unfold phase; state h
+        exact (quiet_goes (soonest_shows t 1000)).quietly (by unfold soonest phase wake; same)
+          (by unfold soonest phase wake; same) rfl h0
   case sent stage => cases stage <;> exact nothing h h0 job _
   all_goals exact nothing h h0 job _
 
@@ -339,7 +338,10 @@ theorem hear_present (h : Shows m s) (h0 : m.words 41 = 0) (v : UInt64) (job : J
     · have t : Shows (wake (phase m 18) (m.get 20 (by decide))) { s with phase := .checking, wake := s.due } := by
         unfold phase wake; state h
       exact (ask_goes t 0x1c (by decide)).quietly (by unfold phase wake; same) (by unfold phase wake; same) rfl h0
-    · exact waits h h0 job _
+    · have t := soonest_shows h 100
+      rw [hp] at t
+      exact (quiet_goes t).quietly (m0 := m) (by unfold soonest wake; same)
+        (by unfold soonest wake; same) rfl h0
   case sent stage => cases stage <;> exact nothing h h0 job _
   all_goals exact nothing h h0 job _
 

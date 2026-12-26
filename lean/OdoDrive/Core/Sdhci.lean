@@ -71,6 +71,12 @@ theorem toNat_mul_of_lt {x y : UInt64} (h : x.toNat * y.toNat < 2 ^ 64) :
 /-- So long from now. -/
 @[inline] def soon (m : M) (wait : UInt64) : M := wake m (later (m.get 19 (by decide)) wait)
 
+/-- So long from now, but not after the time at which the driver gives up. -/
+@[inline] def soonest (m : M) (wait : UInt64) : M :=
+  let t := later (m.get 19 (by decide)) wait
+  let due := m.get 20 (by decide)
+  wake m (if due < t then due else t)
+
 /-- News, and the ticket that it is about. -/
 @[inline] def news (m : M) (kind ticket : UInt64) : M := (m.set 41 kind (by decide)).set 42 ticket (by decide)
 
@@ -92,7 +98,7 @@ def begin (m : M) : M :=
 def fail (m : M) : M :=
   let p := m.get 18 (by decide)
   let ticket := last (m.get 23 (by decide))
-  let m := if m.get 30 (by decide) = 0 then m else m.set 30 2 (by decide)
+  let m := if m.get 30 (by decide) = 0 ∧ m.get 33 (by decide) ≠ 2 then m else m.set 30 2 (by decide)
   if p - 16 < 5 ∨ p = 43 then
     begin (news (m.set 22 10000 (by decide)) 3 ticket)
   else begin (m.set 22 1000000 (by decide))
@@ -296,7 +302,7 @@ def hear (m : M) (p register v : UInt64) (h17 : (m.get 17 (by decide)).toNat ≤
     else if p = 19 then
       if complains v then fail m
       else if v / 512 % 16 = 4 ∧ set v 256 then flushed m
-      else quiet (soon (phase m 20) 1000)
+      else quiet (soonest (phase m 20) 1000)
     else quiet m
   else if register = 0x1c then
     if p = 18 then if complains v then fail m else succeed m h36
@@ -309,7 +315,7 @@ def hear (m : M) (p register v : UInt64) (h17 : (m.get 17 (by decide)).toNat ≤
       if set v 0x100000 then
         let due := m.get 20 (by decide)
         ask (wake (phase m 18) due) 0x1c
-      else again m
+      else quiet (soonest m 100)
     else quiet m
   else if register = 0x14 then
     if p = 8 then

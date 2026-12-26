@@ -403,6 +403,8 @@ structure Card where
   step : Config → State → Input Job → State × List Action × List (News Job)
   /-- The CSD of the card that is ready, if one is. -/
   ready : State → Option Nat
+  /-- When the caller has to call again, if no interrupt comes before. -/
+  wake : State → Nat
 
 /-- As one of the drivers of section 3. -/
 def Card.driver (card : Card) : Driver where
@@ -453,6 +455,9 @@ structure Card.Promise (card : Card) : Prop where
     h.said = later ++ ⟨t, n, .accepted k .flush⟩ :: middle ++
       ⟨t', n', .accepted k' (.write first count buffers)⟩ :: earlier →
     s ∈ later → s.news = .finished k (some moved) → k' ∈ h.finished
+  /-- While a request is open, the driver asks to be called no later than at the end of its limit. -/
+  wakes_in_time : ∀ (c : Config) (h : History card.driver) k job t n, c.Valid → card.driver.Happens c h →
+    h.Accepted k job t n → k ∉ h.finished → card.wake h.state ≤ n + c.limit
 
 end Sdhci
 

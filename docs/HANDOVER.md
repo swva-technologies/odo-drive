@@ -21,7 +21,8 @@ All in the module `OdoDrive.Theorems.Sdhci`, unless another is named.
 |---|---|
 | `OdoDrive.Sdhci.transferAddresses_in_driverRegion` | **every address and length that the controller follows lies in the memory that the driver was given,** on every input |
 | `OdoDrive.Sdhci.driver_keeps` | all of `Driver.Promise`: each completion ends one request once, no buffer goes back while the device may write to it, every request ends in time |
-| `OdoDrive.Sdhci.card_keeps` | all of `Sdhci.Card.Promise`: a request outside the card is refused, the command and the place on the card are those that were asked for, the size is what the card says |
+| `OdoDrive.Sdhci.card_keeps` | all of `Sdhci.Card.Promise`: a request outside the card is refused, the command and the place on the card are those that were asked for, the size is what the card says. While a request is open, the driver asks to be called no later than at the end of its limit |
+| `OdoDrive.Sdhci.failed_write_doubted`, `doubt_stays` and `doubtful_flush_fails` | the next flush after a failed write fails too (decision D28) |
 | `OdoDrive.Sdhci.questions_end` | a call reads at most 23 registers in a row after the first |
 | `OdoDrive.Sdhci.judge_keeps`, in `OdoDrive.Theorems.SdhciJudge` | only a controller and memory that the driver can serve are accepted |
 | `OdoDrive.Core.Sdhci.stepper_keeps` and `counter_keeps`, in `OdoDrive.Refinement.Sdhci` | the linked code answers what the specification says, on any content of its memory, with bounded work |

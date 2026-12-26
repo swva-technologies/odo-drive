@@ -169,6 +169,19 @@ theorem begin_goes (h : Shows m s) : Goes m (begin m) (OdoDrive.Sdhci.begin s).1
   unfold begin soon phase wake OdoDrive.Sdhci.begin
   exact ⟨by same, by same, by state h, by listing; rfl, rfl⟩
 
+theorem soonest_shows (h : Shows m s) (wait : UInt64) :
+    Shows (soonest m wait) { s with wake := s.soon wait.toNat } := by
+  obtain ⟨t, ht⟩ : ∃ t, t = if m.words 20 < later (m.words 19) wait then m.words 20 else later (m.words 19) wait :=
+    ⟨_, rfl⟩
+  have e : t.toNat = s.soon wait.toNat := by
+    have l : (later (m.words 19) wait).toNat = OdoDrive.Sdhci.later s.now wait.toNat := by simp [h.now]
+    rw [ht, OdoDrive.Sdhci.State.soon, ← l, ← h.due]
+    split <;> rename_i c <;> rw [UInt64.lt_iff_toNat_lt] at c <;> omega
+  have w : soonest m wait = m.set 21 t (by decide) := by rw [ht]; rfl
+  rw [w]
+  state h
+  simp [e]
+
 theorem ask_goes (h : Shows m s) (r : UInt64) (hr : r.toNat < 2 ^ 32) : Goes m (ask m r) s [.read r.toNat] := by
   unfold ask
   exact ⟨by same, by same, by state h, lists (draft_read (draft_nil m) rfl hr) rfl, rfl⟩
@@ -191,16 +204,28 @@ theorem doubt (w : UInt64) : (w = 0 ↔ writtenOf w.toNat = .nothing) ∧ (2 ≤
     have h' : w.toNat ≠ 1 := h'
     simp; omega
 
+theorem writing_iff (h : Shows m s) : m.words 33 = 2 ↔ s.writing = true := by
+  unfold OdoDrive.Sdhci.State.writing
+  rw [← h.loan, ← UInt64.toNat_inj]
+  unfold loanOf
+  dsimp only [UInt64.reduceToNat]
+  generalize (m.words 33).toNat = n
+  match n with
+  | 0 | 1 | 2 | _ + 3 => simp
+
 theorem fail_does (h : Shows m s) (h0 : m.words 41 = 0) (job : Job) :
     Does m (fail m) (OdoDrive.Sdhci.fail s) job 0 := by
   have hw := working_iff h
   have hd := (doubt (m.words 30)).1
   rw [h.written] at hd
   unfold fail OdoDrive.Sdhci.fail
+  have hl := writing_iff h
   simp only [Mem.get_eq, UInt64.reduceToNat]
-  by_cases hn : s.written = .nothing <;> by_cases hk : s.phase.working = true
+  have hx : (m.words 30 = 0 ∧ m.words 33 ≠ 2) ↔ (s.written = .nothing ∧ s.writing = false) := by
+    rw [hd, ne_eq, hl, Bool.not_eq_true]
+  by_cases hn : s.written = .nothing ∧ s.writing = false <;> by_cases hk : s.phase.working = true
   all_goals
-    simp only [hw, hd, hn, hk, ite_true, ite_false, Bool.false_eq_true]
+    simp only [hw, hx, hn, hk, and_self, ite_true, ite_false, Bool.false_eq_true]
     try unfold news
     refine Goes.after (begin_goes (by state h; all_goals simp [h.written, hn])) (by same) (by simp) ?_
     simp [OdoDrive.Sdhci.newsOf, h0, h.next]
