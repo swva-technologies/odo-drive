@@ -173,9 +173,10 @@ def walk : Hardware where
           kind last ∉ [0, 6, 9, 10, 11, 12, 13, 14, 15, 16, 17, 23]
     | .transfer _ a c => s = ⟨a, 16⟩ ∨ ∃ last, Ready t a c last ∧
         -- Normal and Data Stage name a buffer, unless bit 6 says that the data are in the entry.
-        (kind last ∈ [1, 3] ∧ ¬ bit last 6 ∧
-            ∃ b size, Points t a 0 b ∧ t.Word (a + 8) size ∧ s = ⟨b, bits size 0 17⟩ ∨
-          kind last = 2 ∧ ¬ bit last 6 ∨ kind last ∉ [0, 1, 2, 3, 4, 6, 8])
+        ((kind last ∈ [1, 3] ∧ ¬ bit last 6 ∧
+            ∃ b size, Points t a 0 b ∧ t.Word (a + 8) size ∧ s = ⟨b, bits size 0 17⟩) ∨
+          -- A Setup Stage without its data in the entry, and a type not listed, may name any memory.
+          (kind last = 2 ∧ ¬ bit last 6) ∨ kind last ∉ [0, 1, 2, 3, 4, 6, 8])
   Writes p := match p with
     | .page _ | .device _ | .events _ _ => True
     | _ => False
