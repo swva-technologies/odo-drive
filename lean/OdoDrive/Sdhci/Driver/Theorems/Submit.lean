@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
-import OdoDrive.Theorems.SdhciJobs
+import OdoDrive.Sdhci.Driver.Theorems.Jobs
 
 /-!
 # What the SD card driver does when it takes a request
@@ -11,17 +11,6 @@ A request is taken only when the card is ready, so nothing else is under way. It
 namespace OdoDrive.Sdhci
 
 /-! ## What was looked at -/
-
-/-- What holds of the buffers of a request that was taken. -/
-structure Fit (c : Config) (job : Job) : Prop where
-  /-- Each can be named by a descriptor. -/
-  named : ∀ b ∈ job.buffers, Named c b
-  /-- Each lies in one part of the memory for buffers. -/
-  inside : ∀ b ∈ job.buffers, ∃ r ∈ c.memory.grant.buffers, b.Within r
-  /-- They share nothing. -/
-  apart : job.buffers.Pairwise Span.Apart
-  /-- They hold whole blocks. -/
-  whole : job.Whole
 
 theorem usable_inside {c : Config} {b : Span} (h : usable c b = true) :
     ∃ r ∈ c.memory.grant.buffers, b.Within r := by
@@ -83,13 +72,6 @@ theorem capacity_known {s : State} (h : 1 ≤ capacityOf s) :
 theorem register_past {t : Trace} {r' v' r v : Nat} (h : r' ≠ softwareReset ∧ r' ≠ r ∧ r' ≠ command) :
     Register (.write r' v' :: t) r v ↔ Register t r v := by
   rw [register_write h.1, ite_eq_right h.2.1, ite_eq_right fun e => h.2.2 e.1]
-
-/-- What the trace holds before the command that moves blocks. -/
-def before (c : Config) (first count mode : Nat) (buffers : List Span) (t : Trace) : Trace :=
-  .write transferMode mode :: .write argument first :: .write blockCount count ::
-    .write tableHigh (c.memory.grant.rings.start / 2 ^ 32) ::
-    .write tableLow (c.memory.grant.rings.start % 2 ^ 32) ::
-    .store c.memory.grant.rings.start (table c.wide buffers) 0 :: t
 
 theorem move_trace (c : Config) (first count mode code : Nat) (buffers : List Span) (t : Trace) :
     added (move c first count mode code buffers) ++ t =
@@ -162,39 +144,6 @@ theorem move_asks (c : Config) (first count mode code : Nat) (buffers : List Spa
     · rfl
     · obtain ⟨b, rfl⟩ := mem_care ha; rfl
   · simp at ha; rcases ha with rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
-
-/-- A command that moves blocks goes out after this trace, for this request. -/
-def Ordered (v : Nat) (t : Trace) (job : Job) : Prop :=
-  ∃ first count, bits v 8 6 ∈ [18, 25] ∧ Register t argument first ∧ Register t blockCount count ∧
-    (∀ mode, Register t transferMode mode → bit mode 1) ∧
-    ((bits v 8 6 = 18 ∧ ∃ buffers, job = .read first count buffers) ∨
-      (bits v 8 6 = 25 ∧ ∃ buffers, job = .write first count buffers))
-
-/-- What the driver does when it takes a request. -/
-structure Takes (c : Config) (s : State) (t : Trace) (job : Job) (answer : Answer) : Prop where
-  /-- It is lent the buffers. -/
-  loan : answer.1.loan = some job
-  /-- The next request has another ticket. -/
-  next : answer.1.next = s.next + 1
-  /-- It has not forgotten the time. -/
-  now : answer.1.now = s.now
-  /-- The request has a limit. -/
-  due : answer.1.due = later s.now c.limit
-  /-- It is open. -/
-  working : answer.1.phase.working = true
-  /-- Its state is as it should be. -/
-  sane : Sane answer.1
-  /-- It says so. -/
-  news : answer.2.2 = [.accepted s.next job]
-  /-- The trace holds what it has to. -/
-  traced : ∀ t0, t0 <:+ t → Traced c answer.1.phase t0 (added answer.2.1 ++ t)
-  /-- The rules are kept. -/
-  kept : t.Kept (allows c) → (added answer.2.1 ++ t).Kept (allows c)
-  /-- Only the last action asks. -/
-  asks : ∀ a ∈ answer.2.1.dropLast, a.asks = false
-  /-- The one new command that moves blocks is for this request. -/
-  commands : ∀ v t1, .write command v :: t1 <:+ added answer.2.1 ++ t → .write command v :: t1 <:+ t ∨
-    bits v 8 6 ∈ allowed ∧ (bits v 8 6 ∈ moves → t <:+ t1 ∧ Ordered v t1 job)
 
 theorem submit_takes {c : Config} (valid : c.Valid) {s : State} {t : Trace} {job : Job}
     (h : Traced c s.phase [] t) (ht : taken c s job = true) : Takes c s t job (submit c s job) := by

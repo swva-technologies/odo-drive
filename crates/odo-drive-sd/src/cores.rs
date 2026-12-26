@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
-//! The faces of the proved cores in `OdoDrive.Core.Sdhci`.
+//! The faces of the proved cores in `OdoDrive.Sdhci.Driver.Impl` and `OdoDrive.Sdhci.Judge.Impl`.
 //!
-//! `OdoDrive.Refinement.Sdhci` and `OdoDrive.Refinement.SdhciJudge` prove that each answers what the
+//! `OdoDrive.Sdhci.Driver.Refinement.Calls` and `OdoDrive.Sdhci.Judge.Refinement` prove that each answers what the
 //! specification says, on any content of its memory. What the words mean is in the table at the head of
-//! `OdoDrive.Spec.SdhciWords`.
+//! `OdoDrive.Sdhci.Driver.Spec`.
 
 #![allow(unsafe_code)]
 

@@ -44,16 +44,7 @@ def unitLibraries : List Name := [`OdoDrive, `OdoDriveTest]
 none may be added. The audit refuses an entry that is no longer there. -/
 def notMoved : List (Name × Role) :=
   [(`OdoDrive.Hardware.Bus, .spec), (`OdoDrive.Hardware.Sdhci, .spec), (`OdoDrive.Hardware.Xhci, .spec),
-   (`OdoDrive.Hardware.Gem, .spec), (`OdoDrive.Promises, .spec),
-   (`OdoDrive.Spec.Sdhci, .spec), (`OdoDrive.Spec.SdhciJudge, .spec), (`OdoDrive.Spec.SdhciWords, .spec),
-   (`OdoDrive.Core.Sdhci, .impl),
-   (`OdoDrive.Refinement.SdhciWords, .refinement), (`OdoDrive.Refinement.SdhciSteps, .refinement),
-   (`OdoDrive.Refinement.SdhciLoops, .refinement), (`OdoDrive.Refinement.SdhciRequests, .refinement),
-   (`OdoDrive.Refinement.SdhciHears, .refinement), (`OdoDrive.Refinement.SdhciJudge, .refinement),
-   (`OdoDrive.Refinement.Sdhci, .refinement),
-   (`OdoDrive.Theorems.SdhciRules, .theorems), (`OdoDrive.Theorems.SdhciTrace, .theorems),
-   (`OdoDrive.Theorems.SdhciJobs, .theorems), (`OdoDrive.Theorems.SdhciSubmit, .theorems),
-   (`OdoDrive.Theorems.SdhciJudge, .theorems), (`OdoDrive.Theorems.Sdhci, .theorems)]
+   (`OdoDrive.Hardware.Gem, .spec), (`OdoDrive.Promises, .spec)]
 
 /-- The role of a module, or `none` if it lies outside of the layout: after the library come the directories of
 the unit, then the role, and at most one part of a file that became a directory. -/

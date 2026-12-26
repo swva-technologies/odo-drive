@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
-import OdoDrive.Refinement.SdhciRequests
+import OdoDrive.Sdhci.Driver.Refinement.Requests
 
 /-!
 # The SD card driver's core: what it hears

@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
-import OdoDrive.Refinement.SdhciSteps
+import OdoDrive.Sdhci.Driver.Refinement.Steps
 
 /-!
 # The SD card driver's core: the loops that write lists
@@ -12,7 +12,9 @@ set_option linter.unusedSimpArgs false
 namespace OdoDrive.Core.Sdhci
 
 open OdoDrive.Core.Actions (Listed)
+
 open OdoDrive.Actions (encode Fits)
+
 open OdoDrive.Sdhci (Config State Phase Stage Answer Job stateIn configOf loanOf Shaped spans)
 
 variable {m : M} {s : State}

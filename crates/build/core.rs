@@ -2,8 +2,8 @@
 //! Compiles a proved core and links it into the crate whose build script includes this
 //! file. It is a file and not a crate, so that a core's crate has no dependencies.
 //!
-//! 1. Lake checks the proofs of the core's module and turns it into C.
-//! 2. The C compiler of Lean's own toolchain compiles that for the Rust target.
+//! 1. Lake checks the proofs of the core's modules and turns them into C.
+//! 2. The C compiler of Lean's own toolchain compiles each for the Rust target.
 //! 3. The linker of the same toolchain links the core by itself, by `alone.ld`. That
 //!    fails if the core needs anything from Lean's runtime.
 //!
@@ -17,68 +17,21 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// A core to link: a Lean module and what it exports.
-pub(crate) struct Core {
-    /// The name of the archive.
+/// A Lean module with code to link.
+pub(crate) struct Module {
+    /// Its name.
     pub(crate) name: &'static str,
-    /// The module.
-    pub(crate) module: &'static str,
-    /// What Lake has to check before the core may be linked: the modules with its proofs.
-    pub(crate) proofs: &'static [&'static str],
-    /// Its calls: the symbol, its type in Rust and its type in C. In C, the
+    /// The calls it exports: the symbol, its type in Rust and its type in C. In C, the
     /// caller's memory is a `lean_object *`.
     pub(crate) calls: &'static [(&'static str, &'static str, &'static str)],
 }
 
-impl Core {
-    /// Builds and links the core.
-    pub(crate) fn link(&self) -> Result<(), Box<dyn Error>> {
-        let here = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?);
-        let root = here.join("../..").canonicalize()?;
-        let out = PathBuf::from(env::var("OUT_DIR")?);
-        for input in ["crates/build", "lean", "lakefile.toml", "lean-toolchain"] {
-            println!("cargo::rerun-if-changed={}", root.join(input).display());
-        }
-        println!("cargo::rerun-if-changed=build.rs");
-
-        // Cargo may run two build scripts at once, but Lake must not run twice.
-        fs::create_dir_all(root.join(".lake"))?;
-        let turn = fs::File::create(root.join(".lake/rust-build.lock"))?;
-        turn.lock()?;
-        run(Command::new("lake").current_dir(&root).args([
-            "build",
-            &format!("{}:c", self.module),
-        ])
-        // The proofs are built too: a core never links without them.
-        .args(self.proofs))?;
-        let prefix =
-            run(Command::new("lake")
-                .current_dir(&root)
-                .args(["env", "lean", "--print-prefix"]))?;
-        turn.unlock()?;
-
-        let tools = Path::new(prefix.trim());
-        let object = self.compile(&root, tools, &out)?;
-        self.link_alone(&root, tools, &out, &object)?;
-        let archive = out.join(format!("lib{}.a", self.name));
-        if archive.exists() {
-            fs::remove_file(&archive)?;
-        }
-        run(Command::new(tools.join("bin/llvm-ar"))
-            .arg("rcs")
-            .arg(&archive)
-            .arg(&object))?;
-        self.declare(&out)?;
-        println!("cargo::rustc-link-search=native={}", out.display());
-        println!("cargo::rustc-link-lib=static={}", self.name);
-        Ok(())
-    }
-
+impl Module {
     /// Compiles the module's C, with an assertion on the type of each call.
     fn compile(&self, root: &Path, tools: &Path, out: &Path) -> Result<PathBuf, Box<dyn Error>> {
         let generated = root
             .join(".lake/build/ir")
-            .join(self.module.replace('.', "/"))
+            .join(self.name.replace('.', "/"))
             .with_extension("c");
         let mut source = format!("#include \"{}\"\n", generated.display());
         for (name, _, c) in self.calls {
@@ -87,9 +40,9 @@ impl Core {
                  \"{name} is not {c}\");\n"
             ));
         }
-        let path = out.join("core.c");
+        let path = out.join(format!("{}.c", self.name));
         fs::write(&path, source)?;
-        let object = out.join("core.o");
+        let object = out.join(format!("{}.o", self.name));
         run(Command::new(tools.join("bin/clang"))
             .args(target_flags(&env::var("TARGET")?)?)
             .args(["-std=c11", "-O2", "-ffreestanding", "-nostdinc"])
@@ -109,6 +62,69 @@ impl Core {
             .arg(&object))?;
         Ok(object)
     }
+}
+
+/// A core to link: Lean modules and what they export.
+pub(crate) struct Core {
+    /// The name of the archive.
+    pub(crate) name: &'static str,
+    /// The modules.
+    pub(crate) modules: &'static [Module],
+    /// What Lake has to check before the core may be linked: the modules with its proofs.
+    pub(crate) proofs: &'static [&'static str],
+}
+
+impl Core {
+    /// Builds and links the core.
+    pub(crate) fn link(&self) -> Result<(), Box<dyn Error>> {
+        let here = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?);
+        let root = here.join("../..").canonicalize()?;
+        let out = PathBuf::from(env::var("OUT_DIR")?);
+        for input in ["crates/build", "lean", "lakefile.toml", "lean-toolchain"] {
+            println!("cargo::rerun-if-changed={}", root.join(input).display());
+        }
+        println!("cargo::rerun-if-changed=build.rs");
+
+        // Cargo may run two build scripts at once, but Lake must not run twice.
+        fs::create_dir_all(root.join(".lake"))?;
+        let turn = fs::File::create(root.join(".lake/rust-build.lock"))?;
+        turn.lock()?;
+        run(Command::new("lake")
+            .current_dir(&root)
+            .arg("build")
+            .args(self.modules.iter().map(|module| format!("{}:c", module.name)))
+            // The proofs are built too: a core never links without them.
+            .args(self.proofs))?;
+        let prefix =
+            run(Command::new("lake")
+                .current_dir(&root)
+                .args(["env", "lean", "--print-prefix"]))?;
+        turn.unlock()?;
+
+        let tools = Path::new(prefix.trim());
+        let mut objects = Vec::new();
+        for module in self.modules {
+            objects.push(module.compile(&root, tools, &out)?);
+        }
+        self.link_alone(&root, tools, &out, &objects)?;
+        let archive = out.join(format!("lib{}.a", self.name));
+        if archive.exists() {
+            fs::remove_file(&archive)?;
+        }
+        run(Command::new(tools.join("bin/llvm-ar"))
+            .arg("rcs")
+            .arg(&archive)
+            .args(&objects))?;
+        self.declare(&out)?;
+        println!("cargo::rustc-link-search=native={}", out.display());
+        println!("cargo::rustc-link-lib=static={}", self.name);
+        Ok(())
+    }
+
+    /// The calls of all modules.
+    fn calls(&self) -> impl Iterator<Item = &'static (&'static str, &'static str, &'static str)> {
+        self.modules.iter().flat_map(|module| module.calls)
+    }
 
     /// Links the core by itself, keeping what its calls reach.
     fn link_alone(
@@ -116,20 +132,16 @@ impl Core {
         root: &Path,
         tools: &Path,
         out: &Path,
-        object: &Path,
+        objects: &[PathBuf],
     ) -> Result<(), Box<dyn Error>> {
         run(Command::new(tools.join("bin/ld.lld"))
             .arg("--gc-sections")
-            .args(
-                self.calls
-                    .iter()
-                    .map(|call| format!("--undefined={}", call.0)),
-            )
+            .args(self.calls().map(|call| format!("--undefined={}", call.0)))
             .args(["--entry", "0", "-T"])
             .arg(root.join("crates/build/alone.ld"))
             .arg("-o")
             .arg(out.join("alone.elf"))
-            .arg(object))
+            .args(objects))
         .map_err(|e| format!("the core does not stand alone: {e}"))?;
         Ok(())
     }
@@ -140,7 +152,7 @@ impl Core {
             "// SAFETY: a C assertion made from the same list holds each function to its type.\n\
              unsafe extern \"C\" {\n",
         );
-        for (name, rust, _) in self.calls {
+        for (name, rust, _) in self.calls() {
             text.push_str(&format!("    pub(super) fn {name}{rust};\n"));
         }
         text.push_str("}\n");

@@ -1,11 +1,11 @@
 -- SPDX-License-Identifier: MIT
-import OdoDrive.Theorems.SdhciSubmit
+import OdoDrive.Sdhci.Driver.Theorems.Submit
 
 /-!
 # The promises of the SD card driver
 
 `driver_keeps` proves every promise in `Driver.Promise`, and `card_keeps` those in `Sdhci.Card.Promise`, for
-the driver that `OdoDrive.Spec.Sdhci` describes. `transferAddresses_in_driverRegion` is the main theorem.
+the driver that `OdoDrive.Sdhci.Driver.Spec` describes. `transferAddresses_in_driverRegion` is the main theorem.
 
 They follow from one statement about everything that can happen (`Inv`). It holds at the start, and each
 call keeps it: `Inv.goes` for what the driver hears and for the time, `Inv.takes` for a request.
@@ -14,28 +14,6 @@ call keeps it: `Inv.goes` for what the driver hears and for the time, `Inv.takes
 namespace OdoDrive.Sdhci
 
 /-! ## Tickets -/
-
-/-- The ticket in the news that a request was taken. -/
-def took : News Job → Option Nat
-  | .accepted k _ => some k
-  | _ => none
-
-/-- That in the news that one is over. -/
-def ended : News Job → Option Nat
-  | .finished k _ => some k
-  | _ => none
-
-/-- That in the news that buffers come back. -/
-def gave : News Job → Option Nat
-  | .returned k => some k
-  | _ => none
-
-/-- The tickets in some news. -/
-def tickets (f : News Job → Option Nat) (said : List (Said Job)) : List Nat := said.filterMap fun x => f x.news
-
-/-- News that came now. -/
-def fresh (t : Trace) (time : Nat) (news : List (News Job)) : List (Said Job) :=
-  (news.map fun n => ⟨t, time, n⟩).reverse
 
 theorem mem_tickets {f : News Job → Option Nat} {said : List (Said Job)} {k : Nat} :
     k ∈ tickets f said ↔ ∃ x ∈ said, f x.news = some k := by simp [tickets]
@@ -79,49 +57,6 @@ theorem took_later {said later middle earlier : List (Said Job)} (h : (tickets t
     k' (mem_tickets.mpr ⟨⟨t', n', .accepted k' q'⟩, by simp, rfl⟩)
 
 /-! ## What holds at every moment -/
-
-/-- Each command was one that may be sent. One that moves blocks was for a request that was open. -/
-def Commanded (said : List (Said Job)) (t : Trace) : Prop :=
-  ∀ v t1, .write command v :: t1 <:+ t → bits v 8 6 ∈ allowed ∧ (bits v 8 6 ∈ moves →
-    ∃ k job t' time, Ordered v t1 job ∧ ⟨t', time, .accepted k job⟩ ∈ said ∧ t' <:+ t1 ∧
-      ∀ x ∈ said, ∀ moved, x.news = .finished k moved → t1 <:+ x.trace)
-
-/-- What holds between two calls. -/
-structure Inv (c : Config) (s : State) (t : Trace) (time : Nat) (said : List (Said Job)) : Prop where
-  /-- The driver knows the time. -/
-  now : s.now = time
-  /-- Its state is as it should be. -/
-  sane : Sane s
-  /-- So is the trace. -/
-  traced : Traced c s.phase [] t
-  /-- The rules of the main theorem were kept. -/
-  kept : t.Kept (allows c)
-  /-- Tickets count up. -/
-  order : (tickets took said).Pairwise (· > ·)
-  /-- The next one is new. -/
-  below : ∀ k ∈ tickets took said, k < s.next
-  /-- The request whose buffers are lent is the last one that was taken. -/
-  loan : ∀ job, s.loan = some job → ∃ t0 n, ⟨t0, n, .accepted (s.next - 1) job⟩ ∈ said ∧
-    Traced c s.phase t0 t ∧ (s.phase.working = true → s.due = later n c.limit) ∧
-    (s.phase.working = true → s.next - 1 ∉ tickets ended said) ∧ s.next - 1 ∉ tickets gave said
-  /-- Every other one is over. -/
-  closed : ∀ k ∈ tickets took said, k ∈ tickets ended said ∧ k ∈ tickets gave said ∨
-    s.loan ≠ none ∧ k = s.next - 1 ∧ (s.phase.working = false → k ∈ tickets ended said)
-  /-- Each ended once. -/
-  ends : (tickets ended said).Nodup ∧ ∀ k ∈ tickets ended said, k ∈ tickets took said
-  /-- Each gave its buffers back once. -/
-  gives : (tickets gave said).Nodup ∧ ∀ k ∈ tickets gave said, k ∈ tickets took said
-  /-- What was taken was looked at. -/
-  fit : ∀ t0 n k q, ⟨t0, n, .accepted k q⟩ ∈ said → Fit c q
-  /-- Buffers come back, and requests succeed, only when the controller is done. -/
-  real : ∀ t0 n k q x, ⟨t0, n, .accepted k q⟩ ∈ said → x ∈ said →
-    (x.news = .returned k ∨ ∃ m, x.news = .finished k (some m)) →
-    ∀ b ∈ q.buffers, hardware.Released t0 x.trace b
-  /-- No more is said to be moved than the buffers have. -/
-  most : ∀ t0 n k q x m, ⟨t0, n, .accepted k q⟩ ∈ said → x ∈ said → x.news = .finished k (some m) →
-    m ≤ (q.buffers.map (·.length)).sum
-  /-- The commands were for requests that were open. -/
-  commands : Commanded said t
 
 theorem Commanded.more {said more : List (Said Job)} {t t1 t2 : Trace} (h : Commanded said t)
     (hs : t <:+ t1) (hn : ∀ x ∈ more, x.trace = t1)
@@ -489,9 +424,6 @@ theorem always {c : Config} (valid : c.Valid) {h : History card.driver}
 
 /-! ## When it asks to be called -/
 
-/-- While a request is open, the driver asks to be called no later than when it gives up. -/
-def State.InTime (s : State) : Prop := s.phase.working = true → s.wake ≤ s.due
-
 theorem step_in_time (c : Config) (s : State) (i : Input Job) (h : s.InTime) : (step c s i).1.InTime := by
   have soon : ∀ wait, s.soon wait ≤ s.due := fun _ => Nat.min_le_right _ _
   have failed : ∀ s : State, (fail s).1.InTime := fun _ e => by cases e
@@ -621,21 +553,6 @@ theorem doubtful_flush_fails {s : State} (h : s.written = .doubtful) :
   simp [flushed, h]
 
 /-! ## Work -/
-
-/-- How many questions in a row the driver may still ask, from a phase in which it asked one. -/
-def State.patience (s : State) : Nat := match s.phase with
-  | .sent _ => 23
-  | .drain => 6 + (16 - s.fetched)
-  | .moving => 6
-  | .drained | .busy => 5
-  | .identified | .sized | .checking => 4
-  | .off | .slowClock | .fastClock => 1
-  | .reset => 2
-  | _ => 3
-
-/-- If the answer has a question, the driver is nearer to the end of its questions. -/
-def Nearer (s : State) (answer : Answer) : Prop :=
-  (∃ a ∈ answer.2.1, a.asks = true) → answer.1.patience < s.patience
 
 /-- **A chain of questions ends.** Each answer that leads to another question brings the driver nearer to the
 point where it waits, so the caller gets control back after at most 23 of them, whatever the answers are. -/

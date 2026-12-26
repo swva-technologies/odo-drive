@@ -8,7 +8,7 @@
 //!   [`Heard::returned`] names it.
 //!
 //! Each call returns soon: nothing here waits. What the driver does is decided by the core of
-//! `OdoDrive.Core.Sdhci`, which is proved to keep `OdoDrive.Driver.Promise` and
+//! `OdoDrive.Sdhci.Driver.Impl`, which is proved to keep `OdoDrive.Driver.Promise` and
 //! `OdoDrive.Sdhci.Card.Promise`: among other things, no address or length goes to the controller that
 //! is not inside the memory of its [`Machine`], and every request that was taken ends in time.
 //!

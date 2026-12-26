@@ -1,10 +1,10 @@
 -- SPDX-License-Identifier: MIT
-import OdoDrive.Refinement.SdhciWords
+import OdoDrive.Sdhci.Driver.Refinement.Words
 
 /-!
 # The SD card driver's core: the steps without a loop
 
-Each step of the core does what the step of the same name in `OdoDrive.Spec.Sdhci` says.
+Each step of the core does what the step of the same name in `OdoDrive.Sdhci.Driver.Spec` says.
 -/
 
 set_option linter.unusedSimpArgs false
@@ -12,29 +12,47 @@ set_option linter.unusedSimpArgs false
 namespace OdoDrive.Core.Sdhci
 
 open OdoDrive.Core.Actions (Listed)
-open OdoDrive.Actions (encode Fits)
-open OdoDrive.Sdhci (Config State Phase Stage Answer Job stateIn configOf loanOf Shaped writtenOf)
 
-/-! ## The state, word by word -/
+open OdoDrive.Actions (encode Fits)
+
+open OdoDrive.Sdhci (Config State Phase Stage Answer Job stateIn configOf loanOf Shaped writtenOf)
 
 variable {m m' : M} {s : State}
 
+/-! ## The state, word by word -/
+
 theorem Shows.now (h : Shows m s) : (m.words 19).toNat = s.now := by rw [← h.state]; rfl
+
 theorem Shows.due (h : Shows m s) : (m.words 20).toNat = s.due := by rw [← h.state]; rfl
+
 theorem Shows.wake (h : Shows m s) : (m.words 21).toNat = s.wake := by rw [← h.state]; rfl
+
 theorem Shows.rest (h : Shows m s) : (m.words 22).toNat = s.rest := by rw [← h.state]; rfl
+
 theorem Shows.next (h : Shows m s) : (m.words 23).toNat = s.next := by rw [← h.state]; rfl
+
 theorem Shows.seen (h : Shows m s) : (m.words 24).toNat % 2 ^ 32 = s.seen := by rw [← h.state]; rfl
+
 theorem Shows.identity (h : Shows m s) : (m.words 25).toNat = s.identity := by rw [← h.state]; rfl
+
 theorem Shows.number (h : Shows m s) : (m.words 26).toNat = s.number := by rw [← h.state]; rfl
+
 theorem Shows.address (h : Shows m s) : (m.words 27).toNat = s.address := by rw [← h.state]; rfl
+
 theorem Shows.csdLow (h : Shows m s) : (m.words 28).toNat = s.csdLow := by rw [← h.state]; rfl
+
 theorem Shows.csdHigh (h : Shows m s) : (m.words 29).toNat = s.csdHigh := by rw [← h.state]; rfl
+
 theorem Shows.written (h : Shows m s) : writtenOf (m.words 30).toNat = s.written := by rw [← h.state]; rfl
+
 theorem Shows.fetched (h : Shows m s) : (m.words 31).toNat = s.fetched := by rw [← h.state]; rfl
+
 theorem Shows.quick (h : Shows m s) : decide (m.words 32 = 1) = s.quick := by rw [← h.state]; rfl
+
 theorem Shows.loan (h : Shows m s) : loanOf m.words = s.loan := by rw [← h.state]; rfl
+
 theorem Shows.few (h : Shows m s) : (m.words 35).toNat ≤ 65535 := h.shaped.2.2.2.2.1
+
 theorem Shows.lent (h : Shows m s) : (m.words 36).toNat ≤ 128 := h.shaped.2.2.2.2.2
 
 /-- The words of a new state. -/

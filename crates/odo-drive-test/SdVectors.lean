@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: MIT
-import OdoDrive.Spec.SdhciWords
+import OdoDrive.Sdhci.Driver.Spec
+import OdoDrive.Sdhci.Judge.Spec
 
 /-!
 # Vectors for the SD card driver

@@ -1,62 +1,16 @@
 -- SPDX-License-Identifier: MIT
-import OdoDrive.Theorems.SdhciRules
+import OdoDrive.Sdhci.Driver.Theorems.Rules
 
 /-!
 # What each step of the SD card driver does to the trace
 
 `Traced` says what the trace holds in each phase: that the controller was set up, that a reset or a command is
 under way, or that the controller has shown that it is done. `step_did` proves that every step keeps
-that, keeps the rules of `OdoDrive.Theorems.SdhciRules`, and sends only commands that may be sent. It is
+that, keeps the rules of `OdoDrive.Sdhci.Driver.Theorems.Rules`, and sends only commands that may be sent. It is
 about any input, so about anything that the card and the controller say.
 -/
 
 namespace OdoDrive.Sdhci
-
-/-! ## Words for traces -/
-
-/-- The driver told the device nothing in these events. -/
-def NoWrites (l : Trace) : Prop := ∀ x ∈ l, ∀ r v a ws last, x ≠ .write r v ∧ x ≠ .store a ws last
-
-/-- It sent no command. -/
-def NoCommand (l : Trace) : Prop := ∀ x ∈ l, ∀ v, x ≠ .write command v
-
-/-- Transfer Complete was cleared, and no command was sent since. -/
-def Cleared (t : Trace) : Prop :=
-  ∃ since v older, t = since ++ .write status v :: older ∧ bit v 1 ∧ NoCommand since
-
-/-- After `t0` the driver told the controller to reset itself, and nothing since. -/
-def ResetSent (t0 t : Trace) : Prop :=
-  ∃ since before, t = since ++ .write softwareReset 1 :: before ∧ NoWrites since ∧ t0 <:+ before
-
-/-- After `t0` the driver sent a command with data, with Transfer Complete cleared before, and no command
-since. -/
-def Sent (t0 t : Trace) : Prop :=
-  ∃ since v before, t = since ++ .write command v :: before ∧ bit v 5 ∧ NoCommand since ∧
-    Cleared before ∧ t0 <:+ before
-
-/-- After `t0` the controller showed that it is done with every buffer, and the driver told it nothing
-since. -/
-def Shown (t0 t : Trace) : Prop := ∀ s, hardware.Released t0 t s
-
-/-- The controller was told which kind of descriptors to use, and none of the ways of version 4. -/
-def Wired (c : Config) (t : Trace) : Prop :=
-  (∀ v, Register t hostControl v → bits v 3 2 = if c.wide then 3 else 2) ∧
-    ∀ v, Register t hostControl2 v → v = 0
-
-/-- What the trace holds in a phase. `t0` is any moment before what is under way. -/
-structure Traced (c : Config) (p : Phase) (t0 t : Trace) : Prop where
-  /-- It is a moment before. -/
-  suffix : t0 <:+ t
-  /-- The controller was set up. -/
-  wired : p ≠ .off → p ≠ .reset → Wired c t
-  /-- It is resetting itself. -/
-  reset : p = .reset → ResetSent t0 t
-  /-- Before a command with data can come, Transfer Complete is cleared. -/
-  cleared : p = .fastClock ∨ p = .ready ∨ p = .judged ∨ p = .programming → Cleared t
-  /-- Blocks are on their way. -/
-  sent : p = .moving → Sent t0 t
-  /-- They have arrived. -/
-  shown : p = .busy ∨ p = .checking → Shown t0 t
 
 /-! ## Events that change little -/
 
@@ -120,9 +74,6 @@ theorem Traced.loaded {c : Config} {p : Phase} {t0 t : Trace} (a : Nat) (ws : Li
 
 /-! ## Actions -/
 
-/-- What some actions add to the trace. -/
-def added (actions : List Action) : Trace := (actions.filterMap Action.event).reverse
-
 @[simp] theorem added_nil : added [] = [] := rfl
 
 theorem added_cons (a : Action) (l : List Action) (t : Trace) :
@@ -132,34 +83,6 @@ theorem added_cons (a : Action) (l : List Action) (t : Trace) :
 
 theorem added_append (a b : List Action) (t : Trace) : added (a ++ b) ++ t = added b ++ (added a ++ t) := by
   simp [added]
-
-/-- The commands that move blocks. -/
-def moves : List Nat := [17, 18, 24, 25]
-
-/-- An action that says nothing of memory, and leaves the controller wired as it is. -/
-def Tame (c : Config) : Action → Prop
-  | .write r v => r ≠ softwareReset ∧ r ≠ hostControl2 ∧
-      (r = hostControl → bits v 3 2 = if c.wide then 3 else 2) ∧
-      (r = command → bits v 8 6 ∈ allowed ∧ bits v 8 6 ∉ moves ∧ bit v 5 = false)
-  | .store _ _ _ => False
-  | _ => True
-
-/-- What a step that starts no request does to the trace. -/
-structure Did (c : Config) (t0 t : Trace) (answer : Answer) : Prop where
-  /-- The trace holds what it has to in the new phase. -/
-  traced : Traced c answer.1.phase t0 (added answer.2.1 ++ t)
-  /-- The rules are kept. -/
-  kept : t.Kept (allows c) → (added answer.2.1 ++ t).Kept (allows c)
-  /-- Only the last action asks. -/
-  asks : ∀ a ∈ answer.2.1.dropLast, a.asks = false
-  /-- New commands are ones that may be sent, and move no blocks. -/
-  commands : ∀ v t1, .write command v :: t1 <:+ added answer.2.1 ++ t →
-    .write command v :: t1 <:+ t ∨ bits v 8 6 ∈ allowed ∧ bits v 8 6 ∉ moves
-
-/-- Every new command among some actions is one that may be sent and moves no blocks. -/
-def Modest (t : Trace) (actions : List Action) : Prop :=
-  ∀ v t1, .write command v :: t1 <:+ added actions ++ t →
-    .write command v :: t1 <:+ t ∨ bits v 8 6 ∈ allowed ∧ bits v 8 6 ∉ moves
 
 theorem modest_cons {t : Trace} {a : Action} {l : List Action}
     (ha : ∀ v, a = .write command v → bits v 8 6 ∈ allowed ∧ bits v 8 6 ∉ moves)
@@ -235,11 +158,6 @@ theorem tame_does {c : Config} {l : List Action} (h : ∀ a ∈ l, Tame c a) (t 
       | _ => exact k
     · subst e; exact ⟨(ha.2.2.2 rfl).1, (ha.2.2.2 rfl).2.1⟩
     · cases a <;> first | exact ht | exact ht.trans (List.suffix_cons _ _)
-
-/-- Phases in which nothing is under way that later steps rely on. -/
-def Phase.plain : Phase → Bool
-  | .off | .reset | .fastClock | .ready | .judged | .programming | .moving | .busy | .checking => false
-  | _ => true
 
 theorem traced_plain {c : Config} {p : Phase} {t0 t : Trace} (hp : p.plain = true) (h : t0 <:+ t)
     (w : Wired c t) : Traced c p t0 t where

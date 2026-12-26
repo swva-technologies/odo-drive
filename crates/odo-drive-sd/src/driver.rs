@@ -18,7 +18,7 @@ const MOST_WRITES: usize = 8;
 /// The most registers that the core asks for in one call: `OdoDrive.Sdhci.questions_end`, and the first one.
 const MOST_QUESTIONS: usize = 24;
 
-/// Words of the core's memory, by the table in `OdoDrive.Spec.SdhciWords`.
+/// Words of the core's memory, by the table in `OdoDrive.Sdhci.Driver.Spec`.
 mod word {
     use core::ops::Range;
 
