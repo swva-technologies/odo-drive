@@ -154,6 +154,12 @@ pub(crate) fn time(memory: &mut Memory, now: u64) -> Option<()> {
     Some(())
 }
 
+/// Whether the request that is open goes up to the last block of the card.
+fn to_end(state: &[u64]) -> bool {
+    let capacity = (state[28] / 256 % (1 << 22) + 1) * 1024;
+    state[29] >> 22 & 3 == 1 && state[34].checked_add(state[35]) == Some(capacity)
+}
+
 /// Hears a register while blocks move.
 pub(crate) fn hear(memory: &mut Memory, register: u64, value: u64) -> Option<()> {
     let (state, mut list) = List::new(memory);
@@ -168,7 +174,7 @@ pub(crate) fn hear(memory: &mut Memory, register: u64, value: u64) -> Option<()>
             (state[18], state[21]) = (18, state[20]);
             list.read(0x1c)?;
         }
-        (18, 0x1c) if value & 0x6438_0000 == 0 => {
+        (18, 0x1c) if value & 0x64f8_0000 == 0 && (value >> 31 == 0 || to_end(state)) => {
             list.write(0x30, 0x33)?;
             if state[33] == 1 && state[10] != 0 {
                 let buffers = state.get(128..128 + 2 * state[36] as usize)?;

@@ -174,7 +174,31 @@ theorem hear_status (h : Shows m s) (h0 : m.words 41 = 0) (v : UInt64) (job : Jo
 
 theorem complains_eq (v : UInt64) : complains v = OdoDrive.Sdhci.complains v.toNat := by
   unfold complains OdoDrive.Sdhci.complains
-  rw [set_eq 30 rfl, set_eq 29 rfl, set_eq 26 rfl, set_eq 21 rfl, set_eq 20 rfl, set_eq 19 rfl]
+  rw [set_eq 30 rfl, set_eq 29 rfl, set_eq 26 rfl, set_eq 23 rfl, set_eq 22 rfl, set_eq 21 rfl, set_eq 20 rfl, set_eq 19 rfl]
+
+theorem toEnd_eq (h : Shows m s) : toEnd m = s.toEnd := by
+  obtain ⟨k1, k2, k3⟩ := loan_kind h
+  obtain ⟨cap, -⟩ := capacity_eq h
+  have ends : (m.words 35 ≤ capacity m ∧ m.words 34 = capacity m - m.words 35) ↔
+      (m.words 34).toNat + (m.words 35).toNat = (OdoDrive.Sdhci.blocks s.csd).getD 0 := by
+    rw [← cap, ← UInt64.toNat_inj, UInt64.le_iff_toNat_le]
+    constructor
+    · intro ⟨h1, h2⟩
+      rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr h1)] at h2; omega
+    · intro e
+      have h1 : (m.words 35).toNat ≤ (capacity m).toNat := by omega
+      rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr h1)]; omega
+  unfold toEnd OdoDrive.Sdhci.State.toEnd
+  simp only [Mem.get_eq, UInt64.reduceToNat]
+  by_cases h1 : m.words 33 = 1
+  · rw [k1 h1]; simp [h1, ends]
+  by_cases h2 : m.words 33 = 2
+  · rw [k2 h2]; simp [h2, ends]
+  rcases k3 h1 h2 with e | e <;> rw [e] <;> simp [h1, h2]
+
+theorem strays_eq (h : Shows m s) (v : UInt64) : strays m v = OdoDrive.Sdhci.strays s v.toNat := by
+  unfold strays OdoDrive.Sdhci.strays
+  rw [set_eq 31 rfl, toEnd_eq h]
 
 theorem low_half (v : UInt64) : (v % 4294967296).toNat = v.toNat % 2 ^ 32 := UInt64.toNat_mod ..
 
@@ -252,8 +276,9 @@ theorem hear_response3 (h : Shows m s) (h0 : m.words 41 = 0) (v : UInt64) (job :
   unfold OdoDrive.Sdhci.hear
   cases hp : s.phase
   case checking =>
-    show Does m (if complains v then _ else _) (if OdoDrive.Sdhci.complains v.toNat then _ else _) _ _
-    rw [complains_eq]
+    show Does m (if complains v || strays m v then _ else _)
+      (if OdoDrive.Sdhci.complains v.toNat || OdoDrive.Sdhci.strays s v.toNat then _ else _) _ _
+    rw [complains_eq, strays_eq h]
     split
     · exact fails h h0 job _
     · exact succeed_does h h0 job h36

@@ -215,7 +215,7 @@ struct Parts([[u32; 1024]; 4]);
 /// Nothing else uses the parts while the machine lives.
 unsafe fn constant<'a>(parts: NonNull<Parts>, buffers: &'a mut [Region]) -> Option<Constant<'a>> {
     let at = |part: usize| parts.cast::<[u32; 1024]>().add(part).cast::<u8>();
-    // The answers. One word answers every question that a card is asked at this register.
+    // The answers. One word answers every question that a card is asked at this register while it starts.
     for (register, value) in [
         (0x10, 0xc000_01aa),
         (0x14, 0xffff << 8),
@@ -273,6 +273,9 @@ fn whole(out: &mut impl Write, retired: fn() -> u64) -> Result<(), Failure> {
         ensure(heard.finished.is_none() && now < 1_000_000, no.0, 1)?;
         now += 10_000;
     }
+    // From here on the card says that all is well, where it said how large it is.
+    // SAFETY: `parts` lives, and the driver reads this word only in a call.
+    unsafe { start.cast::<u32>().add(0x1c / 4).write_volatile(0x900) };
     let before = retired();
     let job = Job::Read {
         first: 77,
@@ -282,7 +285,7 @@ fn whole(out: &mut impl Write, retired: fn() -> u64) -> Result<(), Failure> {
     let submitted = driver.submit(now, job).map_err(|_| no)?;
     let heard = driver.poll(now + 1).map_err(|_| no)?;
     let spent = retired() - before;
-    let good = submitted != Submitted::Refused && heard.returned.is_some();
+    let good = submitted != Submitted::Refused && matches!(heard.finished, Some((_, Ok(4096))));
     ensure(good, no.0, 2)?;
     // SAFETY: as above, and the driver is not used any more.
     let mut machine = unsafe { constant(start, &mut other) }.ok_or(no)?;

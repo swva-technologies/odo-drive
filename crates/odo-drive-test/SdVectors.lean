@@ -175,9 +175,10 @@ def next (c : Config) (s : State) (asked : Option Nat) (odd : Nat) : Dice Number
   let now ← if ← rarely (8 * odd) then oneOf [s.due, s.now + 10000000, 0, never] else pure now
   if ← rarely odd then
     let r ← oneOf [status, response, response1, response3, softwareReset, clockControl, dataPort, present, 0x44]
-    let v ← match ← below 3 with
+    let v ← match ← below 4 with
       | 0 => oneOf [0x8000, 0x8001, 0xffffffff, 0, 1, 2, 0x20]
       | 1 => half
+      | 2 => pure (0x900 + 2 ^ (12 + (← below 20)))
       | _ => good s r
     return ⟨1, asked.getD r, v, 0, 0, []⟩
   else match asked with
@@ -224,8 +225,8 @@ def life (calls : Nat) : Dice (List Nat) := do
 def anything : Dice (List Nat) := do
   let mut m : Sparse := [(8, 1), (11, 32), (13, 128), (14, 1000), (15, 200), (64, 0x10000), (65, 1024), (66, 0x100000),
     (67, 0x100000), (18, ← if ← rarely 2 then below 45 else oneOf [15, 16, 17, 18, 43]), (19, 5), (20, 1000), (21, 100),
-    (23, ← below 3), (28, ← half), (29, ← oneOf [0x400e00, 0x400e00, 0x100]), (30, ← below 4), (31, ← below 20),
-    (32, ← below 3), (33, ← below 5), (34, ← below 100), (35, ← below 20), (36, 0),
+    (23, ← below 3), (28, ← oneOf [← half, 0]), (29, ← oneOf [0x400e00, 0x400e00, 0x100]), (30, ← below 4), (31, ← below 20),
+    (32, ← below 3), (33, ← below 5), (34, ← oneOf [← below 100, 1023, 1022]), (35, ← oneOf [← below 20, 1, 2]), (36, 0),
     (384, 0x100000), (385, 512), (386, 0x100200), (387, 512)]
   for _ in List.range (← below 4) do
     let at_ ← match ← below 4 with
@@ -243,7 +244,8 @@ def anything : Dice (List Nat) := do
   let a ← if what = 1 then oneOf [status, response, response1, response3, softwareReset, clockControl, dataPort, present]
     else below 1000
   let b ← if what = 1 then
-      if ← rarely 2 then oneOf [0, 1, 2, 0x1aa, 0x900, 0x23, 0x8000, 0xffffffff, 2 ^ 32 + 2] else full
+      if ← rarely 2 then oneOf [0, 1, 2, 0x1aa, 0x900, 0x23, 0x8000, 0xffffffff, 2 ^ 32 + 2, 0x900 + 2 ^ (12 + (← below 20)), 0x80000900,
+        0x80000900] else full
     else oneOf [1, 2, 2, 2]
   let count ← oneOf [1, 2, 2, 2, 0]
   let now ← oneOf [0, 50, 100, 999, 1000, 2 ^ 64 - 1]

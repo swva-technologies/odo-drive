@@ -97,20 +97,20 @@ QEMU's cards do not offer them.
 | Take a read or write in 1 buffer, of up to 64 KiB | 300 | 525 |
 | Take one in 16 buffers | 3,484 | 2,955 |
 | Take one in 128 buffers | 126,796 | 85,107 |
-| From the interrupt to the end of a read, 1 buffer | 301 | 217 |
-| The same with 128 buffers | 1,067 | 1,868 |
-| From the interrupt to the end of a write | 379 | 239 |
+| From the interrupt to the end of a read, 1 buffer | 304 | 219 |
+| The same with 128 buffers | 1,070 | 1,870 |
+| From the interrupt to the end of a write | 382 | 241 |
 
-The whole driver takes 1,826 instructions for a read into 1 buffer, whether it is 4 KiB or 64 KiB. The bare accesses
+The whole driver takes 1,830 instructions for a read into 1 buffer, whether it is 4 KiB or 64 KiB. The bare accesses
 to the device, with their addresses checked, take 424 of them. The test fails if the core takes more than twice as
 many as the Rust version.
 
 | Size | |
 |---|---|
-| Machine code of the core | 6,876 bytes, and 152 bytes of constants |
-| The core in Lean | 676 lines |
-| What it has to do, in Lean: the specification and the hardware | 943 lines |
-| Proofs: that the specification keeps the promises, and that the core is the specification | 2,353 and 3,149 lines |
+| Machine code of the core | 6,976 bytes, and 152 bytes of constants |
+| The core in Lean | 686 lines |
+| What it has to do, in Lean: the specification and the hardware | 953 lines |
+| Proofs: that the specification keeps the promises, and that the core is the specification | 2,353 and 3,174 lines |
 | The driver in Rust, with its registers and board parts | 543 lines |
 
 **What this says.**

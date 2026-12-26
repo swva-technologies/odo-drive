@@ -385,10 +385,20 @@ def arrived (c : Config) (s : State) : Stage → Answer
   | .speed => ({ s with phase := .drain, fetched := 0 }, [clear, .read dataPort], [])
   | .status => hearing s .judged response
 
-/-- What a card says that did not do what it was asked: a wrong address or length, a protected block, an
-error of its own. -/
+/-- What a card says that did not do what it was asked: a wrong address or length, a protected block, a command
+that came damaged or that it does not know, an error of its own. -/
 def complains (v : Nat) : Bool :=
-  bit v 30 || bit v 29 || bit v 26 || bit v 21 || bit v 20 || bit v 19
+  bit v 30 || bit v 29 || bit v 26 || bit v 23 || bit v 22 || bit v 21 || bit v 20 || bit v 19
+
+/-- Whether the request that is open goes up to the last block of the card. -/
+def State.toEnd (s : State) : Bool := match s.loan with
+  | some (.read first count _) | some (.write first count _) => first + count = (blocks s.csd).getD 0
+  | _ => false
+
+/-- Whether a card says at the end of a request that it was led outside. The standard has a host ignore this
+after the last block of the card, because the card may begin to fetch the next one before it is stopped. In the
+answer for a flush the bit is about a request that was judged before, so it is not looked at there. -/
+def strays (s : State) (v : Nat) : Bool := bit v 31 && !s.toEnd
 
 /-- The request is over, and all went well. -/
 def succeed (c : Config) (s : State) : Answer :=
@@ -450,7 +460,7 @@ def hear (c : Config) (s : State) (register v : Nat) : Answer :=
     | .capacity =>
       let s := { s with csdHigh := v % 2 ^ 24 }
       if (blocks s.csd).isSome then issue s .select [] else fail s
-    | .checking => if complains v then fail s else succeed c s
+    | .checking => if complains v || strays s v then fail s else succeed c s
     | _ => still s
   else if register = dataPort then match s.phase with
     | .drain =>

@@ -105,6 +105,8 @@ struct Controller {
     /// How many buffers were cleaned and refreshed for it.
     cleaned: usize,
     refreshed: usize,
+    /// What the card last answered to a command that moves blocks or asks how it is.
+    answered: u32,
     /// How many times it was asked for something since the last look.
     steps: usize,
     transfers: usize,
@@ -144,6 +146,7 @@ impl Controller {
             moving: false,
             cleaned: 0,
             refreshed: 0,
+            answered: 0,
             steps: 0,
             transfers: 0,
             wrong: None,
@@ -259,6 +262,14 @@ impl Controller {
             (0x10, 41) => 0xc0ff_8000,
             (0x10, 3) => 0xaaaa_0000,
             (0x10, 13) => 0x900,
+            // A card may say that it was led outside when it was stopped after its last block.
+            (0x1c, 18 | 25)
+                if self
+                    .asked
+                    .is_some_and(|asked| asked.first.wrapping_add(asked.blocks) == BLOCKS) =>
+            {
+                0x8000_0900
+            }
             // Who it is.
             (_, 2) => 0x1b53_4d45,
             // 4 million blocks.
@@ -344,6 +355,8 @@ impl Machine for Controller {
             _ if register == 0x40 || register == 0xfe => good,
             Manner::Good => good,
             Manner::Odd if self.dice.below(20) != 0 => good,
+            // One thing went wrong, or a word that means nothing.
+            Manner::Odd if word & 1 == 0 => 0x900 | 1 << (12 + word % 20),
             Manner::Odd | Manner::Wild => word,
             Manner::Silent => 0,
             Manner::Gone => u32::MAX,
@@ -353,6 +366,9 @@ impl Machine for Controller {
             Some(Width::Half) => value & 0xffff,
             _ => value,
         };
+        if matches!((register, self.index), (0x1c, 18 | 25) | (0x10, 13)) {
+            self.answered = value;
+        }
         // When it says so, it is done with the buffers: assumption A3 of `docs/THREAT_MODEL.md`.
         if register == 0x2f && value & 1 == 0 || register == 0x30 && value & 2 != 0 {
             self.moving = false;
@@ -463,6 +479,9 @@ impl Machine for Watched<'_> {
     }
 }
 
+/// The bits of a card's answer that say that something went wrong, but the one for a place outside of the card.
+const ERRORS: u32 = 0x64f8_0000;
+
 /// How long a request may take, in microseconds. The first ones are shorter than some pauses of the driver, or
 /// no multiple of them.
 const LIMITS: [u64; 4] = [70, 1_250, 1_000_000, 1_000_000];
@@ -471,6 +490,8 @@ const LIMITS: [u64; 4] = [70, 1_250, 1_000_000, 1_000_000];
 #[derive(Default)]
 struct Seen {
     good: usize,
+    /// Of those, how many the card led to its end and said so.
+    to_end: usize,
     failed: usize,
     refused: usize,
     /// Buffers that came back after a failure.
@@ -486,6 +507,8 @@ struct Open {
     deadline: u64,
     bytes: u64,
     write: bool,
+    /// It goes up to the last block of the card.
+    to_end: bool,
     finished: bool,
 }
 
@@ -621,6 +644,7 @@ fn life(seed: u64, memory: &mut Memory, seen: &mut Seen) -> Result<(), Failure> 
                         deadline: now + limit,
                         bytes: if flush { 0 } else { 512 * asked.blocks },
                         write: !flush && asked.write,
+                        to_end: !flush && asked.first + asked.blocks == blocks,
                         finished: false,
                     });
                 }
@@ -685,7 +709,13 @@ fn hears(
                 if bytes != open.bytes || heard.returned != Some(ticket) {
                     return Err("a good end without all bytes or without the buffers");
                 }
+                // Bit 31 says that the card was led outside, which it may say after its last block.
+                let outside = open.bytes != 0 && !open.to_end && machine.answered >> 31 != 0;
+                if machine.answered & ERRORS != 0 || outside {
+                    return Err("a good end although the card complained");
+                }
                 seen.good += 1;
+                seen.to_end += usize::from(open.to_end && machine.answered >> 31 != 0);
             }
             Err(_) => seen.failed += 1,
         }
@@ -815,7 +845,8 @@ pub(crate) fn check() -> Result<(), Failure> {
         && seen.failed >= 400
         && seen.refused >= 400
         && seen.back >= 400
-        && seen.transfers >= 1000;
+        && seen.transfers >= 1000
+        && seen.to_end >= 20;
     ensure(enough, "too little happened", seen.good)?;
     // A table of 128 entries with 3 words each, and 128 buffers to clean and to refresh.
     ensure(seen.most_steps < 700, "a call was long", seen.most_steps)

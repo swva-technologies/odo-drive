@@ -62,6 +62,8 @@ for the end of receiving. Step 5 has to test this on the board.
 - **A card that is changed in silence.** The driver learns of another card only when a request fails. A request never
   goes to another card than the one that was started, because a new card answers nothing before a new start.
 - **A card that says it is larger than it is** gets requests that it cannot carry out. They fail.
+- **An error that a card may say after its last block** is not an error: the standard has a host ignore bit 31 of the
+  answer there. For any other place it ends the request with a failure.
 - **A card can keep a caller busy.** While it says that it is at work, the driver looks again every 100
   microseconds or every millisecond, until the limit of the request.
 

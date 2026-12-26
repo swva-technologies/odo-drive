@@ -224,8 +224,22 @@ def arrived (m : M) (p : UInt64) : M :=
 
 /-- What a card says that did not do what it was asked. -/
 @[inline] def complains (v : UInt64) : Bool :=
-  set v 0x40000000 || set v 0x20000000 || set v 0x04000000 || set v 0x00200000 || set v 0x00100000 ||
-    set v 0x00080000
+  set v 0x40000000 || set v 0x20000000 || set v 0x04000000 || set v 0x00800000 || set v 0x00400000 ||
+    set v 0x00200000 || set v 0x00100000 || set v 0x00080000
+
+/-- How many blocks the card has, by the two words of its CSD register. -/
+@[inline] def capacity (m : M) : UInt64 :=
+  if m.get 29 (by decide) / 4194304 % 4 = 1 then (m.get 28 (by decide) / 256 % 4194304 + 1) * 1024 else 0
+
+/-- Whether the request that is open goes up to the last block of the card. -/
+@[inline] def toEnd (m : M) : Bool :=
+  let kind := m.get 33 (by decide)
+  let count := m.get 35 (by decide)
+  let blocks := capacity m
+  (kind = 1 ∨ kind = 2) ∧ count ≤ blocks ∧ m.get 34 (by decide) = blocks - count
+
+/-- Whether a card says at the end of a request that it was led outside. -/
+@[inline] def strays (m : M) (v : UInt64) : Bool := set v 0x80000000 && !toEnd m
 
 /-- What a loop over the lent buffers knows. The first is listed at `from_`. -/
 abbrev Lent (n from_ : UInt64) : Known := fun _ i place _ => i.toNat < n.toNat ∧ n.toNat ≤ 128 ∧
@@ -305,7 +319,7 @@ def hear (m : M) (p register v : UInt64) (h17 : (m.get 17 (by decide)).toNat ≤
       else quiet (soonest (phase m 20) 1000)
     else quiet m
   else if register = 0x1c then
-    if p = 18 then if complains v then fail m else succeed m h36
+    if p = 18 then if complains v || strays m v then fail m else succeed m h36
     else if p = 11 then
       let m := m.set 29 (v % 16777216) (by decide)
       if m.get 29 (by decide) / 4194304 % 4 = 1 then issue m 640 39 2 (address m) 0x071b (by decide) else fail m
@@ -534,10 +548,6 @@ def move (m : M) (kind first count n : UInt64) (h : n.toNat ≤ 128) : M :=
   if cached = 0 then orders m (643 + tableWords long n) kind first count table (by omega)
   else orders (care m 6 n (643 + tableWords long n) ⟨h, by omega⟩) (643 + tableWords long n + 3 * n) kind first
     count table (by omega)
-
-/-- How many blocks the card has, by the two words of its CSD register. -/
-@[inline] def capacity (m : M) : UInt64 :=
-  if m.get 29 (by decide) / 4194304 % 4 = 1 then (m.get 28 (by decide) / 256 % 4194304 + 1) * 1024 else 0
 
 /-- What `submit` does when the card is ready and the time is noted. Up to `ranges` ranges and `entries` buffers
 are looked at. -/
