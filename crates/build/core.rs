@@ -23,8 +23,8 @@ pub(crate) struct Core {
     pub(crate) name: &'static str,
     /// The module.
     pub(crate) module: &'static str,
-    /// What Lake has to check before the core may be linked: the module with its proof.
-    pub(crate) proof: &'static str,
+    /// What Lake has to check before the core may be linked: the modules with its proofs.
+    pub(crate) proofs: &'static [&'static str],
     /// Its calls: the symbol, its type in Rust and its type in C. In C, the
     /// caller's memory is a `lean_object *`.
     pub(crate) calls: &'static [(&'static str, &'static str, &'static str)],
@@ -47,10 +47,10 @@ impl Core {
         turn.lock()?;
         run(Command::new("lake").current_dir(&root).args([
             "build",
-            // The proof is built too: a core never links without it.
-            self.proof,
             &format!("{}:c", self.module),
-        ]))?;
+        ])
+        // The proofs are built too: a core never links without them.
+        .args(self.proofs))?;
         let prefix =
             run(Command::new("lake")
                 .current_dir(&root)
@@ -93,7 +93,9 @@ impl Core {
         run(Command::new(tools.join("bin/clang"))
             .args(target_flags(&env::var("TARGET")?)?)
             .args(["-std=c11", "-O2", "-ffreestanding", "-nostdinc"])
-            .args(["-ffunction-sections", "-Wall", "-Werror"])
+            // What a core does not reach is dropped, functions and constants alike.
+            .args(["-ffunction-sections", "-fdata-sections"])
+            .args(["-Wall", "-Werror"])
             // Lean emits labels and temporaries it does not always use.
             .args(["-Wno-unused-label", "-Wno-unused-variable"])
             .args(["-Wno-unused-value", "-Wno-unused-but-set-variable"])

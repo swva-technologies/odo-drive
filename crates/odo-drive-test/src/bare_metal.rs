@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
-//! The bare-metal form: entry, console, exit, a register that changes at each read, and instruction counts.
+//! The bare-metal form: entry, a register that changes at each read, and instruction counts.
 //!
-//! It runs alone at EL1 with the MMU off, on QEMU's `virt` machine with semihosting. Its counts are exact when
-//! QEMU runs with `-icount`.
+//! It runs alone with the MMU off. Its way to the outside is semihosting, on emulated machines, or with the
+//! feature `board` the serial port of a real Raspberry Pi 5. On QEMU's `virt` machine it counts instructions,
+//! and the counts are exact when QEMU runs with `-icount`.
 
 #![allow(unsafe_code)]
 
@@ -16,6 +17,10 @@ use odo_drive_core::{
     carry_out, Action, Answer, BoardRegisters, Buffer, Device, Fault, Machine, Region, Registers,
     Same,
 };
+
+#[cfg_attr(feature = "board", path = "serial.rs")]
+#[cfg_attr(not(feature = "board"), path = "semihosting.rs")]
+mod outside;
 
 use crate::lists::{Linked, Lists, Written, LIST, WORDS};
 use crate::memory::Mixed;
@@ -41,22 +46,46 @@ global_asm!(
 /// Runs everything and stops the machine with the result.
 extern "C" fn run() -> ! {
     let mut out = Console;
-    let result = crate::all().and_then(|agreed| {
+    let mut line = [0; 256];
+    // Without a command line, or on a board, everything else runs first.
+    if outside::EMULATED {
+        match crate::sd_machine::run(outside::machine(&mut line), &mut out) {
+            Ok(false) => {}
+            result => finish(result.map(|_| ())),
+        }
+    }
+    let result = crate::all().and_then(|[lists, sd]| {
         let _ = writeln!(
             out,
-            "lists of actions: {agreed} vectors agree with the specification"
+            "lists of actions: {lists} vectors agree with the specification"
         );
-        changing()?;
         let _ = writeln!(
             out,
-            "hostile memory, registers and shared memory: as they should be"
+            "SD card driver: {sd} vectors agree with the specification"
         );
-        measure(&mut out)
+        if outside::EMULATED {
+            changing()?;
+        }
+        let _ = writeln!(
+            out,
+            "hostile devices, registers and shared memory: as they should be"
+        );
+        if !outside::EMULATED {
+            return crate::sd_machine::run(outside::machine(&mut line), &mut out).map(|_| ());
+        }
+        measure(&mut out)?;
+        crate::sd_measure::measure(&mut out, retired)
     });
+    finish(result)
+}
+
+/// Says what went wrong, if anything did, and stops the machine.
+fn finish(result: Result<(), Failure>) -> ! {
+    let mut out = Console;
     if let Err(Failure(what, at)) = &result {
         let _ = writeln!(out, "{what}, after {at}");
     }
-    stop(u64::from(result.is_err()))
+    outside::stop(u64::from(result.is_err()))
 }
 
 /// The data register of QEMU's `fw_cfg` device on this machine. Each read takes the next bytes of a file,
@@ -281,48 +310,18 @@ fn retired() -> u64 {
     count
 }
 
-/// The host's terminal, through semihosting.
+/// The terminal.
 struct Console;
 
 impl Write for Console {
     fn write_str(&mut self, text: &str) -> fmt::Result {
-        /// `SYS_WRITEC`: print the byte at the given address.
-        const WRITE_BYTE: u64 = 3;
-        for byte in text.as_bytes() {
-            semihost(WRITE_BYTE, core::ptr::from_ref(byte).cast());
-        }
+        text.bytes().for_each(outside::print);
         Ok(())
-    }
-}
-
-/// Ends the run with an exit code.
-fn stop(code: u64) -> ! {
-    /// `SYS_EXIT`, whose argument is a reason and a code.
-    const EXIT: u64 = 0x18;
-    /// `ADP_Stopped_ApplicationExit`.
-    const FINISHED: u64 = 0x2_0026;
-    let argument = [FINISHED, code];
-    loop {
-        semihost(EXIT, argument.as_ptr());
-    }
-}
-
-/// Makes a semihosting call that only reads its argument.
-fn semihost(operation: u64, argument: *const u64) {
-    // SAFETY: both callers pass a pointer to live data of the size their
-    // operation reads.
-    unsafe {
-        asm!(
-            "hlt #0xf000",
-            inout("x0") operation => _,
-            in("x1") argument,
-            options(nostack, readonly),
-        );
     }
 }
 
 #[panic_handler]
 fn panic(info: &PanicInfo<'_>) -> ! {
     let _ = writeln!(Console, "{info}");
-    stop(1)
+    outside::stop(1)
 }

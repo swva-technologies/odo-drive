@@ -250,6 +250,13 @@ structure Listed (m : Mem size) (l : List Action) : Prop where
   /-- The Rust part can carry out each. -/
   fits : ∀ a ∈ l, Fits a
 
+/-- Such a list is what the specification reads. -/
+theorem Listed.read {m : Mem size} {l : List Action} (h : Listed m l) :
+    listIn size.toNat m.words = some l := by
+  unfold listIn
+  simp only
+  rw [ite_eq_left h.place, h.holds, decodeAll_encode l h.fits _ (by rw [← h.holds, between_length]; omega)]
+
 /-- What a writer does: `m'` is `m` with this action at the end of its list, and nothing else changed. -/
 structure Adds (m m' : Mem size) (a : Action) : Prop where
   /-- The list has the action at its end. -/

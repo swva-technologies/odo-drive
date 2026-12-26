@@ -317,14 +317,15 @@ structure Driver.Promise (d : Driver) : Prop where
     d.limit c q = some most → n + most ≤ now → k ∈ (h.next c (.time now)).finished
 
 /-- What the core that judges a controller promises. It is given the memory and what the capability
-registers held, each read once. -/
-structure Judge.Promise {Config Refusal : Type} (Valid : Config → Prop) (memory : Config → Memory)
+registers held, each read once. The caller's wishes are the rest of what it says, such as how long a request
+may take. -/
+structure Judge.Promise {Wishes Config Refusal : Type} (Valid : Config → Prop) (memory : Config → Memory)
     (Agrees : Config → (Nat → Nat) → Prop)
-    (judge : Memory → (Nat → Nat) → Except Refusal Config) : Prop where
+    (judge : Wishes → Memory → (Nat → Nat) → Except Refusal Config) : Prop where
   /-- It accepts only what the driver can serve, and changes nothing about the memory. -/
-  valid : ∀ m registers c, judge m registers = .ok c → Valid c ∧ memory c = m
+  valid : ∀ w m registers c, judge w m registers = .ok c → Valid c ∧ memory c = m
   /-- It agrees with what the controller said of itself. -/
-  agrees : ∀ m registers c, judge m registers = .ok c → Agrees c registers
+  agrees : ∀ w m registers c, judge w m registers = .ok c → Agrees c registers
 
 /-! ## 4. SD card, on a controller that follows SDHCI -/
 
@@ -338,8 +339,14 @@ structure Config where
   wide : Bool
   /-- How many descriptors the table has. -/
   entries : Nat
-  /-- How long a request may take. -/
+  /-- How long a request may take, in microseconds, as all times here. -/
   limit : Nat
+  /-- The clock that the controller divides for the card, in MHz. -/
+  clock : Nat
+  /-- Whether it can run the card at high speed, which is 50 MHz. -/
+  fast : Bool
+  /-- What the board part wants written to the board's own registers after each reset: which, and what. -/
+  board : List (Nat × Nat)
 
 /-- The configurations that the driver accepts. -/
 structure Config.Valid (c : Config) : Prop where
@@ -350,13 +357,18 @@ structure Config.Valid (c : Config) : Prop where
   /-- The table is there, fits, and is aligned as the standard asks. -/
   table : 1 ≤ c.entries ∧ c.entries * (if c.wide then 12 else 8) ≤ c.memory.grant.rings.length ∧
     c.memory.grant.rings.start % (if c.wide then 8 else 4) = 0
+  /-- The controller can divide the clock down to the 400 kHz at which a card starts. -/
+  clock : 1 ≤ c.clock ∧ c.clock ≤ 800
 
-/-- What the Capabilities register at `0x40` has to say: bit 19 is ADMA2, bit 28 long addresses. -/
+/-- What the controller has to say of itself. In the Capabilities register at `0x40`, bit 19 is ADMA2, bit
+21 high speed, bit 24 a supply of 3.3 volts and bit 28 long addresses. The version of the standard is the
+low byte of the register at `0xfe`, and 2 stands for version 3.00. -/
 def Config.Agrees (c : Config) (registers : Nat → Nat) : Prop :=
-  bit (registers 0x40) 19 ∧ (c.wide = true → bit (registers 0x40) 28)
+  bit (registers 0x40) 19 ∧ (c.wide = true → bit (registers 0x40) 28) ∧ bit (registers 0x40) 24 ∧
+    (c.fast = true → bit (registers 0x40) 21) ∧ 2 ≤ bits (registers 0xfe) 0 8
 
-/-- The register that `Config.Agrees` reads. -/
-def capabilities : List Nat := [0x40]
+/-- The registers that `Config.Agrees` reads. -/
+def capabilities : List Nat := [0x40, 0xfe]
 
 /-- What the caller can ask of a card. A block has 512 bytes. -/
 inductive Job where
@@ -391,6 +403,8 @@ structure Card where
   step : Config → State → Input Job → State × List Action × List (News Job)
   /-- The CSD of the card that is ready, if one is. -/
   ready : State → Option Nat
+  /-- When the caller has to call again, if no interrupt comes before. -/
+  wake : State → Nat
 
 /-- As one of the drivers of section 3. -/
 def Card.driver (card : Card) : Driver where
@@ -441,6 +455,9 @@ structure Card.Promise (card : Card) : Prop where
     h.said = later ++ ⟨t, n, .accepted k .flush⟩ :: middle ++
       ⟨t', n', .accepted k' (.write first count buffers)⟩ :: earlier →
     s ∈ later → s.news = .finished k (some moved) → k' ∈ h.finished
+  /-- While a request is open, the driver asks to be called no later than at the end of its limit. -/
+  wakes_in_time : ∀ (c : Config) (h : History card.driver) k job t n, c.Valid → card.driver.Happens c h →
+    h.Accepted k job t n → k ∉ h.finished → card.wake h.state ≤ n + c.limit
 
 end Sdhci
 

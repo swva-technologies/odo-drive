@@ -40,6 +40,15 @@ impl Region {
         })
     }
 
+    /// The memory as the device sees it.
+    #[must_use]
+    pub const fn buffer(&self) -> Buffer {
+        Buffer {
+            address: self.address,
+            length: self.length,
+        }
+    }
+
     /// Where the processor finds a buffer, if it lies in this memory whole.
     #[inline]
     pub(crate) fn find(&self, buffer: Buffer) -> Option<(NonNull<u8>, usize)> {
@@ -94,6 +103,8 @@ impl Region {
 /// says, a range has whole lines, or is a descriptor that shares its lines with none that the
 /// device writes.
 pub trait Cache {
+    /// How many bytes a cache line has, or 0 if there is nothing to do. The answer never changes.
+    fn line(&self) -> u64;
     /// Writes back what the processor wrote, so that the device sees it.
     fn clean(&mut self, start: NonNull<u8>, length: usize);
     /// Drops what the cache holds, so that the processor sees what the device wrote.
@@ -105,6 +116,10 @@ pub trait Cache {
 pub struct Same;
 
 impl Cache for Same {
+    #[inline]
+    fn line(&self) -> u64 {
+        0
+    }
     #[inline]
     fn clean(&mut self, _: NonNull<u8>, _: usize) {}
     #[inline]

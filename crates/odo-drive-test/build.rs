@@ -13,7 +13,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     core::Core {
         name: "odo_drive_test",
         module: "OdoDriveTest.Writer",
-        proof: "OdoDrive.Refinement.Actions",
+        proofs: &["OdoDrive.Refinement.Actions"],
         calls: &[(
             "odo_drive_test_list",
             "(size: u64, script: u64, count: u64, memory: *mut u64) -> *mut u64",
@@ -22,21 +22,30 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     .link()?;
     let here = std::env::var("CARGO_MANIFEST_DIR")?;
-    println!("cargo::rerun-if-changed={here}/ActionVectors.lean");
-    println!("cargo::rerun-if-changed={here}/image.ld");
+    make_vectors(&here, "ActionVectors", "actions.vectors")?;
+    make_vectors(&here, "SdVectors", "sd.vectors")?;
+    if std::env::var("CARGO_CFG_TARGET_OS")? == "none" {
+        let board = std::env::var_os("CARGO_FEATURE_BOARD").is_some();
+        let script = if board { "board.ld" } else { "image.ld" };
+        println!("cargo::rustc-link-arg-bins=-T{here}/{script}");
+        println!("cargo::rerun-if-changed={here}/{script}");
+    }
+    Ok(())
+}
+
+/// Runs a script of Lean that prints vectors, and keeps them.
+fn make_vectors(here: &str, script: &str, name: &str) -> Result<(), Box<dyn Error>> {
+    let script = format!("{here}/{script}.lean");
+    println!("cargo::rerun-if-changed={script}");
     let made = Command::new("lake")
-        .args(["env", "lean", "--run"])
-        .arg(format!("{here}/ActionVectors.lean"))
-        .current_dir(Path::new(&here).join("../.."))
+        .args(["env", "lean", "--run", &script])
+        .current_dir(Path::new(here).join("../.."))
         .output()?;
     if !made.status.success() {
         let said = String::from_utf8_lossy(&made.stderr).into_owned();
-        return Err(format!("the vectors were not made:\n{said}").into());
+        return Err(format!("{name} was not made:\n{said}").into());
     }
     let out = std::env::var("OUT_DIR")?;
-    std::fs::write(Path::new(&out).join("actions.vectors"), made.stdout)?;
-    if std::env::var("CARGO_CFG_TARGET_OS")? == "none" {
-        println!("cargo::rustc-link-arg-bins=-T{here}/image.ld");
-    }
+    std::fs::write(Path::new(&out).join(name), made.stdout)?;
     Ok(())
 }

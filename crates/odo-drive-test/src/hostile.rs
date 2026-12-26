@@ -6,7 +6,7 @@
 //! read twice, a last word that is not last and a missing barrier are all found here.
 
 use odo_drive_core::{
-    carry_out, next_action, Action, Answer, Buffer, Fault, Loaded, Machine, Words,
+    carry_out, next_action, Action, Answer, Buffer, Fault, Lines, Loaded, Machine, Words,
 };
 
 use crate::lists::{Linked, Lists, LIST, WORDS};
@@ -27,6 +27,12 @@ enum Step {
     Clean(Buffer),
     Refresh(Buffer),
 }
+
+/// This machine was given no memory: it only notes the addresses.
+const NOWHERE: Buffer = Buffer {
+    address: 0,
+    length: 0,
+};
 
 /// The most steps that are noted.
 const MOST: usize = 256;
@@ -69,6 +75,18 @@ impl Liar {
 }
 
 impl Machine for Liar {
+    fn rings(&self) -> Buffer {
+        NOWHERE
+    }
+    fn buffers(&self, _: usize) -> Option<Buffer> {
+        None
+    }
+    fn lines(&self) -> Lines {
+        Lines {
+            rings: 0,
+            buffers: 0,
+        }
+    }
     fn write(&mut self, register: u32, value: u32) -> Result<(), Fault> {
         self.note(Step::Write(register, value))
     }

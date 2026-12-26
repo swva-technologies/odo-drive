@@ -13,11 +13,33 @@ theorems hold only if the duties are kept.
 | C3 | Say truthfully whether the device snoops the caches, and what the cache line size is |
 | C4 | Give access to that memory in the way the configuration states. See "Caches" |
 | C5 | Hand over the registers of the controller, and apart from them those of the board part, both mapped as device memory |
-| C6 | Tell the time, never backwards, and call when the time is due that the driver names. Without that no limit on time holds |
+| C6 | Tell the time, never backwards, in microseconds, and call when the time is due that the driver names. Without that no limit on time holds |
 | C7 | Do not touch a buffer between giving it to a driver and getting it back |
 | C8 | Treat what is in a buffer as hostile |
 | C9 | When a driver says that its controller did not stop, cut the controller's power or reset it by other means before that memory is used for anything else |
 | C10 | When a driver answers with a `Fault`, stop the device by other means and start the driver again. The proofs rule a fault out, so one means that a duty was not kept or that the Rust part has a bug |
+
+## The SD card driver
+
+`odo_drive_sd::Driver` is the whole interface. All times are in microseconds, from a clock of the caller's.
+
+1. Make a `Device` of `odo-drive-core`: the registers with the layout `Sdhci`, those of the board part, the memory
+   for descriptors and up to 15 ranges for buffers, each with its `Cache`. Memory for descriptors of 1,536 bytes is
+   enough for the most buffers that a request can have.
+2. `Driver::new` reads two registers and says whether the controller can be served, or why not. Its `Memory`
+   of 1,432 words is the caller's, and no device may reach it.
+3. Call `poll` at once, then at every interrupt and at the time that `wake` names. A new card is found
+   by itself, and `card` says when it is ready. Without a card the driver looks again every second.
+4. `submit` hands over a request. `Heard::finished` says how it ended. Its buffers belong to the
+   device until `Heard::returned`, which can be later after a failure.
+
+- **The interrupt can stay raised** after a call, while the card is at work. Leave it masked until the time that `wake`
+  names, or until the next call, whichever the caller likes. Nothing is lost: the driver looks at the controller itself.
+- **A card that is pulled out** is noticed at the next request, which fails. A caller that hears of it earlier, from
+  the slot's own pin, can send a flush.
+- **After a failure** the driver starts the card again. `Card::number` tells whether it is still the same one. What a
+  failed write left on the card is not known.
+- **Not the driver's:** the slot's power, the pin that detects a card, and who may read or write which block.
 
 ## Caches
 

@@ -1,0 +1,311 @@
+// SPDX-License-Identifier: MIT
+//! Runs the SD card driver on two emulated machines, each with a card of its own, takes the card out while it
+//! runs, and compares the card with what had to come of it. It also makes what the test on a real board needs,
+//! and runs that on the emulated board first.
+//!
+//! One is the `xlnx-versal-virt` of any QEMU. The other is a Raspberry Pi 5, which only the QEMU of
+//! `swva-technologies/rpi5_machine` has. `cargo xtask emulator` builds that from one pinned commit.
+
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::MetadataExt;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use crate::{root, TARGET};
+
+/// Where the Raspberry Pi 5 is from.
+const REPOSITORY: &str = "https://github.com/swva-technologies/rpi5_machine";
+/// Which one.
+const COMMIT: &str = "2d4161c54e034072a703f974d4746f2752901d38";
+/// What that QEMU has: the machine, the device that loads a program, and what every build of it needs.
+const DEVICES: &str = "CONFIG_RASPI5=y\nCONFIG_GENERIC_LOADER=y\nCONFIG_ARM_GICV5=y\n";
+/// How it is configured: nothing that the test does not use.
+const CONFIGURE: &str = "--target-list=aarch64-softmmu --disable-docs --disable-user \
+     --without-default-features --enable-tcg --enable-fdt=system --without-default-devices \
+     --with-devices-aarch64=../../../../tests/configs/odo-drive";
+
+/// Where the emulator is. The tree that is tested can be another one than this.
+fn home() -> PathBuf {
+    root().join("target/rpi5_machine")
+}
+
+/// The emulator of the Raspberry Pi 5: the one that `RASPI5B_QEMU` names, or the one built here.
+fn raspi5b() -> PathBuf {
+    std::env::var_os("RASPI5B_QEMU")
+        .map_or_else(|| home().join("build/qemu-system-aarch64"), PathBuf::from)
+}
+
+/// Builds the emulator, unless it is there. This takes a few minutes.
+pub(crate) fn emulator() -> bool {
+    let home = home();
+    let stamp = home.join("built");
+    let wanted = format!("{COMMIT}\n{DEVICES}{CONFIGURE}\n");
+    if fs::read_to_string(&stamp).is_ok_and(|built| built == wanted) {
+        println!("the emulated Raspberry Pi 5 is there");
+        return true;
+    }
+    if let Err(error) = fs::create_dir_all(&home) {
+        eprintln!("{}: {error}", home.display());
+        return false;
+    }
+    let git = |args: &str| crate::run(&home, "git", &args.split(' ').collect::<Vec<_>>());
+    let configure = format!("CONFIGURE_FLAGS={CONFIGURE}");
+    git("init --quiet")
+        && git(&format!("fetch --quiet --depth 1 {REPOSITORY} {COMMIT}"))
+        && git("checkout --quiet --force FETCH_HEAD")
+        && crate::run(&home, "make", &["setup"])
+        && fs::write(home.join("tests/configs/odo-drive.mak"), DEVICES).is_ok()
+        && crate::run(&home, "make", &["configure", &configure])
+        && crate::run(
+            &home,
+            "ninja",
+            &["--quiet", "-C", "build", "qemu-system-aarch64"],
+        )
+        && fs::write(stamp, wanted).is_ok()
+}
+
+/// Builds the emulator and runs the test program on both machines.
+pub(crate) fn run(root: &Path) -> bool {
+    emulator() && both(root)
+}
+
+/// How many blocks a card has: 4 GiB, most of them never written.
+const BLOCKS: u64 = 8_388_608;
+/// The parts of it that hold their own numbers at the start: a first block and how many.
+const NUMBERED: [(u64, u64); 2] = [(0, 65536), (BLOCKS - 1024, 1024)];
+/// How many 64-bit words a block has.
+const WORDS: u64 = 64;
+
+/// A part of a new card.
+fn fresh((first, blocks): (u64, u64)) -> Vec<u64> {
+    (first * WORDS..(first + blocks) * WORDS).collect()
+}
+
+/// The same part after the program ran: `requests` in `sd_machine.rs` writes these places.
+fn expected(part: (u64, u64)) -> Vec<u64> {
+    let mut words = fresh(part);
+    for short in [0, 1] {
+        let place = |number: u64| 8192 * (2 * number + short) + 5;
+        for (first, blocks) in [
+            (place(0), 1),
+            (place(1), 2),
+            (place(2), 256),
+            (place(3), 128),
+            (BLOCKS - 128, 128),
+        ] {
+            for number in first * WORDS..(first + blocks) * WORDS {
+                let at = number.checked_sub(part.0 * WORDS);
+                let word = at.and_then(|at| words.get_mut(usize::try_from(at).ok()?));
+                if let Some(word) = word {
+                    *word = !number ^ short << 32;
+                }
+            }
+        }
+    }
+    words
+}
+
+/// Makes a card.
+fn make(card: &Path) -> std::io::Result<()> {
+    let mut file = File::create(card)?;
+    file.set_len(BLOCKS * 512)?;
+    for part in NUMBERED {
+        file.seek(SeekFrom::Start(part.0 * 512))?;
+        let bytes: Vec<u8> = fresh(part).into_iter().flat_map(u64::to_le_bytes).collect();
+        file.write_all(&bytes)?;
+    }
+    file.sync_all()
+}
+
+/// What is wrong with a card, after the program ran. Nothing may be written where there was nothing.
+fn look(card: &Path, room: u64) -> std::io::Result<Option<String>> {
+    let mut file = File::open(card)?;
+    for part in NUMBERED {
+        let expected = expected(part);
+        let mut bytes = vec![0; expected.len() * 8];
+        file.seek(SeekFrom::Start(part.0 * 512))?;
+        file.read_exact(&mut bytes)?;
+        let same = |(found, word): &(&[u8], &u64)| found[..] == word.to_le_bytes();
+        let found = bytes.chunks_exact(8).zip(&expected);
+        if let Some(at) = found.into_iter().position(|pair| !same(&pair)) {
+            let block = part.0 + at as u64 / WORDS;
+            return Ok(Some(format!(
+                "block {block} of the card is not what it has to be"
+            )));
+        }
+    }
+    let other = file.metadata()?.blocks() > room;
+    Ok(other.then(|| "something was written elsewhere on the card".to_owned()))
+}
+
+/// Builds the test program, and says where it is. The one for a real board has a directory of its own, because
+/// both have the same name.
+fn program(root: &Path, real: bool) -> Option<PathBuf> {
+    let build = format!("build --locked --release -p odo-drive-test --target {TARGET}");
+    let mut build: Vec<&str> = build.split(' ').collect();
+    let target = if real {
+        build.extend(["--features", "board", "--target-dir", "target/board"]);
+        "target/board"
+    } else {
+        "target"
+    };
+    let program = root.join(format!("{target}/{TARGET}/release/odo-drive-test"));
+    crate::run(root, "cargo", &build).then_some(program)
+}
+
+/// Makes what `docs/BOARD_TEST.md` asks for: the program as a kernel, and a card.
+pub(crate) fn board(root: &Path) -> bool {
+    let Some(program) = program(root, true) else {
+        return false;
+    };
+    let (kernel, card) = (
+        root.join("target/board/kernel_2712.img"),
+        root.join("target/board/card.img"),
+    );
+    match fs::copy(program, &kernel).and_then(|_| make(&card)) {
+        Ok(()) => {
+            println!("{}\n{}", kernel.display(), card.display());
+            true
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            false
+        }
+    }
+}
+
+/// Compares a card, or a copy of one, with what the program had to leave on it.
+pub(crate) fn compare(card: &Path) -> bool {
+    let why = match look(card, u64::MAX) {
+        Ok(None) => {
+            println!("the card holds what it has to");
+            return true;
+        }
+        Ok(Some(why)) => why,
+        Err(error) => error.to_string(),
+    };
+    eprintln!("{}: {why}", card.display());
+    false
+}
+
+/// Runs the test program on both machines, and the one for a real board on its emulation.
+pub(crate) fn both(root: &Path) -> bool {
+    let (Some(program), Some(kernel)) = (program(root, false), program(root, true)) else {
+        return false;
+    };
+    let work = std::env::temp_dir().join(format!("odo-drive-cards-{}", std::process::id()));
+    let versal = PathBuf::from("qemu-system-aarch64");
+    let machines = [
+        ("raspi5b", "raspi5b", raspi5b(), &program, false),
+        (
+            "xlnx-versal-virt",
+            "xlnx-versal-virt",
+            versal,
+            &program,
+            false,
+        ),
+        ("as on a board", "raspi5b", raspi5b(), &kernel, true),
+    ];
+    if let Err(error) = fs::create_dir_all(&work) {
+        eprintln!("{}: {error}", work.display());
+        return false;
+    }
+    let good = std::thread::scope(|scope| {
+        let runs = machines.map(|(name, machine, qemu, program, real)| {
+            let work = work.join(name.replace(' ', "-"));
+            scope.spawn(move || {
+                let result = one(name, machine, &qemu, program, real, &work);
+                match &result {
+                    Ok(()) => println!("{name}: the card holds what it has to"),
+                    Err(why) => eprintln!("{name}: {why}"),
+                }
+                result.is_ok()
+            })
+        });
+        // All are waited for.
+        runs.map(|run| run.join().unwrap_or(false)) == [true; 3]
+    });
+    let _ = fs::remove_dir_all(&work);
+    good
+}
+
+/// Runs a program on one machine. It says when the card has to be taken out and put back.
+fn one(
+    name: &str,
+    machine: &str,
+    qemu: &Path,
+    program: &Path,
+    real: bool,
+    work: &Path,
+) -> Result<(), String> {
+    let said = |error: std::io::Error| error.to_string();
+    let (card, monitor) = (work.join("card"), work.join("monitor"));
+    fs::create_dir_all(work).map_err(said)?;
+    make(&card).map_err(said)?;
+    let room = fs::metadata(&card).map_err(said)?.blocks();
+    let program = program.display();
+    let mut command = Command::new("timeout");
+    command.arg("60").arg(qemu);
+    command.args(["-machine", machine, "-m", "4G", "-display", "none"]);
+    command.args(["-chardev", "stdio,id=out", "-monitor"]);
+    command.arg(format!("unix:{},server=on,wait=off", monitor.display()));
+    command.arg("-drive");
+    command.arg(format!("if=sd,id=card,format=raw,file={}", card.display()));
+    if real {
+        command.args(["-serial", "chardev:out", "-kernel"]);
+        command.arg(program.to_string());
+    } else {
+        // As a kernel, the program would have to lie where QEMU's `virt` has no memory.
+        command.args(["-serial", "none", "-semihosting-config"]);
+        command.arg(format!("enable=on,target=native,chardev=out,arg={machine}"));
+        command.arg("-device");
+        command.arg(format!("loader,cpu-num=0,file={program}"));
+    }
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("{} did not start: {error}", qemu.display()))?;
+    let output = child.stdout.take().ok_or("no output")?;
+    let (mut again, mut well) = (false, false);
+    for line in BufReader::new(output).lines() {
+        let line = line.map_err(said)?;
+        println!("{name}: {line}");
+        match line.trim() {
+            "take the card out" => order(&monitor, "eject -f card").map_err(said)?,
+            "put the card back" => {
+                let change = format!("change card {} raw", card.display());
+                order(&monitor, &change).map_err(said)?;
+            }
+            "the card was found again" => again = true,
+            // On a board, nothing else says that it is over.
+            end @ ("all is well" | "it failed") => {
+                well = end == "all is well";
+                order(&monitor, "quit").map_err(said)?;
+            }
+            _ => {}
+        }
+    }
+    let status = child.wait().map_err(said)?;
+    if !status.success() || !again || real && !well {
+        return Err(format!("the program failed: {status}"));
+    }
+    look(&card, room).map_err(said)?.map_or(Ok(()), Err)
+}
+
+/// Gives QEMU an order, and waits until it was carried out: then it asks for the next one, or is gone.
+fn order(monitor: &Path, order: &str) -> std::io::Result<()> {
+    let mut monitor = UnixStream::connect(monitor)?;
+    writeln!(monitor, "{order}")?;
+    let mut answer = Vec::new();
+    let mut byte = [0];
+    while answer.windows(7).filter(|w| w == b"(qemu) ").count() < 2 {
+        match monitor.read(&mut byte) {
+            Ok(1) => answer.push(byte[0]),
+            _ => break,
+        }
+    }
+    Ok(())
+}

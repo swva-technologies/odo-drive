@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 //! The machine that is real.
 
-use crate::{barriers, BoardRegisters, Buffer, Cache, Fault, Layout, Machine, Region, Registers};
+use crate::{
+    barriers, BoardRegisters, Buffer, Cache, Fault, Layout, Lines, Machine, Region, Registers,
+};
 
 /// One device: its registers, those of its board part, and its memory. `rings` and `data` say how each kind
 /// of memory is shared, because the two can differ (decision D10).
@@ -21,6 +23,21 @@ pub struct Device<'a, L, B, R, D> {
 }
 
 impl<L: Layout, B: Layout, R: Cache, D: Cache> Machine for Device<'_, L, B, R, D> {
+    fn rings(&self) -> Buffer {
+        self.descriptors.buffer()
+    }
+
+    fn buffers(&self, number: usize) -> Option<Buffer> {
+        self.buffers.get(number).map(Region::buffer)
+    }
+
+    fn lines(&self) -> Lines {
+        Lines {
+            rings: self.rings.line(),
+            buffers: self.data.line(),
+        }
+    }
+
     #[inline]
     fn write(&mut self, register: u32, value: u32) -> Result<(), Fault> {
         self.registers.write(register, value)

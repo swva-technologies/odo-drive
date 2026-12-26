@@ -102,6 +102,21 @@ def read (size : Nat) (words : Nat → UInt64) : Found × Nat :=
     | none => (.bad, here)
   else (.bad, here)
 
+/-- All actions in some words, one after the other. -/
+def decodeAll : Nat → List Nat → List Action
+  | 0, _ => []
+  | n + 1, words => match decode words with
+    | some (a, rest) => a :: decodeAll n rest
+    | none => []
+
+/-- The list that a memory of this size holds, if what is there is one. -/
+def listIn (size : Nat) (words : Nat → UInt64) : Option (List Action) :=
+  let here := (words 0).toNat
+  let past := (words 1).toNat
+  if head ≤ here ∧ here ≤ past ∧ past ≤ size then
+    some (decodeAll (past - here) (between words here past))
+  else none
+
 /-! ## What was written is what is read -/
 
 theorem first_parts {kind small big : Nat} (h1 : kind < 2 ^ 8) (h2 : small < 2 ^ 24) :
@@ -130,5 +145,21 @@ theorem decode_encode (a : Action) (h : Fits a) (rest : List Nat) :
 
 theorem encode_length_pos (a : Action) : 3 ≤ (encode a).length := by
   cases a <;> simp [encode]
+
+/-- A list is read back as it was written. -/
+theorem decodeAll_encode (l : List Action) (h : ∀ a ∈ l, Fits a) (n : Nat) (hn : (l.flatMap encode).length ≤ n) :
+    decodeAll n (l.flatMap encode) = l := by
+  induction l generalizing n with
+  | nil => cases n <;> rfl
+  | cons a l ih =>
+    rw [List.flatMap_cons] at hn ⊢
+    have := encode_length_pos a
+    rw [List.length_append] at hn
+    cases n with
+    | zero => omega
+    | succ n =>
+      rw [decodeAll, decode_encode a (h a (.head _))]
+      simp only
+      rw [ih (fun b hb => h b (.tail _ hb)) n (by omega)]
 
 end OdoDrive.Actions

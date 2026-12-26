@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::Command;
 
-/// Each file, and how many uses the compiler sees in it. `None` is for the part of the test program that
-/// runs on the bare machine: it may have any number.
+/// Each file, and how many uses the compiler sees in it. `None` is for the parts of the test program that
+/// run on the bare machine: they may have any number.
 const ALLOWED: &[(&str, Option<usize>)] = &[
     // The face of the shared core, with the declaration that its build script writes.
     ("odo-drive-core: calls.rs", Some(1)),
@@ -19,18 +19,26 @@ const ALLOWED: &[(&str, Option<usize>)] = &[
     ("crates/odo-drive-core/src/barriers.rs", Some(2)),
     ("crates/odo-drive-core/src/registers.rs", Some(4)),
     ("crates/odo-drive-core/src/shared.rs", Some(4)),
+    // The faces of the SD card driver's cores.
+    ("odo-drive-sd: calls.rs", Some(1)),
+    ("crates/odo-drive-sd/src/cores.rs", Some(3)),
     // The test program, which is never part of a product.
     ("odo-drive-test: calls.rs", Some(1)),
     ("crates/odo-drive-test/src/lists.rs", Some(1)),
     ("crates/odo-drive-test/src/memory.rs", Some(1)),
+    ("crates/odo-drive-test/src/sd_measure.rs", Some(5)),
+    ("crates/odo-drive-test/src/sd_machine.rs", None),
     ("crates/odo-drive-test/src/bare_metal.rs", None),
+    ("crates/odo-drive-test/src/semihosting.rs", None),
+    ("crates/odo-drive-test/src/serial.rs", None),
 ];
 
 /// What is compiled: everything here, and what runs on the target there, because each leaves out code of
 /// the other.
-const BUILDS: [&str; 2] = [
+const BUILDS: [&str; 3] = [
     "--workspace --all-targets",
-    "-p odo-drive-core -p odo-drive-test --target aarch64-unknown-none-softfloat",
+    "-p odo-drive-test --features board --target aarch64-unknown-none-softfloat",
+    "-p odo-drive-core -p odo-drive-sd -p odo-drive-test --target aarch64-unknown-none-softfloat",
 ];
 
 /// Runs the check on the tree at `root`.

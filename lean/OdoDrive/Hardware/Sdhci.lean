@@ -42,8 +42,22 @@ def resets : Event → Bool
   | .write 0x2f v => bit v 0
   | _ => false
 
-/-- What a register may hold. Nothing is known at the start. -/
-abbrev Register (t : Trace) := t.Register resets fun _ => false
+/-- The registers that the controller moves on by itself while it carries out a command with data: how
+many blocks are left, and where in the table it is. -/
+def moving : List Nat := [blockCount, tableLow, tableHigh]
+
+/-- What a register may hold: what was last written, if anything was. Nothing is known at the start, nor
+of a register in `moving` once a command with data was sent. -/
+def Register : Trace → (register value : Nat) → Prop
+  | [], _, _ => True
+  | e :: t, r, v =>
+    if resets e then v = 0
+    else match e with
+      | .write r' v' =>
+        if r' = r then v = v'
+        else if r' = command ∧ bit v' 5 ∧ r ∈ moving then True
+        else Register t r v
+      | _ => Register t r v
 
 /-- An entry of the descriptor table. -/
 structure Place where
@@ -68,9 +82,9 @@ def hardware : Hardware where
   Place := Place
   Begins t p := ∃ c mode control control2 low high rest,
     t = .write command c :: rest ∧ bit c 5 ∧
-    Register t transferMode mode ∧ bit mode 0 ∧
-    Register t hostControl control ∧ Register t hostControl2 control2 ∧
-    Register t tableLow low ∧ Register t tableHigh high ∧
+    Register rest transferMode mode ∧ bit mode 0 ∧
+    Register rest hostControl control ∧ Register rest hostControl2 control2 ∧
+    Register rest tableLow low ∧ Register rest tableHigh high ∧
     -- Any way but the two kinds of ADMA2 may begin anywhere.
     (bits control 3 2 < 2 ∨ bit control2 12 ∨ bit control2 10 ∨
       bits control 3 2 = 2 ∧ p = ⟨low, false⟩ ∨

@@ -9,7 +9,8 @@ use crate::Buffer;
 /// device by other means and start the driver again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fault {
-    /// The memory of the core holds no list of actions.
+    /// The memory of the core holds no driver or no list of actions, or a list asked for something that this
+    /// driver never asks for.
     List,
     /// The device has no such register.
     Register(u32),
@@ -21,11 +22,27 @@ pub enum Fault {
     Word(usize),
 }
 
+/// The size in bytes of a cache line that needs care, or 0 where the device sees what the processor does:
+/// `OdoDrive.Sharing`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lines {
+    /// For descriptors.
+    pub rings: u64,
+    /// For buffers.
+    pub buffers: u64,
+}
+
 /// The smallest steps that actions are made of. Each does one thing, once, before it returns.
 ///
 /// [`Device`](crate::Device) is the one for real hardware. The test program has others, which note what is
 /// asked of them and answer with lies.
 pub trait Machine {
+    /// The memory for descriptors, as the device sees it.
+    fn rings(&self) -> Buffer;
+    /// The memory for buffers with this number, from 0 on without a gap.
+    fn buffers(&self, number: usize) -> Option<Buffer>;
+    /// What the caches need for each kind of memory.
+    fn lines(&self) -> Lines;
     /// Writes a register of the controller.
     fn write(&mut self, register: u32, value: u32) -> Result<(), Fault>;
     /// Reads a register of the controller.

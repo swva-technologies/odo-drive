@@ -9,7 +9,7 @@ order of work are in `planning/PLAN.md`, decisions in `docs/DECISIONS.md`.
 odo-drive holds proved device drivers for Odo, a virtual machine monitor for the seLe4n microkernel:
 SD cards on SDHCI controllers, USB on xHCI controllers, Ethernet on the Cadence GEM family. They are
 libraries that know neither Odo nor seLe4n. Their cores are proved in Lean, compiled to C and linked
-into Rust. Lean 4.37.1, workspace version `0.1.1`.
+into Rust. Lean 4.37.1, workspace version `0.1.2`.
 
 **The theorem above all:** every address and length that a driver gives its device lies inside the
 memory that the driver was given for that device, on every input.
@@ -17,12 +17,13 @@ memory that the driver was given for that device, on every input.
 ## Commands
 
 ```bash
-cargo xtask setup   # install the pinned Lean toolchain
-cargo xtask ci      # everything CI runs; run it before every pull request
-cargo xtask lint    # clippy, where unsafe stands, the text checks, versions, markdownlint, shellcheck
-cargo xtask image   # the test program on the host and under QEMU, with instruction counts
-cargo xtask lean    # build the Lean side and run the audit
-cargo xtask gates   # plant a fault for each gate and see that it is caught
+cargo xtask setup     # install the pinned Lean toolchain
+cargo xtask ci        # everything CI runs; run it before every pull request
+cargo xtask lint      # clippy, where unsafe stands, the text checks, versions, markdownlint, shellcheck
+cargo xtask image     # the test program on the host and under QEMU, with instruction counts
+cargo xtask machines  # the SD card driver on two emulated machines; builds the emulated Pi first
+cargo xtask lean      # build the Lean side and run the audit
+cargo xtask gates     # plant a fault for each gate and see that it is caught
 ```
 
 ## Boards and controllers
@@ -78,8 +79,8 @@ cargo xtask gates   # plant a fault for each gate and see that it is caught
 
 - **No third-party code,** dev-dependencies included.
 - Read Linux's drivers for facts about hardware, and copy none of their code: they are GPL.
-- Tools: Cargo, Lake, the C compiler in Lean's toolchain, shellcheck, markdownlint and QEMU. A new tool
-  needs a decision record. Lean stays at the version that Odo, Cada and seLe4n use.
+- Tools: Cargo, Lake, the C compiler in Lean's toolchain, shellcheck, markdownlint, QEMU, and what builds the
+  QEMU of decision D31. A new tool needs a decision record. Lean stays at the version that Odo, Cada and seLe4n use.
 
 ## Gates
 

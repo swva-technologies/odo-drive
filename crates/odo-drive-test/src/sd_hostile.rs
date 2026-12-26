@@ -1,0 +1,853 @@
+// SPDX-License-Identifier: MIT
+//! The whole SD card driver against controllers and cards that lie, stall and go away.
+//!
+//! [`Controller`] stands in for registers and shared memory. It plays a card that works, breaks off at some
+//! point, and answers with nonsense, silence or the ones of a device that is gone. At each command that moves
+//! blocks it walks the table by itself, as `OdoDrive/Hardware/Sdhci.lean` says, and compares every address with
+//! what the caller lent. [`hears`] checks what the caller was promised.
+
+use core::cell::RefCell;
+
+use odo_drive_core::{Buffer, Fault, Layout, Lines, Machine, Width};
+use odo_drive_sd::{
+    Driver, Heard, Job, Memory, Refusal, Refused, Sdhci, Submitted, Ticket, MOST_BUFFERS, PLAIN,
+    ROOM,
+};
+
+use crate::vectors::{ensure, Failure};
+
+/// Numbers that look random.
+struct Dice(u64);
+
+impl Dice {
+    fn next(&mut self) -> u64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        self.0 >> 20
+    }
+
+    /// A number below `n`.
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+
+    /// Once in `n` times.
+    fn rarely(&mut self, n: u64) -> bool {
+        self.below(n) == 0
+    }
+
+    /// One of these.
+    fn one_of<const N: usize>(&mut self, of: [u64; N]) -> u64 {
+        of[self.next() as usize % N]
+    }
+}
+
+/// How a controller answers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Manner {
+    /// As a card that works.
+    Good,
+    /// So most of the time, and with a random number otherwise.
+    Odd,
+    /// With random numbers.
+    Wild,
+    /// With zeros: nothing ever happens.
+    Silent,
+    /// With ones: it is not there.
+    Gone,
+}
+
+/// How many bytes the memory for descriptors has: enough for 128 long ones.
+const TABLE: u64 = 12 * MOST_BUFFERS as u64;
+/// How many blocks the card has.
+const BLOCKS: u64 = 4096 * 1024;
+
+/// What the caller asked for: where on the card, and which buffers.
+#[derive(Clone, Copy)]
+struct Asked {
+    write: bool,
+    first: u64,
+    blocks: u64,
+    buffers: [Buffer; MOST_BUFFERS],
+    count: usize,
+}
+
+impl Asked {
+    fn buffers(&self) -> &[Buffer] {
+        self.buffers.get(..self.count).unwrap_or_default()
+    }
+}
+
+/// The stand-in.
+struct Controller {
+    dice: Dice,
+    manner: Manner,
+    /// After so many reads it changes its manner.
+    until: u64,
+    long: bool,
+    line: u64,
+    /// Where all its memory begins.
+    base: u64,
+    table: [u32; TABLE as usize / 4],
+    /// What the registers hold that say where to go.
+    registers: [u32; 0x60 / 2],
+    /// The interrupt status, and the number of the last command.
+    status: u32,
+    index: u32,
+    /// Words of the data port that were read.
+    port: u32,
+    /// The request that is being handed over or is open.
+    asked: Option<Asked>,
+    /// Whether it may still touch the buffers of that request.
+    moving: bool,
+    /// How many buffers were cleaned and refreshed for it.
+    cleaned: usize,
+    refreshed: usize,
+    /// What the card last answered to a command that moves blocks or asks how it is.
+    answered: u32,
+    /// How many times it was asked for something since the last look.
+    steps: usize,
+    transfers: usize,
+    /// The first thing that was wrong.
+    wrong: Option<&'static str>,
+}
+
+/// What a register may be and what a value may have, by the layout of the real registers.
+fn fits(register: u32, value: u32) -> bool {
+    Sdhci.place(register).is_some_and(|place| {
+        let most = match place.width {
+            Width::Byte => 0xff,
+            Width::Half => 0xffff,
+            Width::Word => u32::MAX,
+        };
+        value <= most && place.offset == register as usize
+    })
+}
+
+impl Controller {
+    fn new(seed: u64) -> Self {
+        let mut dice = Dice(seed);
+        let long = dice.rarely(2);
+        let base = if long { 0x10_0000_0000 } else { 0 };
+        Self {
+            manner: Manner::Good,
+            until: dice.one_of([10, 100, 300, 1000, 100_000]),
+            long,
+            line: dice.one_of([0, 64]),
+            base,
+            table: [0; TABLE as usize / 4],
+            registers: [0; 0x60 / 2],
+            status: 0,
+            index: 0,
+            port: 0,
+            asked: None,
+            moving: false,
+            cleaned: 0,
+            refreshed: 0,
+            answered: 0,
+            steps: 0,
+            transfers: 0,
+            wrong: None,
+            dice,
+        }
+    }
+
+    fn blame(&mut self, holds: bool, what: &'static str) {
+        if !holds && self.wrong.is_none() {
+            self.wrong = Some(what);
+        }
+    }
+
+    /// The ranges for buffers.
+    fn range(&self, number: usize) -> Buffer {
+        Buffer {
+            address: self.base + 0x10_0000 * (1 + 2 * number as u64),
+            length: 0x10_0000,
+        }
+    }
+
+    fn register(&self, register: u32) -> u32 {
+        self.registers[register as usize / 2]
+    }
+
+    /// The word of the table at an address, if it is in the memory for descriptors.
+    fn word(&self, address: u64) -> Option<u32> {
+        let offset = address.checked_sub(self.rings().address)?;
+        let place = usize::try_from(offset / 4).ok()?;
+        self.table
+            .get(place)
+            .copied()
+            .filter(|_| offset.is_multiple_of(4))
+    }
+
+    /// Goes through the table as the standard says, and returns how many bytes it names. `None` if an entry or
+    /// a buffer is not where it may be.
+    fn walk(&self) -> Option<u64> {
+        let kind = self.register(0x28) >> 3 & 3;
+        let long = kind == 3;
+        let mut entry = u64::from(self.register(0x58));
+        if long {
+            entry |= u64::from(self.register(0x5c)) << 32;
+        }
+        if kind < 2 {
+            return None;
+        }
+        let mut bytes = 0;
+        loop {
+            let word = self.word(entry)?;
+            let mut address = u64::from(self.word(entry + 4)?);
+            if long {
+                address |= u64::from(self.word(entry + 8)?) << 32;
+            }
+            let length = u64::from(match word >> 16 {
+                0 => 0x1_0000,
+                length => length,
+            });
+            // Valid, and one that moves data.
+            if word & 1 == 0 || word >> 4 & 3 != 2 {
+                return None;
+            }
+            let lent = self.asked.as_ref()?.buffers();
+            lent.iter()
+                .find(|b| b.address <= address && address + length <= b.address + b.length)?;
+            bytes += length;
+            if word & 2 != 0 {
+                return Some(bytes);
+            }
+            entry += if long { 12 } else { 8 };
+        }
+    }
+
+    /// A command that moves blocks by way of the table.
+    fn transfer(&mut self) {
+        let bytes = self.walk();
+        let blocks = u64::from(self.register(0x06));
+        self.blame(bytes.is_some(), "the controller was sent to other memory");
+        self.blame(
+            bytes == Some(512 * blocks),
+            "the table and the count differ",
+        );
+        if let Some(asked) = self.asked {
+            let write = self.index == 25;
+            self.blame(
+                (self.register(0x08).into(), blocks, write)
+                    == (asked.first, asked.blocks, asked.write),
+                "other blocks than were asked for",
+            );
+            let owed = if self.line == 0 { 0 } else { asked.count };
+            self.blame(self.cleaned == owed, "a buffer was not cleaned");
+        }
+        self.moving = true;
+        self.transfers += 1;
+    }
+
+    /// What a card that works says.
+    fn good(&mut self, register: u32) -> u32 {
+        match (register, self.index) {
+            (0x2f, _) => 0,
+            (0x2c, _) => self.register(0x2c) | 2,
+            (0x30, _) => self.status,
+            (0x24, _) => 0x1f0000,
+            (0x20, _) => {
+                self.port += 1;
+                // All were fetched.
+                if self.port == 16 {
+                    self.status |= 2;
+                }
+                u32::from(self.port == 5)
+            }
+            (0x10, 8) => 0x1aa,
+            (0x10, 41) => 0xc0ff_8000,
+            (0x10, 3) => 0xaaaa_0000,
+            (0x10, 13) => 0x900,
+            // A card may say that it was led outside when it was stopped after its last block.
+            (0x1c, 18 | 25)
+                if self
+                    .asked
+                    .is_some_and(|asked| asked.first.wrapping_add(asked.blocks) == BLOCKS) =>
+            {
+                0x8000_0900
+            }
+            // Who it is.
+            (_, 2) => 0x1b53_4d45,
+            // 4 million blocks.
+            (0x14, 9) => 4095 << 8,
+            (0x1c, 9) => 0x40_0e00,
+            _ => 0x900,
+        }
+    }
+}
+
+impl Machine for Controller {
+    fn rings(&self) -> Buffer {
+        Buffer {
+            address: self.base + 0x1_0000,
+            length: TABLE,
+        }
+    }
+
+    fn buffers(&self, number: usize) -> Option<Buffer> {
+        (number < 2).then(|| self.range(number))
+    }
+
+    fn lines(&self) -> Lines {
+        Lines {
+            rings: self.line,
+            buffers: self.line,
+        }
+    }
+
+    fn write(&mut self, register: u32, value: u32) -> Result<(), Fault> {
+        self.steps += 1;
+        self.blame(
+            fits(register, value),
+            "a register or value that does not fit",
+        );
+        match register {
+            0x2f => {
+                self.registers = [0; 0x60 / 2];
+                self.status = 0;
+            }
+            0x30 => self.status &= !value,
+            _ => self.registers[register as usize / 2] = value,
+        }
+        if register == 0x0e {
+            self.index = value >> 8 & 0x3f;
+            self.port = 0;
+            let data = value & 0x20 != 0;
+            if data && self.register(0x0c) & 1 != 0 {
+                self.transfer();
+            }
+            // Complete, the data were moved, and there are some to fetch.
+            self.status |= if self.index == 6 && data { 0x21 } else { 3 };
+        }
+        Ok(())
+    }
+
+    fn read(&mut self, register: u32) -> Result<u32, Fault> {
+        self.steps += 1;
+        self.blame(fits(register, 0), "a register that is not there");
+        self.until = self.until.saturating_sub(1);
+        if self.until == 0 {
+            self.manner = [
+                Manner::Odd,
+                Manner::Odd,
+                Manner::Good,
+                Manner::Wild,
+                Manner::Silent,
+                Manner::Gone,
+            ][self.dice.below(6) as usize];
+            self.until = match self.manner {
+                Manner::Good | Manner::Odd => self.dice.one_of([100, 1000]),
+                _ => self.dice.one_of([1, 10, 50]),
+            };
+        }
+        // It says what it says of itself only once, and that is true here.
+        let good = match register {
+            0x40 => 0x112900b2 + ((self.dice.below(200) as u32 + 1) << 8),
+            0xfe => 2,
+            _ => self.good(register),
+        };
+        let word = self.dice.next() as u32;
+        let value = match self.manner {
+            _ if register == 0x40 || register == 0xfe => good,
+            Manner::Good => good,
+            Manner::Odd if self.dice.below(20) != 0 => good,
+            // One thing went wrong, or a word that means nothing.
+            Manner::Odd if word & 1 == 0 => 0x900 | 1 << (12 + word % 20),
+            Manner::Odd | Manner::Wild => word,
+            Manner::Silent => 0,
+            Manner::Gone => u32::MAX,
+        };
+        let value = match Sdhci.place(register).map(|place| place.width) {
+            Some(Width::Byte) => value & 0xff,
+            Some(Width::Half) => value & 0xffff,
+            _ => value,
+        };
+        if matches!((register, self.index), (0x1c, 18 | 25) | (0x10, 13)) {
+            self.answered = value;
+        }
+        // When it says so, it is done with the buffers: assumption A3 of `docs/THREAT_MODEL.md`.
+        if register == 0x2f && value & 1 == 0 || register == 0x30 && value & 2 != 0 {
+            self.moving = false;
+        }
+        Ok(value)
+    }
+
+    fn board(&mut self, _: u32, _: u32) -> Result<(), Fault> {
+        self.blame(false, "a register of a board that has none");
+        Ok(())
+    }
+
+    fn put(&mut self, address: u64, word: u32) -> Result<(), Fault> {
+        self.steps += 1;
+        self.blame(!self.moving, "the table changed under the controller");
+        self.blame(
+            self.word(address).is_some(),
+            "a descriptor outside of its memory",
+        );
+        let place = address.wrapping_sub(self.rings().address) / 4;
+        if let Some(place) = self.table.get_mut(place as usize) {
+            *place = word;
+        }
+        Ok(())
+    }
+
+    fn get(&mut self, _: u64) -> Result<u32, Fault> {
+        self.blame(false, "this driver has no descriptor to read");
+        Ok(0)
+    }
+
+    fn writes_first(&mut self) {}
+    fn reads_first(&mut self) {}
+
+    fn clean_descriptor(&mut self, _: Buffer) -> Result<(), Fault> {
+        Ok(())
+    }
+
+    fn refresh_descriptor(&mut self, _: Buffer) -> Result<(), Fault> {
+        Ok(())
+    }
+
+    fn clean(&mut self, buffer: Buffer) -> Result<(), Fault> {
+        self.steps += 1;
+        let lent = self.asked.as_ref().map_or(&[][..], Asked::buffers);
+        let right = lent.get(self.cleaned) == Some(&buffer) && !self.moving;
+        self.blame(right, "another buffer was cleaned");
+        self.cleaned += 1;
+        Ok(())
+    }
+
+    fn refresh(&mut self, buffer: Buffer) -> Result<(), Fault> {
+        self.steps += 1;
+        let lent = self.asked.as_ref().map_or(&[][..], Asked::buffers);
+        let right = lent.get(self.refreshed) == Some(&buffer) && !self.moving;
+        self.blame(right, "another buffer was refreshed, or too early");
+        self.refreshed += 1;
+        Ok(())
+    }
+}
+
+/// The driver's end of the controller. The caller's is the same controller, where it says what it lends and looks
+/// at what was done.
+struct Watched<'a>(&'a RefCell<Controller>);
+
+impl Machine for Watched<'_> {
+    fn rings(&self) -> Buffer {
+        self.0.borrow().rings()
+    }
+    fn buffers(&self, number: usize) -> Option<Buffer> {
+        self.0.borrow().buffers(number)
+    }
+    fn lines(&self) -> Lines {
+        self.0.borrow().lines()
+    }
+    fn write(&mut self, register: u32, value: u32) -> Result<(), Fault> {
+        self.0.borrow_mut().write(register, value)
+    }
+    fn read(&mut self, register: u32) -> Result<u32, Fault> {
+        self.0.borrow_mut().read(register)
+    }
+    fn board(&mut self, register: u32, value: u32) -> Result<(), Fault> {
+        self.0.borrow_mut().board(register, value)
+    }
+    fn put(&mut self, address: u64, word: u32) -> Result<(), Fault> {
+        self.0.borrow_mut().put(address, word)
+    }
+    fn get(&mut self, address: u64) -> Result<u32, Fault> {
+        self.0.borrow_mut().get(address)
+    }
+    fn writes_first(&mut self) {
+        self.0.borrow_mut().writes_first();
+    }
+    fn reads_first(&mut self) {
+        self.0.borrow_mut().reads_first();
+    }
+    fn clean_descriptor(&mut self, descriptor: Buffer) -> Result<(), Fault> {
+        self.0.borrow_mut().clean_descriptor(descriptor)
+    }
+    fn refresh_descriptor(&mut self, descriptor: Buffer) -> Result<(), Fault> {
+        self.0.borrow_mut().refresh_descriptor(descriptor)
+    }
+    fn clean(&mut self, buffer: Buffer) -> Result<(), Fault> {
+        self.0.borrow_mut().clean(buffer)
+    }
+    fn refresh(&mut self, buffer: Buffer) -> Result<(), Fault> {
+        self.0.borrow_mut().refresh(buffer)
+    }
+}
+
+/// The bits of a card's answer that say that something went wrong, but the one for a place outside of the card.
+const ERRORS: u32 = 0x64f8_0000;
+
+/// How long a request may take, in microseconds. The first ones are shorter than some pauses of the driver, or
+/// no multiple of them.
+const LIMITS: [u64; 4] = [70, 1_250, 1_000_000, 1_000_000];
+
+/// What was seen.
+#[derive(Default)]
+struct Seen {
+    good: usize,
+    /// Of those, how many the card led to its end and said so.
+    to_end: usize,
+    failed: usize,
+    refused: usize,
+    /// Buffers that came back after a failure.
+    back: usize,
+    transfers: usize,
+    most_steps: usize,
+}
+
+/// What a caller knows of its request.
+#[derive(Clone, Copy)]
+struct Open {
+    ticket: Ticket,
+    deadline: u64,
+    bytes: u64,
+    write: bool,
+    /// It goes up to the last block of the card.
+    to_end: bool,
+    finished: bool,
+}
+
+/// Makes a request, mostly one that can be done. Says whether it has to be refused, wherever it is on the card.
+fn request(dice: &mut Dice, ranges: [Buffer; 2], line: u64) -> (Asked, bool) {
+    let blocks = dice.one_of([1, 1, 8, 8, 64, 100, 128]);
+    let mut asked = Asked {
+        write: dice.rarely(2),
+        first: dice.below(BLOCKS - 1000),
+        blocks,
+        buffers: [Buffer {
+            address: 0,
+            length: 0,
+        }; MOST_BUFFERS],
+        count: 0,
+    };
+    let piece = dice.one_of([512, 1024, 65536]);
+    let mut left = 512 * blocks;
+    while left != 0 {
+        // By turns from both ranges.
+        let number = asked.count;
+        let range = ranges[number % 2];
+        let length = left.min(piece);
+        asked.buffers[number] = Buffer {
+            address: range.address + piece * (number as u64 / 2),
+            length,
+        };
+        asked.count += 1;
+        left -= length;
+    }
+    let last = asked.count - 1;
+    let bad = match dice.below(20) {
+        0 => {
+            asked.first = BLOCKS - blocks + 1;
+            false
+        }
+        1 => {
+            asked.first = u64::MAX - dice.below(200);
+            false
+        }
+        2 => {
+            asked.buffers[last].address = ranges[1].address + ranges[1].length - 256;
+            true
+        }
+        3 => {
+            asked.buffers[last].address += 4;
+            true
+        }
+        4 => {
+            asked.buffers[last].length += 8;
+            true
+        }
+        5 => {
+            asked.buffers[last].address = dice.next();
+            true
+        }
+        6 => {
+            asked.blocks = dice.one_of([0, 65536, 1 << 55, u64::MAX]);
+            true
+        }
+        // Not made of whole lines, which matters only if there are any.
+        7 => {
+            asked.buffers[last].address += 8;
+            line != 0
+        }
+        8 => {
+            // The last block that there is.
+            asked.first = BLOCKS - blocks;
+            false
+        }
+        9 if last != 0 => {
+            asked.buffers[last] = asked.buffers[0];
+            true
+        }
+        _ => false,
+    };
+    (asked, bad)
+}
+
+/// One life of a driver, with a caller that keeps its duties.
+fn life(seed: u64, memory: &mut Memory, seen: &mut Seen) -> Result<(), Failure> {
+    let at = seed as usize;
+    let mut dice = Dice(!seed);
+    let limit = dice.one_of(LIMITS);
+    let controller = RefCell::new(Controller::new(seed));
+    let (bits, line, ranges) = {
+        let it = controller.borrow();
+        let bits = if it.long { 37 } else { 32 };
+        (bits, it.line, [it.range(0), it.range(1)])
+    };
+    let mut driver = Driver::new(memory, Watched(&controller), &PLAIN, bits, limit)
+        .map_err(|_| Failure("a controller was refused", at))?;
+    let mut now = 0;
+    let mut open: Option<Open> = None;
+    // A write failed since the last flush.
+    let mut lost = false;
+    for _ in 0..1000 {
+        let ready = driver.card();
+        if ready.is_some() && (open.is_none() || dice.rarely(10)) {
+            let flush = dice.rarely(6);
+            let (asked, bad) = request(&mut dice, ranges, line);
+            let blocks = ready.map_or(0, |card| card.blocks);
+            // A card that lies about its size can be larger or smaller.
+            let outside = asked.blocks > blocks || asked.first > blocks - asked.blocks;
+            let mut machine = controller.borrow_mut();
+            let before = (machine.asked, machine.cleaned, machine.refreshed);
+            if open.is_none() {
+                (machine.asked, machine.cleaned, machine.refreshed) = (Some(asked), 0, 0);
+            }
+            drop(machine);
+            let buffers = asked.buffers();
+            let job = match (flush, asked.write) {
+                (true, _) => Job::Flush,
+                (_, true) => Job::Write {
+                    first: asked.first,
+                    blocks: asked.blocks,
+                    buffers,
+                },
+                (_, false) => Job::Read {
+                    first: asked.first,
+                    blocks: asked.blocks,
+                    buffers,
+                },
+            };
+            let answer = driver.submit(now, job);
+            let answer = answer.map_err(|_| Failure("a fault while submitting", at))?;
+            match answer {
+                Submitted::Accepted(ticket) => {
+                    let right = open.is_none() && (flush || !outside && !bad);
+                    ensure(right, "a request was taken that is wrong", at)?;
+                    open = Some(Open {
+                        ticket,
+                        deadline: now + limit,
+                        bytes: if flush { 0 } else { 512 * asked.blocks },
+                        write: !flush && asked.write,
+                        to_end: !flush && asked.first + asked.blocks == blocks,
+                        finished: false,
+                    });
+                }
+                Submitted::Refused => {
+                    let right = open.is_some() || !flush && (bad || outside);
+                    ensure(right, "a good request was refused", at)?;
+                    seen.refused += 1;
+                    let mut machine = controller.borrow_mut();
+                    (machine.asked, machine.cleaned, machine.refreshed) = before;
+                }
+            }
+        }
+        now += dice.one_of([0, 1, 10, 50]);
+        // An interrupt, or the time that the driver named.
+        if let Some(wake) = driver.wake().filter(|_| dice.rarely(3)) {
+            now = now.max(wake);
+        }
+        let heard = driver.poll(now);
+        let heard = heard.map_err(|_| Failure("a fault", at))?;
+        let mut machine = controller.borrow_mut();
+        hears(heard, now, &mut open, &mut lost, &machine, seen)
+            .map_err(|what| Failure(what, at))?;
+        let late = matches!((&open, driver.wake()), (Some(open), wake)
+            if !open.finished && wake.is_none_or(|wake| wake > open.deadline));
+        ensure(!late, "it asks to be called after a request's time", at)?;
+        seen.most_steps = seen.most_steps.max(machine.steps);
+        machine.steps = 0;
+        if let Some(what) = machine.wrong {
+            return Err(Failure(what, at));
+        }
+    }
+    seen.transfers += controller.borrow().transfers;
+    Ok(())
+}
+
+/// Checks the news against the promises.
+fn hears(
+    heard: Heard,
+    now: u64,
+    open: &mut Option<Open>,
+    lost: &mut bool,
+    machine: &Controller,
+    seen: &mut Seen,
+) -> Result<(), &'static str> {
+    if let Some((ticket, end)) = heard.finished {
+        let open = open.as_mut().ok_or("the end of nothing")?;
+        if open.ticket != ticket || open.finished {
+            return Err("a request ended twice, or another one");
+        }
+        open.finished = true;
+        if open.write {
+            *lost |= end.is_err();
+        } else if open.bytes == 0 {
+            if *lost && end.is_ok() {
+                return Err("a flush hides that a write failed");
+            }
+            // One that ends at once has told it. One that was given up has not.
+            *lost &= heard.returned.is_none();
+        }
+        match end {
+            Ok(bytes) => {
+                if bytes != open.bytes || heard.returned != Some(ticket) {
+                    return Err("a good end without all bytes or without the buffers");
+                }
+                // Bit 31 says that the card was led outside, which it may say after its last block.
+                let outside = open.bytes != 0 && !open.to_end && machine.answered >> 31 != 0;
+                if machine.answered & ERRORS != 0 || outside {
+                    return Err("a good end although the card complained");
+                }
+                seen.good += 1;
+                seen.to_end += usize::from(open.to_end && machine.answered >> 31 != 0);
+            }
+            Err(_) => seen.failed += 1,
+        }
+    }
+    if let Some(ticket) = heard.returned {
+        let one = open.take().ok_or("buffers came back for no request")?;
+        if one.ticket != ticket || !one.finished {
+            return Err("buffers of another request, or before its end");
+        }
+        if machine.moving {
+            return Err("buffers came back while the device may write them");
+        }
+        let good = matches!(heard.finished, Some((_, Ok(_))));
+        let owed = machine
+            .asked
+            .filter(|asked| good && one.bytes != 0 && !asked.write && machine.line != 0);
+        if owed.is_some_and(|asked| asked.count != machine.refreshed) {
+            return Err("a buffer was not refreshed");
+        }
+        seen.back += usize::from(!good);
+    }
+    match open {
+        Some(open) if !open.finished && now >= open.deadline => {
+            Err("a request is open after its time")
+        }
+        _ => Ok(()),
+    }
+}
+
+/// A controller that says other things of itself is refused, with the reason.
+fn judges(memory: &mut Memory) -> Result<(), Failure> {
+    /// Says one thing of itself.
+    struct Says(u32, u32, Buffer);
+    impl Machine for Says {
+        fn rings(&self) -> Buffer {
+            self.2
+        }
+        fn buffers(&self, _: usize) -> Option<Buffer> {
+            None
+        }
+        fn lines(&self) -> Lines {
+            Lines {
+                rings: 0,
+                buffers: 0,
+            }
+        }
+        fn read(&mut self, register: u32) -> Result<u32, Fault> {
+            Ok(if register == 0x40 { self.0 } else { self.1 })
+        }
+        fn write(&mut self, register: u32, _: u32) -> Result<(), Fault> {
+            Err(Fault::Register(register))
+        }
+        fn board(&mut self, register: u32, _: u32) -> Result<(), Fault> {
+            Err(Fault::Register(register))
+        }
+        fn put(&mut self, address: u64, _: u32) -> Result<(), Fault> {
+            Err(Fault::Address(address))
+        }
+        fn get(&mut self, address: u64) -> Result<u32, Fault> {
+            Err(Fault::Address(address))
+        }
+        fn writes_first(&mut self) {}
+        fn reads_first(&mut self) {}
+        fn clean_descriptor(&mut self, _: Buffer) -> Result<(), Fault> {
+            Ok(())
+        }
+        fn refresh_descriptor(&mut self, _: Buffer) -> Result<(), Fault> {
+            Ok(())
+        }
+        fn clean(&mut self, _: Buffer) -> Result<(), Fault> {
+            Ok(())
+        }
+        fn refresh(&mut self, _: Buffer) -> Result<(), Fault> {
+            Ok(())
+        }
+    }
+    let table = |address, length| Buffer { address, length };
+    let good = table(0x1000, 1536);
+    let cases = [
+        (0x112964b2, 2, good, 40, None),
+        (0x112964b2, 1, good, 40, Some(Refusal::Version)),
+        (0x112164b2, 2, good, 40, Some(Refusal::Descriptors)),
+        (0x102964b2, 2, good, 40, Some(Refusal::Voltage)),
+        (0x112900b2, 2, good, 40, Some(Refusal::Clock)),
+        (0x012964b2, 2, good, 40, Some(Refusal::Reach)),
+        (0x012964b2, 2, good, 32, None),
+        (0x112964b2, 2, good, 65, Some(Refusal::Memory)),
+        (
+            0x112964b2,
+            2,
+            table(1 << 40, 1536),
+            40,
+            Some(Refusal::Memory),
+        ),
+        (0x112964b2, 2, table(0x1000, 11), 40, Some(Refusal::Table)),
+        (0x112964b2, 2, table(0x1004, 1536), 40, Some(Refusal::Table)),
+        (0, 0, table(0, 0), 0, Some(Refusal::Version)),
+        (
+            u32::MAX,
+            u32::MAX,
+            table(u64::MAX, u64::MAX),
+            64,
+            Some(Refusal::Memory),
+        ),
+    ];
+    for (i, (says, version, rings, bits, refusal)) in cases.into_iter().enumerate() {
+        let answer = Driver::new(memory, Says(says, version, rings), &PLAIN, bits, LIMITS[3]);
+        let found = match answer {
+            Ok(_) => None,
+            Err(Refused::Judged(refusal)) => Some(refusal),
+            Err(Refused::Fault(_)) => return Err(Failure("a fault while judging", i)),
+        };
+        ensure(found == refusal, "another verdict", i)?;
+    }
+    Ok(())
+}
+
+/// Runs many lives.
+pub(crate) fn check() -> Result<(), Failure> {
+    let mut memory = [0; ROOM];
+    judges(&mut memory)?;
+    let mut seen = Seen::default();
+    for seed in 0..500 {
+        life(seed, &mut memory, &mut seen)?;
+    }
+    let enough = seen.good >= 1000
+        && seen.failed >= 400
+        && seen.refused >= 400
+        && seen.back >= 400
+        && seen.transfers >= 1000
+        && seen.to_end >= 20;
+    ensure(enough, "too little happened", seen.good)?;
+    // A table of 128 entries with 3 words each, and 128 buffers to clean and to refresh.
+    ensure(seen.most_steps < 700, "a call was long", seen.most_steps)
+}

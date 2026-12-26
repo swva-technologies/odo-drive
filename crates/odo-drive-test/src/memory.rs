@@ -38,6 +38,9 @@ struct Counting {
 }
 
 impl Cache for Counting {
+    fn line(&self) -> u64 {
+        16
+    }
     fn clean(&mut self, _: NonNull<u8>, length: usize) {
         self.clean += length;
     }
