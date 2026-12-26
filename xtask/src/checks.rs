@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// The kinds of file that begin with a license line. Others are in `BARE`, or are refused.
-const LICENSED: &[&str] = &["rs", "lean", "sh", "toml", "yml", "md"];
+const LICENSED: &[&str] = &["rs", "lean", "ld", "sh", "toml", "yml", "md"];
 
 /// Files that cannot have one, or need none.
 const BARE: &[&str] = &[

@@ -3,17 +3,22 @@
 
 mod checks;
 mod faults;
+mod unsafe_places;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+
+/// Where the drivers run.
+const TARGET: &str = "aarch64-unknown-none-softfloat";
 
 const HELP: &str = "\
 cargo xtask <command>
 
   setup   install the pinned Lean toolchain
   fmt     rustfmt; with --check, only look
-  lint    clippy, the text checks, the versions, markdownlint and shellcheck
+  lint    clippy, where unsafe stands, the text checks, the versions, markdownlint and shellcheck
   test    the tests of the tools
+  image   the test program on this machine and under QEMU, with its instruction counts
   lean    build the Lean side and run the audit
   gates   plant one fault for each gate and see that it is caught
   ci      everything CI runs, in one go";
@@ -28,12 +33,16 @@ fn main() -> ExitCode {
         ["fmt", "--check"] => format_check(&root),
         ["lint"] => lint(&root),
         ["test"] => test(&root),
+        ["image"] => image(&root),
         ["lean"] => lean(&root),
         ["gates"] => faults::all_caught(&root),
-        // For `gates`: the text checks alone, on another tree.
+        // For `gates`: one check alone, on another tree.
         ["tree", dir] => checks::tree(Path::new(dir)),
+        ["unsafe", dir] => unsafe_places::check(Path::new(dir)),
+        ["host", dir] => on_host(Path::new(dir)),
+        ["emulated", dir] => emulated(Path::new(dir)),
         // Every part runs, so that one run shows every failure.
-        ["ci"] => [format_check, lint, test, lean, faults::all_caught]
+        ["ci"] => [format_check, lint, test, image, lean, faults::all_caught]
             .iter()
             .fold(true, |good, part| part(&root) && good),
         _ => {
@@ -75,10 +84,37 @@ fn test(root: &Path) -> bool {
     run(root, "cargo", &["test", "--locked", "--workspace"])
 }
 
+/// Runs the test program on this machine.
+fn on_host(root: &Path) -> bool {
+    run(root, "cargo", &["run", "--locked", "-p", "odo-drive-test"])
+}
+
+/// Runs the test program on an emulated Cortex-A76 that counts its instructions.
+fn emulated(root: &Path) -> bool {
+    let build = format!("build --locked --release -p odo-drive-test --target {TARGET}");
+    let program = format!("target/{TARGET}/release/odo-drive-test");
+    let machine = "60 qemu-system-aarch64 -machine virt -cpu cortex-a76 -m 128M -icount shift=0 \
+                   -nodefaults -nographic -semihosting-config enable=on,target=native -kernel";
+    let mut arguments: Vec<&str> = machine.split_whitespace().collect();
+    arguments.push(&program);
+    run(root, "cargo", &build.split(' ').collect::<Vec<_>>()) && run(root, "timeout", &arguments)
+}
+
+fn image(root: &Path) -> bool {
+    let good = on_host(root);
+    emulated(root) && good
+}
+
 fn lint(root: &Path) -> bool {
-    let clippy = "clippy --locked --workspace --all-targets -- -D warnings";
-    let clippy: Vec<&str> = clippy.split(' ').collect();
-    let mut good = run(root, "cargo", &clippy);
+    let everything = "--workspace --all-targets".to_owned();
+    // The code that only the target has.
+    let there = format!("-p odo-drive-core -p odo-drive-test --target {TARGET}");
+    let mut good = true;
+    for part in [everything, there] {
+        let clippy = format!("clippy --locked {part} -- -D warnings");
+        good &= run(root, "cargo", &clippy.split(' ').collect::<Vec<_>>());
+    }
+    good &= unsafe_places::check(root);
     good &= checks::tree(root);
     good &= run(
         root,
@@ -106,9 +142,8 @@ fn on_path(program: &str) -> bool {
 fn lean(root: &Path) -> bool {
     // The audit again on its own: a cached build does not notice a file that nothing imports.
     run(root, "lake", &["build"])
-        && run(
-            root,
-            "lake",
-            &["env", "lean", "lean/OdoDriveAudit/Audit.lean"],
-        )
+        && ["Audit", "Compiled"].iter().all(|audit| {
+            let file = format!("lean/OdoDriveAudit/{audit}.lean");
+            run(root, "lake", &["env", "lean", &file])
+        })
 }

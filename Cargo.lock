@@ -3,5 +3,16 @@
 version = 4
 
 [[package]]
+name = "odo-drive-core"
+version = "0.1.1"
+
+[[package]]
+name = "odo-drive-test"
+version = "0.1.1"
+dependencies = [
+ "odo-drive-core",
+]
+
+[[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.1.1"

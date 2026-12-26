@@ -7,9 +7,9 @@ import OdoDrive.Hardware.Gem
 # What odo-drive promises
 
 Every theorem this project exists to prove, as a statement a reader can check without reading a
-proof. **None is proved yet.** Each `structure … : Prop` whose name ends in `Promise` is a list of
-promises, and each of its fields is one. The step of `planning/PLAN.md` that builds a driver
-proves its lists.
+proof. Each `structure … : Prop` whose name ends in `Promise` is a list of promises, and each of its
+fields is one. The step of `planning/PLAN.md` that builds a driver proves its lists.
+`OdoDriveAudit/Kept.lean` has those that are proved, and `cargo xtask lean` says which are open.
 
 **How to read it.** A driver may not exist yet, so its functions are parameters. Everything else is
 defined in full, here or in `OdoDrive/Hardware/`, which says what each controller follows in memory.
@@ -126,6 +126,11 @@ def Action.event : Action → Option Event
   | .store a ws last => some (.store a ws last)
   | .board r v => some (.board r v)
   | _ => none
+
+/-- Whether it asks for what only the device knows. -/
+def Action.asks : Action → Bool
+  | .read _ | .load _ _ _ => true
+  | _ => false
 
 /-- What a driver is told. Any value can come at any time, also one it did not ask for. -/
 inductive Input (Request : Type) where
@@ -272,6 +277,11 @@ structure Driver.Promise (d : Driver) : Prop where
       d.hardware.Writes p → d.hardware.Touches h.trace p s →
       let lines : Span := ⟨a / n * n, (a + 4 * words.length + n - 1) / n * n - a / n * n⟩
       lines.Apart s ∨ lines.Within s
+  /-- A driver asks for one thing at a time, and at the end of its list. The Rust part gives it the answer
+  before it does anything else. So what was read is in the trace where it was read, and not after
+  something that the driver did later. -/
+  asks_last : ∀ c h i, d.Valid c → d.Happens c h →
+    ∀ a ∈ (d.step c h.state i).2.1.dropLast, a.asks = false
   /-- Each request that the caller makes is taken or refused at once, and once. No other is, so the
   driver invents none. -/
   answers : ∀ c h i, d.Valid c → d.Happens c h →

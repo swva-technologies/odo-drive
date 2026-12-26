@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Threat model
 
-Nothing is built yet. This says what the drivers will protect, from whom, and where the proofs stop.
+The shared part is built, and no driver is. This says what the drivers will protect, from whom, and where
+the proofs stop.
 
 ## What is protected
 
@@ -19,7 +20,7 @@ for a request that was not made.
 | A USB device | every descriptor, report and answer; its silence; when it is plugged in and out | memory; another device's keys; a driver that hangs | proved readers, limits on time and on devices per port. It costs itself and what is plugged into it |
 | An SD card | its registers, its data, its silence | requests outside the card, a request that never ends | a proved reader of its size; every request has a limit |
 | Whoever sends frames | every byte and length on the wire | a frame longer than its buffer | a proved check of the length that the controller reports |
-| Shared memory that changes | every word, at any time | a check of one value and the use of another | each word is read once, copied, and then checked. Tests plant a double read |
+| Shared memory that changes | every word, at any time | a check of one value and the use of another | each word is read once, copied, and then checked. Double reads of a word and of a register are planted, and the tests have to catch them |
 | A controller that reports nonsense | every register and every completion | memory; confusion between requests | the proofs take any value as an answer. A completion counts only for an open request, once |
 
 **The controller itself** is trusted for one thing: which memory it touches (A1 to A3 below). Hardware
@@ -35,7 +36,7 @@ Each is a named assumption and a part of the statements' meaning. None is an axi
 | A2 | It follows addresses as the driver wrote them. It does not follow one that it wrote into shared memory itself | the same |
 | A3 | When it says that it finished with a buffer or has stopped, it no longer touches that memory. A write that was on its way has arrived before the word that reports it | a late write, for which `docs/BOARD_TEST.md` will have a test (step 3) |
 | A4 | A board's own registers do not change what the controller follows | a board part that writes such a register |
-| A5 | The Rust part carries out each action as `Action` in `Promises.lean` describes it: in order, words of a descriptor whole and in the stated order, with the barriers and cache operations that the configuration asks for | a test on a machine that does not snoop. QEMU has none |
+| A5 | The Rust part, `carry.rs` and what it calls in `odo-drive-core`, carries out each action as `Action` in `Promises.lean` describes it: in order, words of a descriptor whole and in the stated order, with the barriers and cache operations that the configuration asks for. It gives an answer to the core before it does anything else | the tests of the order, the barriers and the single reads. Whether the cache operations suffice needs a machine that does not snoop, and QEMU has none |
 | A6 | A bus address in the grant leads to the memory that the caller means, and to nothing else | the caller, or the firmware that set up the bridge |
 | A7 | Lean's kernel and its three standard axioms, its compiler to C, the C compiler, the linker and Rust | |
 

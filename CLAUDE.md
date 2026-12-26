@@ -9,7 +9,7 @@ order of work are in `planning/PLAN.md`, decisions in `docs/DECISIONS.md`.
 odo-drive holds proved device drivers for Odo, a virtual machine monitor for the seLe4n microkernel:
 SD cards on SDHCI controllers, USB on xHCI controllers, Ethernet on the Cadence GEM family. They are
 libraries that know neither Odo nor seLe4n. Their cores are proved in Lean, compiled to C and linked
-into Rust. Lean 4.37.1, workspace version `0.1.0`.
+into Rust. Lean 4.37.1, workspace version `0.1.1`.
 
 **The theorem above all:** every address and length that a driver gives its device lies inside the
 memory that the driver was given for that device, on every input.
@@ -19,7 +19,8 @@ memory that the driver was given for that device, on every input.
 ```bash
 cargo xtask setup   # install the pinned Lean toolchain
 cargo xtask ci      # everything CI runs; run it before every pull request
-cargo xtask lint    # clippy, the text checks, versions, markdownlint, shellcheck
+cargo xtask lint    # clippy, where unsafe stands, the text checks, versions, markdownlint, shellcheck
+cargo xtask image   # the test program on the host and under QEMU, with instruction counts
 cargo xtask lean    # build the Lean side and run the audit
 cargo xtask gates   # plant a fault for each gate and see that it is caught
 ```
@@ -55,6 +56,9 @@ cargo xtask gates   # plant a fault for each gate and see that it is caught
 - **A core stands alone.** It works on machine words and on memory the caller gives it, allocates
   nothing, is total on every input, and links with no other code.
 - A core's loops go through one shared loop function that counts rounds.
+- An exported core needs a theorem in `lean/OdoDriveAudit/Kept.lean` that proves its whole list of promises.
+- An action that asks the device for something is the last of its list. Rust gives the answer to the core
+  before it does anything else.
 - `autoImplicit` is off and every declaration has a docstring.
 
 ## Rust
@@ -63,8 +67,9 @@ cargo xtask gates   # plant a fault for each gate and see that it is caught
   little-endian. Only register access and barriers may depend on the processor.
 - **Rust carries out the actions that a core lists, in order, and adds none.** It decides nothing on
   data from outside.
-- `unsafe` appears only in register access, shared memory, the core faces, and the bare-metal part of
-  the test program. Each block has a `// SAFETY:` comment.
+- `unsafe` appears only in register access, shared memory, barriers, the core faces, and the test program.
+  Each block has a `// SAFETY:` comment. The files and their counts are the list in
+  `xtask/src/unsafe_places.rs`.
 - **A device can change shared memory at any time.** Read each word once, copy it, then check the copy.
 - Nothing panics on data from outside. Overflow checks stay on in release builds.
 - A driver never waits by spinning without a limit. It returns and says what it waits for.

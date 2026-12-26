@@ -2,9 +2,10 @@
 # odo-drive
 
 Proved device drivers for [Odo](https://github.com/swva-technologies/odo), a virtual machine monitor
-for the seLe4n microkernel. Version `0.1.0`, MIT license.
+for the seLe4n microkernel. Version `0.1.1`, MIT license.
 
-**Status: rules, plan and theorem statements. There is no driver yet, and nothing is proved yet.**
+**Status: the shared part is built and proved. There is no driver yet.** The open promises are those of the
+drivers; `cargo xtask lean` lists them.
 
 | Driver | Controllers | First board |
 |---|---|---|
@@ -22,7 +23,11 @@ was given for that device, whatever the device, the cable, the card or the netwo
 |---|---|
 | [`lean/OdoDrive/Promises.lean`](lean/OdoDrive/Promises.lean) | **start here:** every promised theorem, in one file |
 | [`lean/OdoDrive/Hardware/`](lean/OdoDrive/Hardware/) | what each kind of controller follows in memory, from its standard |
-| [`lean/OdoDriveAudit/`](lean/OdoDriveAudit/) | the audit, and checks of the definitions |
+| [`lean/OdoDrive/Theorems/Confined.lean`](lean/OdoDrive/Theorems/Confined.lean) | the general theorem: what a driver has to show to be confined |
+| [`lean/OdoDrive/Spec/`](lean/OdoDrive/Spec/), [`Core/`](lean/OdoDrive/Core/), [`Refinement/`](lean/OdoDrive/Refinement/) | what a core does, the code that runs, and the proof that they agree |
+| [`lean/OdoDriveAudit/`](lean/OdoDriveAudit/) | the audits, the promises that are kept, and checks of the definitions |
+| [`crates/odo-drive-core/`](crates/odo-drive-core/) | registers, shared memory, barriers, and the loop that carries out a core's actions |
+| [`crates/odo-drive-test/`](crates/odo-drive-test/) | the test program, for the host and for QEMU |
 | [`planning/PLAN.md`](planning/PLAN.md) | the order of work, and the machines for tests |
 | [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) | attackers, assumptions, and where the proofs stop |
 | [`docs/CALLER.md`](docs/CALLER.md) | the caller's duties, and what is assumed of a Raspberry Pi 5 |

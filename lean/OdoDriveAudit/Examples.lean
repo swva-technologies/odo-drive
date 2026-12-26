@@ -332,6 +332,14 @@ example (d : Driver) (hd : d.Promise) (c : d.Config) (h : History d) (hv : d.Val
   rw [hd.answers c h _ hv hh] at this
   cases this
 
+/-- A register that is read before a command starts, in a list that puts the command after it. The trace would
+say that it was read later, and a transfer would seem to be over that has only begun. -/
+example (d : Driver) (hd : d.Promise) (c : d.Config) (h : History d) (hv : d.Valid c)
+    (hh : d.Happens c h) (i : Input d.Request) (status command v : Nat) :
+    (d.step c h.state i).2.1 ≠ [.read status, .write command v] := fun e => by
+  have := hd.asks_last c h i hv hh (.read status) (by rw [e]; exact .head _)
+  cases this
+
 /-- An entry of an xHCI ring that is handed over by its last word alone, before the others are there. -/
 example (host : Xhci.Host) (hd : host.driver.Promise) (c : Xhci.Config) (h : History host.driver)
     (hv : c.Valid) (hh : host.driver.Happens c h) (a slot ready last : Nat) (cycle : Bool)

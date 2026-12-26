@@ -1,16 +1,22 @@
 # SPDX-License-Identifier: MIT
 name = "OdoDrive"
-version = "0.1.0"
+version = "0.1.1"
 defaultTargets = ["OdoDrive", "OdoDriveAudit"]
 srcDir = "lean"
 
-# What the drivers promise. Specifications, cores and proofs join it with their steps.
+# What the drivers promise, the cores that run, and their proofs.
 [[lean_lib]]
 name = "OdoDrive"
 leanOptions = { autoImplicit = false, relaxedAutoImplicit = false, warningAsError = true, linter.missingDocs = true }
 
-# Building this library checks the one above.
+# A core that only the test program links.
+[[lean_lib]]
+name = "OdoDriveTest"
+roots = ["OdoDriveTest.Writer"]
+leanOptions = { autoImplicit = false, relaxedAutoImplicit = false, warningAsError = true, linter.missingDocs = true }
+
+# Building this library checks the two above.
 [[lean_lib]]
 name = "OdoDriveAudit"
-roots = ["OdoDriveAudit.Audit", "OdoDriveAudit.Examples"]
+roots = ["OdoDriveAudit.Audit", "OdoDriveAudit.Compiled", "OdoDriveAudit.Examples", "OdoDriveAudit.Kept", "OdoDriveAudit.Mailbox"]
 leanOptions = { autoImplicit = false, relaxedAutoImplicit = false, warningAsError = true, linter.missingDocs = true }

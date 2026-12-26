@@ -25,6 +25,10 @@ technical choice made while planning; the maintainer can change any of them. Num
 | D17 | GEM uses one queue. Each other queue it has gets a ring of one descriptor that is marked as not the device's | Default |
 | D18 | One frame uses one buffer. Frames have no tag and at most 1,514 bytes without the checksum | Default |
 | D19 | The SD card pilot stays at 3.3 volts, up to 50 MHz and four wires. The modes at 1.8 volts are not part of it. They get a step of their own after the pilot is measured | Maintainer |
+| D20 | A list of actions lies in the core's own memory as 64-bit words, three for each action. One proved reader turns any memory into actions or refuses it | Default |
+| D21 | An action that asks the device for something is the last of its list. The promise `asks_last` says so | Default |
+| D22 | The caller brings the cache operations, behind the trait `Cache`. The barriers are `dmb oshst` and `dmb oshld` | Default |
+| D23 | A device that changes its memory is tested in two layers: a machine in the program that answers each read with another value, and a real register of QEMU's machine that does so | Default |
 
 ## D7: a core that lists actions
 
@@ -38,6 +42,8 @@ in Rust is a handful of actions, such as "write this descriptor, this word last"
 
 The price is a core call at every point where the driver waits for a value. Row 3.7 of the plan measures it.
 If it is too high, the maintainer hears it before another driver is written.
+
+The first counts are in step 2 of the plan.
 
 ## D8: what a controller follows
 
@@ -59,3 +65,19 @@ and writes the wrong place. Serving one kind only rules that out.
 
 Keyboards and mice use the USB 2 wires, and a USB 3 hub is a USB 2 hub as well. So SuperSpeed would add
 code and gain nothing for the devices that are asked for.
+
+## D21: one question at the end of a list
+
+The trace that the main theorem is about has each event in its place. A value that was read is put there when
+the core hears it. If the list went on after the read, later writes would already have happened, and the
+trace would have them in the wrong order. A theorem about that trace would then say nothing true about the
+device. So a list ends with its question, and Rust gives the answer to the core first.
+
+This adds a promise that each driver has to keep. It takes none away.
+
+## D23: two layers of tests
+
+The machine in the program notes every step. It sees a word that is read twice, a missing barrier and a
+wrong order in `carry.rs`. But it stands in for `registers.rs` and `shared.rs`, so it cannot see what
+they do. For those, the program reads the data register of QEMU's `fw_cfg` device, which gives the next
+byte of a text at each read. A second read loses a letter.

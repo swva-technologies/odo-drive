@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "odo-drive-core"
+description = "What the odo-drive drivers share: registers, shared memory and the loop that carries out actions"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+
+# No dependencies of any kind, not even to build.
+
+[lints]
+workspace = true
