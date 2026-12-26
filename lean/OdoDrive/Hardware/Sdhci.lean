@@ -83,7 +83,7 @@ def hardware : Hardware where
     ∃ word address, p.Reads t word address ∧ bit word 0 ∧ bits word 4 2 = 2 ∧
       s = ⟨address, lengthOf word⟩
   Writes _ := False
-  Owner _ := none
+  Owner _ _ _ _ := False
   Done e t _ :=
     -- Transfer Complete, which was cleared after the command before this one.
     (∃ v, e = .read status v ∧ bit v 1 ∧ ∃ before c since, t = since ++ .write command c :: before ∧

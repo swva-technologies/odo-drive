@@ -323,7 +323,32 @@ example (mouse : List UInt8 → List UInt8 → List Usb.Act) (unplugged : List U
     ¬ Usb.Report.Promise (fun _ _ => [.down 4, .up 4]) mouse unplugged := fun h =>
   absurd (((h.keyboard_only [] [] (by decide)).1 4).1 (by decide)).2 (by decide)
 
-/-- An answer for a request that was never made. -/
+/-- A request that the driver takes though nobody made it. -/
+example (d : Driver) (hd : d.Promise) (c : d.Config) (h : History d) (hv : d.Valid c)
+    (hh : d.Happens c h) (now k : Nat) (q : d.Request) :
+    .accepted k q ∉ (d.step c h.state (.time now)).2.2 := fun hq => by
+  have : q ∈ (d.step c h.state (.time now)).2.2.filterMap News.answer :=
+    List.mem_filterMap.mpr ⟨_, hq, rfl⟩
+  rw [hd.answers c h _ hv hh] at this
+  cases this
+
+/-- An entry of an xHCI ring that is handed over by its last word alone, before the others are there. -/
+example (host : Xhci.Host) (hd : host.driver.Promise) (c : Xhci.Config) (h : History host.driver)
+    (hv : c.Valid) (hh : host.driver.Happens c h) (a slot ready last : Nat) (cycle : Bool)
+    (hf : Xhci.hardware.Follows h.trace (.transfer slot a cycle)) :
+    .store (a + 12) [ready] last ∉ h.trace := fun hs => by
+  have := (hd.handed_last c h hv hh _ _ _ hs _ ⟨a, 16⟩ 3 hf ⟨rfl, rfl⟩
+    (by simp [Span.Apart]; omega)).1
+  simp only at this; omega
+
+/-- A hub that takes the room of another port. -/
+example (m : Usb.Machine) (limit port : Nat) (hm : m.Promise 1 limit) (s : m.State)
+    (hs : m.Reaches s) (a b : Usb.Device) (h : (m.serves s).filter (·.port = port) = [a, b]) :
+    False := by
+  have := hm.few s port hs
+  simp [h] at this
+
+/-- An answer for a ticket that was never given out. -/
 example (d : Driver) (hd : d.Promise) (c : d.Config) (h : History d) (hv : d.Valid c)
     (hh : d.Happens c h) (k : Nat) (hk : k ∉ h.accepted) : k ∉ h.finished ∧ k ∉ h.returned :=
   ⟨fun hf => hk ((hd.finishes_once c h hv hh).2 k hf),

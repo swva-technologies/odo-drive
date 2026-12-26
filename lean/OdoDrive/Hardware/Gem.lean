@@ -96,7 +96,8 @@ def hardware : Hardware where
         -- Bit 31 of the second word says the same.
         ¬ bit second 31 ∧ s = ⟨OdoDrive.wide first high, bits second 0 14⟩
   Writes _ := True
-  Owner p := some (p.entry, if p.receives then 0 else 1)
+  Owner t p s word := (∃ size, Size t size ∧ s = ⟨p.entry, size⟩) ∧
+    word = if p.receives then 0 else 1
   Done e t s :=
     -- The controller marked the descriptor of a buffer that holds this range.
     (∃ entry words read first second, e = .load entry words read ∧

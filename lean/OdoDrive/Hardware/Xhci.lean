@@ -179,9 +179,9 @@ def walk : Hardware where
   Writes p := match p with
     | .page _ | .device _ | .events _ _ => True
     | _ => False
-  Owner p := match p with
-    | .command a _ | .transfer _ a _ => some (a, 3)
-    | _ => none
+  Owner _ p s word := match p with
+    | .command a _ | .transfer _ a _ => s = ⟨a, 16⟩ ∧ word = 3
+    | _ => False
   Done _ _ _ := False
 
 /-- An xHCI controller. -/

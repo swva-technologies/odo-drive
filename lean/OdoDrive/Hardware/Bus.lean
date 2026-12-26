@@ -130,9 +130,9 @@ structure Hardware where
   /-- Whether it may write to the memory at this place, and not only read it. What it does with
   the buffers that a place names does not count here. -/
   Writes : Place → Prop
-  /-- Where a descriptor at this place changes hands: its address, and the number of the word that
-  says whose it is. None if the controller takes what is there without such a word. -/
-  Owner : Place → Option (Nat × Nat)
+  /-- The descriptor at this place may be this range and change hands by its word with this number, which
+  says whose it is. False if the controller takes what is there without such a word. -/
+  Owner : Trace → Place → Span → Nat → Prop
   /-- This event, after this trace, shows that the controller is done with a buffer: it says
   that it finished the work, or that it has stopped. -/
   Done : Event → Trace → Span → Prop

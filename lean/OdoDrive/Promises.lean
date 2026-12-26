@@ -156,6 +156,11 @@ inductive News (Request : Type) where
   /-- The request's buffers are the caller's again. -/
   | returned (ticket : Nat)
 
+/-- The request that this news answers, if it says whether one was taken. -/
+def News.answer {Request : Type} : News Request → Option Request
+  | .accepted _ q | .refused q => some q
+  | _ => none
+
 /-- A driver. -/
 structure Driver where
   /-- The controller it drives. -/
@@ -254,12 +259,12 @@ structure Driver.Promise (d : Driver) : Prop where
   /-- The driver itself writes descriptors only where they belong. -/
   stores_inside : ∀ c h, d.Valid c → d.Happens c h → ∀ a words last,
     .store a words last ∈ h.trace → Span.Within ⟨a, 4 * words.length⟩ (d.memory c).grant.rings
-  /-- A descriptor that changes hands is written alone, and the word that hands it over comes last.
-  So the device never finds half of one. -/
+  /-- A descriptor that changes hands is written alone and from its first word on, and the word that
+  hands it over is written with it and comes last. So the device never finds half of one. -/
   handed_last : ∀ c h, d.Valid c → d.Happens c h → ∀ a words last,
-    .store a words last ∈ h.trace → ∀ p entry word, d.hardware.Follows h.trace p →
-      d.hardware.Owner p = some (entry, word) → ¬ Span.Apart ⟨a, 4 * words.length⟩ ⟨entry, 4⟩ →
-      a = entry ∧ last = word
+    .store a words last ∈ h.trace → ∀ p s word, d.hardware.Follows h.trace p →
+      d.hardware.Owner h.trace p s word → ¬ Span.Apart ⟨a, 4 * words.length⟩ s →
+      a = s.start ∧ last = word ∧ last < words.length
   /-- Where lines of the cache need care, writing one back never undoes what the device wrote. A
   descriptor's lines hold nothing the device writes, or nothing else. -/
   lines_apart : ∀ c h n, d.Valid c → d.Happens c h → (d.memory c).rings = .lines n →
@@ -267,6 +272,12 @@ structure Driver.Promise (d : Driver) : Prop where
       d.hardware.Writes p → d.hardware.Touches h.trace p s →
       let lines : Span := ⟨a / n * n, (a + 4 * words.length + n - 1) / n * n - a / n * n⟩
       lines.Apart s ∨ lines.Within s
+  /-- Each request that the caller makes is taken or refused at once, and once. No other is, so the
+  driver invents none. -/
+  answers : ∀ c h i, d.Valid c → d.Happens c h →
+    (d.step c h.state i).2.2.filterMap News.answer = match i with
+      | .submit q => [q]
+      | _ => []
   /-- A request is taken only if each of its buffers lies whole in one part of the memory for
   buffers, and shares nothing with another that is lent. -/
   accepts_inside : ∀ c h k q t n, d.Valid c → d.Happens c h → h.Accepted k q t n →
@@ -681,7 +692,7 @@ structure Machine where
   port : State → (port : Nat) → (what : List Nat) → State × List (Nat × Act)
   /-- It is now this late. -/
   time : State → (now : Nat) → State × List (Nat × Act)
-  /-- The devices it serves. -/
+  /-- The devices it serves, the one that is being set up included. -/
   serves : State → List Device
   /-- The device that is being set up, and since when. There is one at a time. -/
   setting : State → Option (Nat × Nat)
@@ -723,6 +734,11 @@ structure Machine.Promise (m : Machine) (perPort limit : Nat) : Prop where
   acts_own : ∀ s d what a, m.Reaches s → a ∈ (m.hear s d what).2 → Behind (m.serves s) d a.1
   /-- No two devices have the same number. -/
   numbers_differ : ∀ s, m.Reaches s → ((m.serves s).map (·.id)).Nodup
+  /-- A port never has more devices than it may have, whatever a hub claims. -/
+  few : ∀ s p, m.Reaches s → ((m.serves s).filter (·.port = p)).length ≤ perPort
+  /-- The device that is being set up counts as one of them. -/
+  setting_served : ∀ s d since, m.Reaches s → m.setting s = some (d, since) →
+    ∃ x ∈ m.serves s, x.id = d
   /-- A port is full only when it has all the devices it may have. So what is plugged into one port
   never takes the room of another. -/
   full_only : ∀ s p, m.Reaches s → m.full s p = true →
