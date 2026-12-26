@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: MIT
 import OdoDrive.Xhci.Driver.Impl
 import OdoDrive.Xhci.Driver.Spec
-import OdoDrive.Refinement.Actions
+import OdoDrive.Actions.Refinement
 
 /-!
 # The xHCI driver's core: words

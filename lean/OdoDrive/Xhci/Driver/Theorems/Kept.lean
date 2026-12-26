@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
-import OdoDrive.Theorems.Confined
+import OdoDrive.Confined.Theorems
 import OdoDrive.Xhci.Driver.Theorems.Events
 import OdoDrive.Xhci.Driver.Theorems.Lists
 

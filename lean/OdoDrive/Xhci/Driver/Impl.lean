@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
-import OdoDrive.Core.Memory
-import OdoDrive.Core.Words
+import OdoDrive.Memory.Impl
+import OdoDrive.Words.Impl
 
 /-!
 # The xHCI driver: the core
@@ -173,7 +173,8 @@ def giveUp (m : M) : M :=
 /-- The controller has failed. -/
 def fail (m : M) : M :=
   let m := giveUp m
-  let m := look (rest (far (phase m 0) 0) (later (now m) 1000)) 0
+  let soon := later (now m) 1000
+  let m := look (rest (far (phase m 0) 0) soon) 0
   finish (read (write m 800 0x10000 0 (by decide)) 803 0x10004 (by decide)) 806
 
 /-- Port Status and Control of the port at a place. -/
@@ -377,7 +378,9 @@ def send (m : M) : M :=
   let ticket := 256 * m.get 49 (by decide)
   let m := take m 0
   let m := ((slot (work m w) n).set 30 kind (by decide)).set 32 ticket (by decide)
-  due (m.set 33 0 (by decide)) (later (now m) (m.get 20 (by decide)))
+  let m := m.set 33 0 (by decide)
+  let end_ := later (now m) (m.get 20 (by decide))
+  due m end_
 
 /-- Notes what the command says about the device. -/
 def shaped (m : M) : M :=
@@ -450,7 +453,8 @@ def controls (m : M) (n e setup start length : UInt64) : M :=
     let key := 4 * n
     let cycle := of m key 1 (by decide) % 2
     let ring := base m + 4096 * n + 3072
-    let m := due (slot (work (lend m key length) 5) n) (later (now m) (m.get 20 (by decide)))
+    let end_ := later (now m) (m.get 20 (by decide))
+    let m := due (slot (work (lend m key length) 5) n) end_
     let m := care m 800 6 share 512 (by decide)
     let m := store m 803 (ring + 48) (low ring) (high ring) 0 (6146 + cycle) (by decide)
     let m := store m 810 (ring + 32) 0 0 0 (4128 + cycle) (by decide)
@@ -466,7 +470,8 @@ def commands0 (m : M) (n e setup : UInt64) : M :=
     let share := m.get 21 (by decide) + 1024 * n
     let cycle := of m key 1 (by decide) % 2
     let ring := base m + 4096 * n + 3072
-    let m := due (slot (work (lend m key 0) 5) n) (later (now m) (m.get 20 (by decide)))
+    let end_ := later (now m) (m.get 20 (by decide))
+    let m := due (slot (work (lend m key 0) 5) n) end_
     let m := care m 800 6 share 512 (by decide)
     let m := store m 803 (ring + 32) (low ring) (high ring) 0 (6146 + cycle) (by decide)
     let m := store m 810 (ring + 16) 0 0 0 (69664 + cycle) (by decide)
@@ -666,7 +671,8 @@ def heard (m : M) (register v : UInt64) : M :=
 def poll (m : M) : M :=
   let p := m.get 24 (by decide)
   if p = 6 then
-    let m := rest (far (phase m 0) 0) (later (now m) 1000)
+    let soon := later (now m) 1000
+    let m := rest (far (phase m 0) 0) soon
     finish (read (write m 800 0x10000 0 (by decide)) 803 0x10004 (by decide)) 806
   else if p = 1 then ask (rest m (later (now m) 1000)) 0x10000
   else ask (rest m (if p = 5 then never else later (now m) 1000)) 0x10004
@@ -681,7 +687,8 @@ def tick (m : M) (late : UInt64) : M :=
   else if w = 1 ∧ m.get 30 (by decide) = 11 then
     let b := base m
     let ticket := m.get 32 (by decide)
-    let m := over (due (work m 3) (later time (m.get 20 (by decide)))) 5 ticket 0
+    let end_ := later time (m.get 20 (by decide))
+    let m := over (due (work m 3) end_) 5 ticket 0
     let m := write m 800 0x10018 (low (b + 2048) + 4 + other (m.get 44 (by decide) % 2)) (by decide)
     finish (write m 803 0x1001c (high (b + 2048)) (by decide)) 806
   else if w = 1 ∨ w = 3 then fail m
