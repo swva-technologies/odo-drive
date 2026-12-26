@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
-import OdoDrive.Spec.Sdhci
 import OdoDrive.Confined.Theorems
+import OdoDrive.Sdhci.Driver.Spec
 
 /-!
 # How the SD card driver keeps its controller inside
@@ -38,28 +38,6 @@ theorem register_write {t : Trace} {r' v' r v : Nat} (h : r' ≠ softwareReset) 
     Register (.board r' v' :: t) r v ↔ Register t r v := by simp [Register, resets]
 
 /-! ## The table -/
-
-/-- A buffer that a descriptor can name: in the grant, and with an address and a length that have room. -/
-structure Named (c : Config) (b : Span) : Prop where
-  /-- It lies in the grant. -/
-  covered : c.memory.grant.Covers b
-  /-- Its length has room. -/
-  length : 1 ≤ b.length ∧ b.length ≤ 65536
-  /-- So has its address. -/
-  start : b.start < 2 ^ (if c.wide then 64 else 32)
-
-/-- Where entry `i` of the table is. -/
-def entry (c : Config) (i : Nat) : Place :=
-  ⟨c.memory.grant.rings.start + i * (if c.wide then 12 else 8), c.wide⟩
-
-/-- Whatever the controller finds in entry `i` of `n` is data in the grant, and the last is the end. -/
-def Sound (c : Config) (t : Trace) (n i : Nat) : Prop :=
-  ∀ word address, (entry c i).Reads t word address →
-    bits word 4 2 = 2 ∧ c.memory.grant.Covers ⟨address, lengthOf word⟩ ∧ (i + 1 = n → bit word 1)
-
-/-- The first `n` entries are sound. -/
-def Entries (c : Config) (t : Trace) (n : Nat) : Prop :=
-  1 ≤ n ∧ n ≤ c.entries ∧ ∀ i, i < n → Sound c t n i
 
 theorem descriptor_length (wide last : Bool) (b : Span) :
     (descriptor wide last b).length = if wide then 3 else 2 := by
@@ -157,25 +135,6 @@ theorem reads_apart {c : Config} {t : Trace} {l : List Span} {last i word addres
   · next hw => rw [ite_eq_right hw]; exact h3
 
 /-! ## The rules -/
-
-/-- The controller is told where the table is, in the way in which it is to read it. -/
-structure Aimed (c : Config) (t : Trace) : Prop where
-  /-- The kind of descriptors. -/
-  control : ∀ v, Register t hostControl v → bits v 3 2 = if c.wide then 3 else 2
-  /-- None of the ways of version 4. -/
-  control2 : ∀ v, Register t hostControl2 v → v = 0
-  /-- The table. -/
-  low : ∀ v, Register t tableLow v → v = c.memory.grant.rings.start % 2 ^ 32
-  /-- The upper half of its address. -/
-  high : ∀ v, Register t tableHigh v → v = c.memory.grant.rings.start / 2 ^ 32
-
-/-- What the driver may do. -/
-def allows (c : Config) : Event → Trace → Prop
-  | .store a words _, _ => a = c.memory.grant.rings.start ∧ ∃ l, l ≠ [] ∧ l.length ≤ c.entries ∧
-      words = table c.wide l ∧ ∀ b ∈ l, Named c b
-  | .write r v, t => r = command → bit v 5 →
-      (∀ m, Register t transferMode m → bit m 0 = false) ∨ Aimed c t ∧ ∃ n, Entries c t n
-  | _, _ => True
 
 /-- An event that is no store leaves words as they are. -/
 theorem word_kept {e : Event} {t : Trace} (h : ∀ a ws l, e ≠ .store a ws l) (x v : Nat) :

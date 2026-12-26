@@ -5,8 +5,9 @@ What Odo needs to use these drivers. So far there is one: SD cards.
 
 ## What to pin
 
-The commit on `main` that merges the pull request for step 3, version 0.1.2. Lean 4.37.1, Rust 1.94.1, no
-dependencies.
+The commit on `main` that merges version 0.1.4. Lean 4.37.1, Rust 1.94.1, no dependencies. It holds the SD card
+driver of step 3 with its Lean files in the layout of decision D33. In earlier commits the theorems have the same
+names and lie in other modules.
 
 | | |
 |---|---|
@@ -15,7 +16,7 @@ dependencies.
 
 ## Theorems to import
 
-All in the module `OdoDrive.Theorems.Sdhci`, unless another is named.
+All in the module `OdoDrive.Sdhci.Driver.Theorems.Promises`, unless another is named.
 
 | Theorem | Says |
 |---|---|
@@ -24,10 +25,10 @@ All in the module `OdoDrive.Theorems.Sdhci`, unless another is named.
 | `OdoDrive.Sdhci.card_keeps` | all of `Sdhci.Card.Promise`: a request outside the card is refused, the command and the place on the card are those that were asked for, the size is what the card says. While a request is open, the driver asks to be called no later than at the end of its limit |
 | `OdoDrive.Sdhci.failed_write_doubted`, `doubt_stays` and `doubtful_flush_fails` | the next flush after a failed write fails too (decision D28) |
 | `OdoDrive.Sdhci.questions_end` | a call reads at most 23 registers in a row after the first |
-| `OdoDrive.Sdhci.judge_keeps`, in `OdoDrive.Theorems.SdhciJudge` | only a controller and memory that the driver can serve are accepted |
-| `OdoDrive.Core.Sdhci.stepper_keeps` and `counter_keeps`, in `OdoDrive.Refinement.Sdhci` | the linked code answers what the specification says, on any content of its memory, with bounded work |
-| `OdoDrive.Core.Sdhci.judging_keeps`, in `OdoDrive.Refinement.SdhciJudge` | so does the judge |
-| `OdoDrive.Core.Sdhci.call_is_steps`, in `OdoDrive.Refinement.Sdhci` | a call of the linked code is one or two steps of the driver that the promises are about |
+| `OdoDrive.Sdhci.judge_keeps`, in `OdoDrive.Sdhci.Judge.Theorems` | only a controller and memory that the driver can serve are accepted |
+| `OdoDrive.Core.Sdhci.stepper_keeps` and `counter_keeps`, in `OdoDrive.Sdhci.Driver.Refinement.Calls` | the linked code answers what the specification says, on any content of its memory, with bounded work |
+| `OdoDrive.Core.Sdhci.judging_keeps`, in `OdoDrive.Sdhci.Judge.Refinement` | so does the judge |
+| `OdoDrive.Core.Sdhci.call_is_steps`, in `OdoDrive.Sdhci.Driver.Refinement.Calls` | a call of the linked code is one or two steps of the driver that the promises are about |
 
 They use only `propext`, `Classical.choice` and `Quot.sound`. The list with their exact statements is
 `lean/OdoDriveAudit/Kept.lean`, and the words they use are defined in `lean/OdoDrive/Promises.lean`.

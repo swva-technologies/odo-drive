@@ -5,7 +5,7 @@ use odo_drive_sd::cores::{self, Call, Memory, ROOM};
 
 use crate::vectors::{ensure, Failure, Vectors};
 
-/// Words of the memory, by the table in `OdoDrive.Spec.SdhciWords`.
+/// Words of the memory, by the table in `OdoDrive.Sdhci.Driver.Spec`.
 const STATE: usize = 18;
 /// How many words the state has without the loan.
 const STATE_WORDS: usize = 15;
