@@ -317,14 +317,15 @@ structure Driver.Promise (d : Driver) : Prop where
     d.limit c q = some most → n + most ≤ now → k ∈ (h.next c (.time now)).finished
 
 /-- What the core that judges a controller promises. It is given the memory and what the capability
-registers held, each read once. -/
-structure Judge.Promise {Config Refusal : Type} (Valid : Config → Prop) (memory : Config → Memory)
+registers held, each read once. The caller's wishes are the rest of what it says, such as how long a request
+may take. -/
+structure Judge.Promise {Wishes Config Refusal : Type} (Valid : Config → Prop) (memory : Config → Memory)
     (Agrees : Config → (Nat → Nat) → Prop)
-    (judge : Memory → (Nat → Nat) → Except Refusal Config) : Prop where
+    (judge : Wishes → Memory → (Nat → Nat) → Except Refusal Config) : Prop where
   /-- It accepts only what the driver can serve, and changes nothing about the memory. -/
-  valid : ∀ m registers c, judge m registers = .ok c → Valid c ∧ memory c = m
+  valid : ∀ w m registers c, judge w m registers = .ok c → Valid c ∧ memory c = m
   /-- It agrees with what the controller said of itself. -/
-  agrees : ∀ m registers c, judge m registers = .ok c → Agrees c registers
+  agrees : ∀ w m registers c, judge w m registers = .ok c → Agrees c registers
 
 /-! ## 4. SD card, on a controller that follows SDHCI -/
 
