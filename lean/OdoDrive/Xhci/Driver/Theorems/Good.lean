@@ -229,20 +229,24 @@ theorem Lent.keeps {P : Nat → Prop} {slot lane : Nat} {l l' : Lane} {x : Loan 
   | some b => exact ⟨h3.1, h3.2.1, h3.2.2.1, hl.2.trans h3.2.2.2.1, k.holds _ _ (by simp) hp h3.2.2.2.2⟩
 
 theorem Lane.Has.keeps {P : Nat → Prop} {k : Nat} {l : Lane} {x : Option (Loan Work)} (h : l.Has c t k x)
-    (kp : Keeps c P t t') (hp : (l.mode = 2 ∨ l.mode = 5) → ¬ P (cellOf (k / 4) (k % 4) + if k % 4 = 0 then 1 else 0)) :
+    (kp : Keeps c P t t') (hp : 1 ≤ k / 4 → k / 4 ≤ c.slots → k % 4 < 3 → ¬ P (cellOf (k / 4) (k % 4) + if k % 4 = 0 then 1 else 0)) :
     l.Has c t' k x := by
   by_cases h2 : l.mode = 2
   · rw [has_busy h2] at h ⊢
-    obtain ⟨y, h1, h2', h3⟩ := h; exact ⟨y, h1, h2', h3.keeps kp (hp (.inl h2)) ⟨rfl, rfl⟩⟩
+    obtain ⟨y, h1, h2', h3⟩ := h; exact ⟨y, h1, h2', h3.keeps kp (hp h3.place.1 h3.place.2.1 h3.place.2.2) ⟨rfl, rfl⟩⟩
   · by_cases h5 : l.mode = 5
     · rw [has_dead h5] at h ⊢
-      obtain ⟨y, h1, h2', h3⟩ := h; exact ⟨y, h1, h2', h3.keeps kp (hp (.inr h5)) ⟨rfl, rfl⟩⟩
+      obtain ⟨y, h1, h2', h3⟩ := h; exact ⟨y, h1, h2', h3.keeps kp (hp h3.place.1 h3.place.2.1 h3.place.2.2) ⟨rfl, rfl⟩⟩
     · rw [has_none h2 h5] at h ⊢; exact h
+
+/-- Cells that no loan needs, and the command ring only when no command is open. -/
+def Spare (c : Config) (s : State) (P : Nat → Prop) : Prop :=
+  ∀ i, P i → (i = 128 → s.work ≠ 1) ∧ (256 ≤ i → i / 256 ≤ c.slots → i % 256 < 192)
 
 /-- **Nothing but fine actions happened,** in cells that no loan needs. The driver's memory is as it was, but for what
 no fact is about. -/
 theorem Good.keeps {P : Nat → Prop} (g : Good c s t time loans) (k : Keeps c P t t')
-    (hp : ∀ i, P i → i < 128) (hr : s.phase = running) : Good c s t' time loans where
+    (hp : Spare c s P) (hr : s.phase = running) : Good c s t' time loans where
   now := g.now
   kept := k.kept g.kept
   told := k.told g.told
@@ -256,11 +260,11 @@ theorem Good.keeps {P : Nat → Prop} (g : Good c s t time loans) (k : Keeps c P
   filled h := k.filled _ (g.filled h)
   small := g.small
   nowhere := g.nowhere
-  lanes i hi := (g.lanes i hi).keeps k fun _ hx => by have := hp _ hx; unfold cellOf at this; omega
+  lanes i hi := (g.lanes i hi).keeps k fun h1 h2 h3 hx => by have := (hp _ hx).2; unfold cellOf at this; split at this <;> omega
   control := g.control
   settling := g.settling
   command := ⟨g.command.1, fun h => by
     obtain ⟨cy, a, b, d, h1, h2⟩ := g.command.2 h
-    exact ⟨cy, a, b, d, h1, k.holds _ _ (by simp) (fun hx => by have := hp _ hx; omega) h2⟩⟩
+    exact ⟨cy, a, b, d, h1, k.holds _ _ (by simp) (fun hx => (hp _ hx).1 rfl h) h2⟩⟩
 
 end OdoDrive.Xhci

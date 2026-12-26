@@ -171,9 +171,9 @@ theorem Good.fails (g : Good c s t time loans) (n : Nat) : Goes c t time n loans
   obtain ⟨loans', h1, h2, h3, h4, h5, -⟩ := g.gives_up n
   exact ⟨n, loans', h1, id, h2.stops h3 _ _⟩
 
-/-- Nothing but the times changes. -/
-theorem Good.waits (g : Good c s t time loans) (rest look : Nat) :
-    Good c { s with rest, look } t time loans :=
+/-- Nothing changes but what no fact is about. -/
+theorem Good.waits (g : Good c s t time loans) (rest look batch turn lap given port status cleared serial : Nat) :
+    Good c { s with rest, look, batch, turn, lap, given, port, status, cleared, serial } t time loans :=
   { now := g.now, kept := g.kept, told := g.told, ports := g.ports, cycles := g.cycles, idle := g.idle, still := g.still
     zero := g.zero, shut := g.shut, partly := g.partly, filled := g.filled, small := g.small, nowhere := g.nowhere, lanes := g.lanes
     control := g.control, settling := g.settling, command := g.command }
