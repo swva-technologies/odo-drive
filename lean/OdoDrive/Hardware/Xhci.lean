@@ -1,0 +1,214 @@
+-- SPDX-License-Identifier: MIT
+import OdoDrive.Hardware.Bus
+
+/-!
+# What a USB host controller follows
+
+From the eXtensible Host Controller Interface specification, version 1.2 (xHCI): registers in
+chapter 5, data structures in chapter 6, scratchpad buffers in section 4.20.
+
+An xHCI controller follows the most of the three. Registers lead it to the command ring, to the table
+of events and to the array of device contexts. That array leads to pages the controller keeps
+for itself and to one context for each device. Commands lead to input contexts, those to the
+rings of the endpoints, and the rings to the data.
+
+The registers lie in blocks whose places the controller states itself. So a register has a number of
+ours here: its block's number times 65,536, plus its offset in the block.
+-/
+
+namespace OdoDrive.Xhci
+
+/-! ## Registers -/
+
+/-- Structural Parameters 1, a capability: how many devices and ports the controller can have. -/
+def structural1 : Nat := 0x0_0004
+/-- Structural Parameters 2, a capability: how many scratchpad pages the controller wants. -/
+def structural2 : Nat := 0x0_0008
+/-- Capability Parameters 1: bit 2 says that contexts have 64 bytes, not 32. -/
+def capabilities1 : Nat := 0x0_0010
+/-- USB Command: bit 0 lets the controller run, bit 1 resets it. -/
+def usbCommand : Nat := 0x1_0000
+/-- USB Status: bit 0 says that the controller stands still, bit 11 that it is not ready. -/
+def usbStatus : Nat := 0x1_0004
+/-- Page Size: bit `n` says that a page has `2 ^ (n + 12)` bytes. -/
+def pageSize : Nat := 0x1_0008
+/-- Command Ring Control, low half. Bit 0 is the cycle bit. -/
+def commandLow : Nat := 0x1_0018
+/-- Command Ring Control, high half. -/
+def commandHigh : Nat := 0x1_001c
+/-- Device Context Base Address Array Pointer, low half. -/
+def arrayLow : Nat := 0x1_0030
+/-- Device Context Base Address Array Pointer, high half. -/
+def arrayHigh : Nat := 0x1_0034
+/-- Configure: bits 0 to 7 are how many devices are allowed. -/
+def configure : Nat := 0x1_0038
+/-- How many segments an interrupter's event ring has. -/
+def segments (interrupter : Nat) : Nat := 0x2_0028 + 32 * interrupter
+/-- The address of an interrupter's table of segments, low half. -/
+def tableLow (interrupter : Nat) : Nat := 0x2_0030 + 32 * interrupter
+/-- The address of an interrupter's table of segments, high half. -/
+def tableHigh (interrupter : Nat) : Nat := 0x2_0034 + 32 * interrupter
+
+/-- A reset puts every register back to zero. -/
+def resets : Event → Bool
+  | .write 0x1_0000 v => bit v 1
+  | _ => false
+
+/-- What a register may hold. The caller hands the controller over standing still (duty C1). -/
+abbrev Register (t : Trace) := t.Register resets (· == usbCommand)
+
+/-- The controller may be running. -/
+def Runs (t : Trace) : Prop := ∃ v, Register t usbCommand v ∧ bit v 0
+
+/-- A context may have this size. -/
+def ContextSize (t : Trace) (size : Nat) : Prop :=
+  (size = 32 ∨ size = 64) ∧
+    ∀ v, .read capabilities1 v ∈ t → size = if bit v 2 then 64 else 32
+
+/-- The controller may use a scratchpad page with this number, by what it said it wants. -/
+def Scratch (t : Trace) (page : Nat) : Prop :=
+  page < 1024 ∧ ∀ v, .read structural2 v ∈ t → page < 32 * bits v 21 5 + bits v 27 5
+
+/-- A page may have this size. The controller says so in a register with one bit set. -/
+def PageSize (t : Trace) (size : Nat) : Prop :=
+  ∀ v, .read pageSize v ∈ t → ∃ n < 16, bit v n ∧ size = 2 ^ (n + 12)
+
+/-- Where a controller can be, with the address there. -/
+inductive Place where
+  /-- The array of device contexts. -/
+  | array (at_ : Nat)
+  /-- The array of scratchpad pages. -/
+  | scratchpads (at_ : Nat)
+  /-- A scratchpad page. -/
+  | page (at_ : Nat)
+  /-- The context of a device. -/
+  | device (at_ : Nat)
+  /-- The input context of a command, and the device it is for, by its slot. -/
+  | input (slot at_ : Nat)
+  /-- An interrupter's table of segments. -/
+  | table (interrupter at_ : Nat)
+  /-- A segment of an event ring, and how many events it has. -/
+  | events (at_ count : Nat)
+  /-- An entry of the command ring, for a controller that looks for this cycle bit. -/
+  | command (at_ : Nat) (cycle : Bool)
+  /-- An entry of an endpoint's ring, likewise, and the slot of the device. -/
+  | transfer (slot at_ : Nat) (cycle : Bool)
+
+/-- An address in two words of memory from here on, without its lowest `low` bits. -/
+def Points (t : Trace) (at_ low address : Nat) : Prop :=
+  ∃ a b, t.Word at_ a ∧ t.Word (at_ + 4) b ∧ address = OdoDrive.wide (a / 2 ^ low * 2 ^ low) b
+
+/-- An address in a pair of registers, likewise. -/
+def Aims (t : Trace) (first second low address : Nat) : Prop :=
+  ∃ a b, Register t first a ∧ Register t second b ∧
+    address = OdoDrive.wide (a / 2 ^ low * 2 ^ low) b
+
+/-- The entry of a ring at this address belongs to the controller, and has this last word. -/
+def Ready (t : Trace) (at_ : Nat) (cycle : Bool) (last : Nat) : Prop :=
+  t.Word (at_ + 12) last ∧ bit last 0 = cycle
+
+/-- The type of a ring's entry, from its last word. -/
+def kind (last : Nat) : Nat := bits last 10 6
+
+/-- From one entry of a ring to the next: on by 16 bytes, or where a link (type 6) leads. A
+link may turn the cycle bit over. An entry of type 0 is an error, which ends the ring. -/
+def Next (t : Trace) (at_ : Nat) (cycle : Bool) (at' : Nat) (cycle' : Bool) : Prop :=
+  ∃ last, Ready t at_ cycle last ∧ kind last ≠ 0 ∧
+    if kind last = 6 then Points t at_ 4 at' ∧ cycle' = (cycle ^^ bit last 1)
+    else at' = at_ + 16 ∧ cycle' = cycle
+
+/-- The driver loaded an event at this address and it is new: its cycle bit is not the one that was
+there when the driver last loaded or wrote it. -/
+def New (t : Trace) (at_ : Nat) (words : List Nat) : Prop :=
+  ∃ before after old rest, t = after ++ before ∧
+    (∀ e ∈ after, ∀ w, ∀ n, e ≠ .load at_ w n ∧ e ≠ .store at_ w n) ∧
+    (∃ n, before = .load at_ old n :: rest ∨ before = .store at_ old n :: rest) ∧
+    bit (words.getD 3 0) 0 ≠ bit (old.getD 3 0) 0
+
+/-- The interrupters a controller can have. -/
+def interrupters : Nat := 1024
+
+/-- What an xHCI controller follows. `hardware` adds when it is done. -/
+def walk : Hardware where
+  Place := Place
+  Begins t p := Runs t ∧ match p with
+    | .array a => Aims t arrayLow arrayHigh 6 a
+    | .command a cycle => Aims t commandLow commandHigh 6 a ∧
+        ∃ v, Register t commandLow v ∧ bit v 0 = cycle
+    | .table i a => i < interrupters ∧ (∃ n, Register t (segments i) n ∧ bits n 0 16 ≠ 0) ∧
+        Aims t (tableLow i) (tableHigh i) 6 a
+    | _ => False
+  Moves t p q := match p, q with
+    -- The first entry of the array is for the scratchpads, the others for devices.
+    | .array a, .scratchpads b => Scratch t 0 ∧ Points t a 6 b
+    | .array a, .device b => ∃ n slot, Register t configure n ∧ 1 ≤ slot ∧ slot ≤ bits n 0 8 ∧
+        Points t (a + 8 * slot) 6 b ∧ b ≠ 0
+    | .scratchpads a, .page b => ∃ n, Scratch t n ∧ Points t (a + 8 * n) 12 b
+    | .table i a, .events b count => ∃ n k size, Register t (segments i) n ∧ k < bits n 0 16 ∧
+        Points t (a + 16 * k) 6 b ∧ t.Word (a + 16 * k + 8) size ∧ count = bits size 0 16
+    | .command a c, .command b c' => Next t a c b c'
+    -- Address Device, Configure Endpoint and Evaluate Context have an input context.
+    | .command a c, .input slot b => ∃ last, Ready t a c last ∧ kind last ∈ [11, 12, 13] ∧
+        Points t a 4 b ∧ slot = bits last 24 8
+    -- Set TR Dequeue Pointer names a place in an endpoint's ring.
+    | .command a c, .transfer slot b c' => ∃ last low, Ready t a c last ∧ kind last = 16 ∧
+        Points t a 4 b ∧ t.Word a low ∧ c' = bit low 0 ∧ slot = bits last 24 8
+    -- So does each endpoint that an input context adds: the flags are in its second word.
+    | .input slot a, .transfer slot' b c' => slot' = slot ∧ ∃ size flags e low, ContextSize t size ∧ t.Word (a + 4) flags ∧
+        1 ≤ e ∧ e < 32 ∧ bit flags e ∧ Points t (a + (e + 1) * size + 8) 4 b ∧
+        t.Word (a + (e + 1) * size + 8) low ∧ c' = bit low 0
+    | .transfer slot a c, .transfer slot' b c' => slot' = slot ∧ Next t a c b c'
+    | _, _ => False
+  Touches t p s := match p with
+    | .array a => ∃ n, Register t configure n ∧ s = ⟨a, 8 * (bits n 0 8 + 1)⟩
+    | .scratchpads a => ∃ n, Scratch t n ∧ s = ⟨a + 8 * n, 8⟩
+    | .page a => ∃ size, PageSize t size ∧ s = ⟨a, size⟩
+    | .device a => ∃ size, ContextSize t size ∧ s = ⟨a, 32 * size⟩
+    | .input _ a => ∃ size, ContextSize t size ∧ s = ⟨a, 33 * size⟩
+    | .table i a => ∃ n, Register t (segments i) n ∧ s = ⟨a, 16 * bits n 0 16⟩
+    | .events a count => s = ⟨a, 16 * count⟩
+    | .command a c => s = ⟨a, 16⟩ ∨
+        -- A command of a type not listed here may name memory in a way this file does not know.
+        ∃ last, Ready t a c last ∧
+          kind last ∉ [0, 6, 9, 10, 11, 12, 13, 14, 15, 16, 17, 23]
+    | .transfer _ a c => s = ⟨a, 16⟩ ∨ ∃ last, Ready t a c last ∧
+        -- Normal and Data Stage name a buffer, unless bit 6 says that the data are in the entry.
+        (kind last ∈ [1, 3] ∧ ¬ bit last 6 ∧
+            ∃ b size, Points t a 0 b ∧ t.Word (a + 8) size ∧ s = ⟨b, bits size 0 17⟩ ∨
+          kind last = 2 ∧ ¬ bit last 6 ∨ kind last ∉ [0, 1, 2, 3, 4, 6, 8])
+  Writes p := match p with
+    | .page _ | .device _ | .events _ _ => True
+    | _ => False
+  Owner p := match p with
+    | .command a _ | .transfer _ a _ => some (a, 3)
+    | _ => none
+  Done _ _ _ := False
+
+/-- An xHCI controller. -/
+def hardware : Hardware where
+  Place := Place
+  Begins := walk.Begins
+  Moves := walk.Moves
+  Touches := walk.Touches
+  Writes := walk.Writes
+  Owner := walk.Owner
+  Done e t s :=
+    (∃ at_ words entry, e = .load at_ words 3 ∧ New t at_ words ∧
+      entry = OdoDrive.wide (words.getD 0 0) (words.getD 1 0) ∧
+      -- A Transfer Event (type 32) names the entry whose buffer holds this range. Bit 2 would say
+      -- that it names none, and the codes left out that the entry is not finished.
+      ((kind (words.getD 3 0) = 32 ∧ ¬ bit (words.getD 3 0) 2 ∧
+          bits (words.getD 2 0) 24 8 ∉ [14, 15, 26, 27, 28] ∧
+          ∃ low high size, t.Wrote entry low ∧ t.Wrote (entry + 4) high ∧
+            t.Wrote (entry + 8) size ∧ s.Within ⟨OdoDrive.wide low high, bits size 0 17⟩) ∨
+        -- A Command Completion Event (type 33) says that Disable Slot (type 10) succeeded, and only
+        -- the rings of that slot lead to this range.
+        (kind (words.getD 3 0) = 33 ∧ bits (words.getD 2 0) 24 8 = 1 ∧
+          ∃ last, t.Wrote (entry + 12) last ∧ kind last = 10 ∧
+            ∀ slot a c last' b size, walk.Follows t (.transfer slot a c) →
+              Ready t a c last' → kind last' ∈ [1, 3] → Points t a 0 b → t.Word (a + 8) size →
+              ¬ s.Apart ⟨b, bits size 0 17⟩ → slot = bits last 24 8))) ∨
+    -- Or the controller stands still, and was told to and not told otherwise since.
+    ∃ v, e = .read usbStatus v ∧ bit v 0 ∧ ¬ Runs t
+
+end OdoDrive.Xhci

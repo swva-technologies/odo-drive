@@ -1,0 +1,157 @@
+-- SPDX-License-Identifier: MIT
+
+/-!
+# What passes between a driver and its device
+
+A driver and its device share two things: the device's registers and some main memory. This
+file has the words for both, and one general answer to the question "what can the device touch?".
+
+**A trace** is everything the driver did, newest first, with every answer it got. It holds no
+event for what the device writes to memory by itself, because the driver knows that only when it
+loads it.
+
+**A device follows addresses.** It starts from some that it finds in registers, and finds others in
+memory. `Hardware` says how one kind of controller does this, as its standard describes it, and
+`Hardware.Follows` is everywhere it can come to. These definitions err on the side of the device:
+
+* It may be anywhere that it could ever have come to, also if it has long finished there.
+* What the driver never wrote may hold anything, so a pointer the driver forgot to set
+  points everywhere.
+
+**One thing is assumed here** (A2 in `docs/THREAT_MODEL.md`): a device follows what the driver wrote.
+A controller that wrote an address into its own descriptor and then followed it could as well
+have used that address at once, and no driver can prevent that.
+-/
+
+namespace OdoDrive
+
+/-- A range: where it starts and how long it is. -/
+structure Span where
+  /-- Its first position. -/
+  start : Nat
+  /-- How many positions it has. -/
+  length : Nat
+  deriving DecidableEq, Repr
+
+/-- The range holds this position. -/
+def Span.Holds (s : Span) (p : Nat) : Prop := s.start ≤ p ∧ p < s.start + s.length
+
+/-- Every position of the first range is in the second. A range that touches nothing is inside
+any other. -/
+def Span.Within (s t : Span) : Prop :=
+  s.length = 0 ∨ t.start ≤ s.start ∧ s.start + s.length ≤ t.start + t.length
+
+/-- Two ranges share no position. -/
+def Span.Apart (s t : Span) : Prop :=
+  s.length = 0 ∨ t.length = 0 ∨ s.start + s.length ≤ t.start ∨ t.start + t.length ≤ s.start
+
+instance (s t : Span) : Decidable (s.Within t) := inferInstanceAs (Decidable (_ ∨ _))
+instance (s t : Span) : Decidable (s.Apart t) := inferInstanceAs (Decidable (_ ∨ _))
+
+/-- The memory that a driver is given for its device. All addresses here are bus addresses: the
+ones the device uses. They need not be the processor's. -/
+structure Grant where
+  /-- For what the device follows: descriptors, rings, contexts. Only the driver writes here. -/
+  rings : Span
+  /-- For data. A buffer lies in one of these whole. -/
+  buffers : List Span
+
+/-- The range lies in the memory the driver was given. -/
+def Grant.Covers (g : Grant) (s : Span) : Prop := s.Within g.rings ∨ ∃ b ∈ g.buffers, s.Within b
+
+instance (g : Grant) (s : Span) : Decidable (g.Covers s) := inferInstanceAs (Decidable (_ ∨ _))
+
+/-- One thing that happened. -/
+inductive Event where
+  /-- The driver wrote this value to a register of the controller. -/
+  | write (register value : Nat)
+  /-- The driver read a register, once, and got this value. -/
+  | read (register value : Nat)
+  /-- The driver wrote a descriptor to shared memory: 32-bit words from this address on, the word
+  with the number `last` after all others. -/
+  | store (address : Nat) (words : List Nat) (last : Nat)
+  /-- The driver read a descriptor, each word once, the word with the number `first` before all
+  others, and got these. -/
+  | load (address : Nat) (words : List Nat) (first : Nat)
+  /-- The driver wrote to a register of the board, which is none of the controller's. -/
+  | board (register value : Nat)
+  deriving DecidableEq, Repr
+
+/-- Everything that happened so far, the newest first. -/
+abbrev Trace := List Event
+
+/-- The register may hold this value: the one last written, if any was. `reset` says which events
+put every register back to zero, and `idle` which registers are known to hold zero at the start. -/
+def Trace.Register (reset : Event → Bool) (idle : Nat → Bool) :
+    Trace → (register value : Nat) → Prop
+  | [], r, v => idle r = true → v = 0
+  | e :: t, r, v =>
+    if reset e then v = 0
+    else match e with
+      | .write r' v' => if r' = r then v = v' else Register reset idle t r v
+      | _ => Register reset idle t r v
+
+/-- The 32-bit word of shared memory at this address may hold this value: the one the driver last
+wrote there, if it ever wrote one. -/
+def Trace.Word : Trace → (address value : Nat) → Prop
+  | [], _, _ => True
+  | .store a words _ :: t, x, v =>
+    if a ≤ x ∧ x < a + 4 * words.length ∧ (x - a) % 4 = 0 then words[(x - a) / 4]? = some v
+    else Trace.Word t x v
+  | _ :: t, x, v => Trace.Word t x v
+
+/-- The driver did write this word at this address, and nothing else there since. -/
+def Trace.Wrote : Trace → (address value : Nat) → Prop
+  | [], _, _ => False
+  | .store a words _ :: t, x, v =>
+    if a ≤ x ∧ x < a + 4 * words.length ∧ (x - a) % 4 = 0 then words[(x - a) / 4]? = some v
+    else Trace.Wrote t x v
+  | _ :: t, x, v => Trace.Wrote t x v
+
+/-- Whether bit `n` of a value is set. -/
+abbrev bit (value n : Nat) : Bool := value.testBit n
+
+/-- The `count` bits of a value from bit `low` on, as a number. -/
+def bits (value low count : Nat) : Nat := value / 2 ^ low % 2 ^ count
+
+/-- A 64-bit number from its two halves. -/
+def wide (low high : Nat) : Nat := low + 2 ^ 32 * high
+
+/-- How one kind of controller finds its way through memory, from its standard. -/
+structure Hardware where
+  /-- Where the controller can be: an address, and what it takes the memory there for. -/
+  Place : Type
+  /-- It may begin here, now. -/
+  Begins : Trace → Place → Prop
+  /-- From the first place it may go on to the second. -/
+  Moves : Trace → Place → Place → Prop
+  /-- While it is at a place it may read or write this range. -/
+  Touches : Trace → Place → Span → Prop
+  /-- Whether it may write to the memory at this place, and not only read it. What it does with
+  the buffers that a place names does not count here. -/
+  Writes : Place → Prop
+  /-- Where a descriptor at this place changes hands: its address, and the number of the word that
+  says whose it is. None if the controller takes what is there without such a word. -/
+  Owner : Place → Option (Nat × Nat)
+  /-- This event, after this trace, shows that the controller is done with a buffer: it says
+  that it finished the work, or that it has stopped. -/
+  Done : Event → Trace → Span → Prop
+
+/-- Everywhere the controller can have come to. -/
+inductive Hardware.Follows (h : Hardware) : Trace → h.Place → Prop where
+  /-- Where it begins. -/
+  | begins {t : Trace} {p : h.Place} : h.Begins t p → h.Follows t p
+  /-- Where it goes from there. -/
+  | moves {t : Trace} {p q : h.Place} : h.Follows t p → h.Moves t p q → h.Follows t q
+  /-- It is not known to have left, whatever happened since. -/
+  | stays {t : Trace} {p : h.Place} (e : Event) : h.Follows t p → h.Follows (e :: t) p
+
+/-- The controller may read or write this range. -/
+def Hardware.MayTouch (h : Hardware) (t : Trace) (s : Span) : Prop :=
+  ∃ p, h.Follows t p ∧ h.Touches t p s
+
+/-- Whatever the controller may touch is in the memory the driver was given for it. -/
+def Hardware.Confined (h : Hardware) (g : Grant) (t : Trace) : Prop :=
+  ∀ s, h.MayTouch t s → g.Covers s
+
+end OdoDrive

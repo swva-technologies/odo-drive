@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT
+#
+# Pinned Rust toolchain. An exact stable release.
+[toolchain]
+channel = "1.94.1"
+components = ["rustfmt", "clippy"]
+# Where the cores and drivers will run.
+targets = ["aarch64-unknown-none-softfloat"]
+profile = "minimal"

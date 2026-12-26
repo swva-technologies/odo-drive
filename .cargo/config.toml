@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: MIT
+# `cargo xtask <cmd>` runs the in-repo build driver.
+[alias]
+xtask = "run --package xtask --"

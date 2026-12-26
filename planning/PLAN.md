@@ -1,0 +1,166 @@
+<!-- SPDX-License-Identifier: MIT -->
+# Plan
+
+The order of work for version 0.1.0 and after. Steps run in order, and each starts when the one before is
+merged. The numbers are the order.
+
+**Status: step 1 is under review. No promise is proved, and there is no driver.**
+
+| Step | Result | Status |
+|---|---|---|
+| 1 | Rules, threat model, plan and theorem statements | under review |
+| 2 | The shared part: memory, the general theorem, register access, gates | next |
+| 3 | SD card on SDHCI, the pilot. It is measured, and the maintainer decides how to go on | |
+| 4 | USB on xHCI: hubs, keyboards and mice | |
+| 5 | Ethernet on the Cadence GEM family | |
+
+## The three layers
+
+| Layer | What it is here |
+|---|---|
+| Device class | what a caller asks for: blocks of a card, acts of a keyboard or mouse, frames. `odo-drive-sd`, `odo-drive-usb`, `odo-drive-net` |
+| Controller | SDHCI, xHCI, GEM. Proved for every configuration that `Valid` accepts. A core reads what the controller says of itself and makes the configuration, or refuses with a reason |
+| Board part | clocks, resets, the link chip and known faults, as data that a core turns into writes of the board's own registers. These have a type of their own and never carry an address for the device |
+
+A layer is a module until a second controller needs it to be a crate.
+
+## What every core owes
+
+Its specification, its code and its proof are three files, in `Spec/`, `Core/` and `Refinement/`. It gives
+the same answer as the specification, reaches only its own memory, always stops, and goes round its loops
+at most as often as its configuration allows (`Core.Promise`). It comes with answers of the specification
+that are replayed on the host and under QEMU, with an instruction count.
+
+## Step 1: rules, threat model, plan and statements
+
+| Row | Work |
+|---|---|
+| 1.1 | What each controller follows in memory: `lean/OdoDrive/Hardware/` |
+| 1.2 | Every promise: `lean/OdoDrive/Promises.lean`, with checks of the definitions |
+| 1.3 | The audit of axioms, imports and layers, and the text checks, each with a planted fault |
+| 1.4 | The documents |
+
+## Step 2: the shared part
+
+| Row | Work | Needs |
+|---|---|---|
+| 2.1 | The core's own memory, with a load and store that take a proof of their place, and the one loop function that counts rounds | |
+| 2.2 | The general theorem: a driver that writes only addresses checked against its grant, and that keeps the rules of its controller, is `Confined`. Proved for any `Hardware`, so that each driver only shows the rules | 2.1 |
+| 2.3 | The list of actions as words in memory, with proof that the reader and the writer agree | 2.1 |
+| 2.4 | `odo-drive-core`: registers, shared memory, barriers and cache operations behind one small interface, and the loop that carries out actions. The board's registers have a type of their own | 2.3 |
+| 2.5 | The build that links each core by itself and refuses any other symbol | 2.1 |
+| 2.6 | The gate on where `unsafe` stands, from the compiler's own output. Two calls into cores could hide in one file, so the gate counts too | 2.4 |
+| 2.7 | The bare-metal test program, and memory that changes at each read. A planted double read must be caught by it | 2.4, 2.5 |
+| 2.8 | The audit learns to compare a promise with its proof | 2.2 |
+
+The step is done when a core of the shared part, 2.3, runs under QEMU by way of all of this.
+
+## Step 3: SD card
+
+| Row | Work | Needs |
+|---|---|---|
+| 3.1 | The core that judges the controller | |
+| 3.2 | The readers of the card's registers: size and speed | |
+| 3.3 | The driver as a specification, with proof of `Driver.Promise` and `Sdhci.Card.Promise` | 3.1, 3.2 |
+| 3.4 | Its core and proof | 3.3 |
+| 3.5 | `odo-drive-sd`, with the board parts of the Raspberry Pi 5 and of the second machine | 3.4 |
+| 3.6 | Tests: read, write, flush and capacity on both machines, hostile cards and controllers, a card pulled out | 3.5 |
+| 3.7 | Measurements, below. **The maintainer decides before step 4** | 3.6 |
+| 3.8 | `docs/BOARD_TEST.md`: the test on a real Raspberry Pi 5, which the maintainer runs, and `docs/ADDING_A_BOARD.md`, shown on the second machine | 3.5 |
+
+It runs at 3.3 volts, up to 50 MHz and four wires, which the bus limits to 25 MB/s (decision D19). The
+modes at 1.8 volts are a step of their own, after the pilot is measured. They need a real board, because
+QEMU's cards do not offer them.
+
+## Step 4: USB
+
+| Row | Work | Needs |
+|---|---|---|
+| 4.1 | A correct start and transfer, step by step, keep `Confined`, as `Examples.lean` already shows for the other two | |
+| 4.2 | The core that judges the controller | |
+| 4.3 | Rings, contexts and commands, with proof of `Driver.Promise` for `Xhci.Host` | 4.1, 4.2 |
+| 4.4 | The readers of descriptors and reports, with proof of their promises | |
+| 4.5 | Hubs and devices, with proof of `Usb.Machine.Promise` | 4.3, 4.4 |
+| 4.6 | `odo-drive-usb`, and the board part for the DWC3 around the controller | 4.5 |
+| 4.7 | Tests on both machines: keyboard, mouse, hub, plugging in and out, and hostile devices | 4.6 |
+| 4.8 | Measurements, and the board test | 4.7 |
+
+Only hubs, and keyboards and mice of the boot protocol. A keyboard and a mouse in one device count as two.
+
+## Step 5: Ethernet
+
+| Row | Work | Needs |
+|---|---|---|
+| 5.1 | Read the chapter on Ethernet of RP1's data sheet, and on the board how many queues the controller has and how it says that receiving has stopped. If `Gem.hardware` is wrong, the maintainer hears it first | |
+| 5.2 | The core that judges the controller | 5.1 |
+| 5.3 | Rings, frames and the link, with proof of `Driver.Promise`, `Gem.Port.Promise` and `Ethernet.Frame.Promise` | 5.2 |
+| 5.4 | `odo-drive-net`, with the board part for the link chip and the clock | 5.3 |
+| 5.5 | Tests on both machines: frames both ways, the link going down and up, hostile lengths and rings | 5.4 |
+| 5.6 | Measurements, and the board test | 5.5 |
+
+No offloads. Another Ethernet controller would keep the small interface to the caller. It is not built.
+
+## Machines for the tests
+
+Each driver has two. All exist, so nothing has to be left out of the brief. QEMU's version for the machines
+marked "started" was 8.2.2, and their controllers' registers were read there on 26 December 2026.
+
+| Driver | First machine | Second machine | Seen |
+|---|---|---|---|
+| SD card | `raspi5b` of `swva-technologies/rpi5_machine` | `xlnx-versal-virt`, SDHCI version 3 with ADMA2 and long addresses | the first in its source only, the second started |
+| USB | `virt` with `qemu-xhci` on PCI | `xlnx-versal-virt`, an xHCI inside a DWC3 as in RP1 | both started |
+| Ethernet | `xlnx-versal-virt`, GEM with two queues and long addresses | `xlnx-zcu102`, another revision of it, on Cortex-A53 | both started |
+
+Cards on `virt` with `sdhci-pci` add a controller that has short addresses only.
+
+**How far the two really differ.** Each pair shares one device model in QEMU. So two machines show that no
+board got into the driver. They do not show that it works on other silicon. The other differences found:
+
+| Model | Differs from hardware in |
+|---|---|
+| all | the caches always agree with the devices, so a missing cache operation or barrier does not show. A test counts them instead |
+| all | a device answers at once, so races are rare. The hostile devices bring them |
+| SDHCI | cards never offer 1.8 volts, the clock does nothing, and the Raspberry Pi's own registers are missing or do little |
+| xHCI in Versal | only 2 device slots. A hub with a keyboard fits, a mouse beside them does not, so that test runs on `virt` |
+| DWC3 | its own registers mostly just hold what was written |
+| GEM | the link chip is simple, and there is no delay between a clock change and its effect |
+| all | RP1 does not exist in QEMU, nor the PCIe bridge before it. `rpi5_machine` plans it |
+
+**Hostile devices** come from a generator with a fixed seed, in the test program. It stands in for registers
+and shared memory and answers with any value at any time: descriptors that lie about their length,
+completions of nothing, twice or too late, words that change between two reads, silence, and a device that
+goes away at each step. After every action the test checks the memory that the controller could touch.
+
+## Measurements
+
+Instructions under QEMU for each call of a core and each request, beside a direct Rust version. Counts are
+never called a time. Time, speed and processor load come only from the board, by its test procedure.
+
+After the SD card, the maintainer gets: these counts, the size of the code, the number of lines of proof,
+what was harder than planned, and a recommendation for USB.
+
+## Handing back to Odo
+
+At the end of steps 3, 4 and 5, `docs/HANDOVER.md` lists:
+
+- one commit to pin;
+- the crates and the Lean libraries, by name;
+- the exact names of the theorems to import. Odo's rows VM16.5 and VM17.4 expect
+  `transferAddresses_in_driverRegion`, so each driver gives its main theorem that name in its own namespace;
+- what the caller must do, from `docs/CALLER.md`;
+- the controllers and boards that work, and how each was tested;
+- the measurements;
+- everything that is trusted or not proved, with every piece of Rust that touches registers or shared memory.
+
+What Odo has to bring: memory for devices with its bus addresses, uncached or with cache operations
+(its need X18, see `docs/CALLER.md`), interrupts, and time. Odo's rows on the desktop and the needs X18 to X20 were read
+in Odo's pull request #43, at commit `4531bc9`. They were not yet on its `main`.
+
+## Open questions
+
+| Question | Closes in |
+|---|---|
+| Whether a core that lists actions is fast enough | 3.7 |
+| How the driver learns that a GEM stopped receiving | 5.1 |
+| How many queues RP1's GEM has | 5.1 |
+| Where the step for the SD card's 1.8 volt modes stands in the order | 3.7 |

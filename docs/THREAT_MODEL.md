@@ -1,0 +1,72 @@
+<!-- SPDX-License-Identifier: MIT -->
+# Threat model
+
+Nothing is built yet. This says what the drivers will protect, from whom, and where the proofs stop.
+
+## What is protected
+
+**All memory outside the part that a driver was given for its device.** The devices read and write main
+memory by themselves. On a board without a hardware guard for them (an SMMU), a wrong address given to a
+device can overwrite any program, the kernel included. The Raspberry Pi 5 is such a board.
+
+Next, the driver's own state, and the caller: no input may make a driver panic, run for ever, or answer
+for a request that was not made.
+
+## Attackers
+
+| Attacker | Controls | Wants | Answer |
+|---|---|---|---|
+| A USB device | every descriptor, report and answer; its silence; when it is plugged in and out | memory; another device's keys; a driver that hangs | proved readers, limits on time and on devices per port. It costs itself and what is plugged into it |
+| An SD card | its registers, its data, its silence | requests outside the card, a request that never ends | a proved reader of its size; every request has a limit |
+| Whoever sends frames | every byte and length on the wire | a frame longer than its buffer | a proved check of the length that the controller reports |
+| Shared memory that changes | every word, at any time | a check of one value and the use of another | each word is read once, copied, and then checked. Tests plant a double read |
+| A controller that reports nonsense | every register and every completion | memory; confusion between requests | the proofs take any value as an answer. A completion counts only for an open request, once |
+
+**The controller itself** is trusted for one thing: which memory it touches (A1 to A3 below). Hardware
+that writes where it was not told to cannot be stopped by any driver.
+
+## What is assumed
+
+Each is a named assumption and a part of the statements' meaning. None is an axiom in Lean.
+
+| | Assumption | What would show it false |
+|---|---|---|
+| A1 | The controller touches only what `lean/OdoDrive/Hardware/` says for its kind, in the sizes that its own registers state | a controller that follows a pointer the file does not name |
+| A2 | It follows addresses as the driver wrote them. It does not follow one that it wrote into shared memory itself | the same |
+| A3 | When it says that it finished with a buffer or has stopped, it no longer touches that memory. A write that was on its way has arrived before the word that reports it | a late write, for which `docs/BOARD_TEST.md` will have a test (step 3) |
+| A4 | A board's own registers do not change what the controller follows | a board part that writes such a register |
+| A5 | The Rust part carries out each action as `Action` in `Promises.lean` describes it: in order, words of a descriptor whole and in the stated order, with the barriers and cache operations that the configuration asks for | a test on a machine that does not snoop. QEMU has none |
+| A6 | A bus address in the grant leads to the memory that the caller means, and to nothing else | the caller, or the firmware that set up the bridge |
+| A7 | Lean's kernel and its three standard axioms, its compiler to C, the C compiler, the linker and Rust | |
+
+A3 has one weak point known now. The Cadence GEM has a bit that says whether sending goes on, and this
+project has found none for receiving. `Gem.hardware` takes a switch that reads back as off
+for the end of receiving. Step 5 has to test this on the board.
+
+## Two promises are a little less than the brief asked
+
+- **"A device that lies, stalls or is unplugged costs only itself."** A hub costs what is plugged into
+  it, too. So the promise is about the device and everything behind it (`Usb.Machine.Promise`). A device
+  that is slow to set up also delays others, for a limited time. And a hub that claims many devices would
+  use up the controller's slots, so each port has a fixed share of them.
+- **"No error leaves a request open for ever"** and **"a buffer is never handed back while the device may
+  still write it"** conflict when a controller never says that it stopped. So the answer and the buffers
+  are separate news: the request fails in time, and its buffers stay lent until the controller stops.
+  They may be lost until the board cuts its power.
+
+## What is not covered
+
+- **Whether data are right.** A card can return other data than were written, a keyboard can type by itself,
+  and the network can send anything. A caller that needs more has to encrypt or authenticate.
+- **Whether a completed read wrote anything.** A controller can report more bytes than it wrote. What
+  shows through is what the buffer held before. The caller clears a buffer that held a secret.
+- **Whether real devices work.** The proofs allow a driver that refuses everything. Tests show the rest.
+- **Rust that is taken over.** An attacker who runs code in the driver's program can write registers
+  directly. Odo's plan names this in its desktop plan, section 4.
+- **Time and side channels.** Work is counted, and does not take the same time for every input.
+- **Availability.** A device can always make its own requests fail.
+
+## What is trusted or unproved
+
+The assumptions above; that the files in `Hardware/` and the specifications say what the standards mean;
+and all Rust. Each step lists its Rust that touches registers or shared memory in the hand-back.

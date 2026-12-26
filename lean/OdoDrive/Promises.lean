@@ -1,0 +1,824 @@
+-- SPDX-License-Identifier: MIT
+import OdoDrive.Hardware.Sdhci
+import OdoDrive.Hardware.Xhci
+import OdoDrive.Hardware.Gem
+
+/-!
+# What odo-drive promises
+
+Every theorem this project exists to prove, as a statement a reader can check without reading a
+proof. **None is proved yet.** Each `structure … : Prop` whose name ends in `Promise` is a list of
+promises, and each of its fields is one. The step of `planning/PLAN.md` that builds a driver
+proves its lists.
+
+**How to read it.** A driver may not exist yet, so its functions are parameters. Everything else is
+defined in full, here or in `OdoDrive/Hardware/`, which says what each controller follows in memory.
+
+**No board appears here.** Each promise is for every configuration that the controller's `Valid`
+accepts.
+
+**Rules for changing it.** A statement changes only in a pull request that says so. One that turns
+out false or too strong is reported to the maintainer, never weakened quietly. What the promises
+are worth, and where they stop, is in `docs/THREAT_MODEL.md`.
+
+**What these lists leave out.** A driver that refused every request would keep most of them. What
+it should answer is its specification's to say, and `Core.Promise.equal` ties the running code to
+that. That real cards, devices and networks then work is shown by tests, not proved.
+-/
+
+namespace OdoDrive
+
+/-! ## 1. Every core
+
+Two more facts are not fields, because no core that compiles can break them. A core reaches its own
+memory only through a load and a store that take a proof that the place is inside. And Lean
+accepts only functions that stop.
+-/
+
+/-- A core beside its specification. -/
+structure Core (Config Input Answer : Type) where
+  /-- What the core should answer. -/
+  specification : Config → Input → Answer
+  /-- What the code that is linked answers. -/
+  running : Config → Input → Answer
+  /-- How many times its loops go round. Every loop of a core is one shared function that counts its
+  own rounds, so this is not a separate estimate. -/
+  rounds : Config → Input → Nat
+  /-- The most rounds allowed. It is not given the input, so nothing that a device, a card or a
+  network says can raise it. -/
+  budget : Config → Nat
+
+/-- What every core promises. -/
+structure Core.Promise {Config Input Answer : Type} (core : Core Config Input Answer) : Prop where
+  /-- The code that runs answers exactly what the specification says. -/
+  equal : ∀ config input, core.running config input = core.specification config input
+  /-- One call does a limited amount of work, whatever the input holds. -/
+  bounded : ∀ config input, core.rounds config input ≤ core.budget config
+
+/-! ## 2. The memory a driver is given -/
+
+/-- How the processor and the device see the same memory. -/
+inductive Sharing where
+  /-- Each sees what the other wrote: the device snoops the caches, or the memory is not cached. -/
+  | same
+  /-- The processor caches it in lines of this many bytes, and the device does not look there. The
+  driver asks for lines to be written back or dropped. -/
+  | lines (size : Nat)
+  deriving DecidableEq, Repr
+
+/-- The memory of one device. -/
+structure Memory where
+  /-- Which it is. -/
+  grant : Grant
+  /-- How many bits an address may have that this device is given. -/
+  addressBits : Nat
+  /-- How the rings are shared. -/
+  rings : Sharing
+  /-- How the buffers are shared. -/
+  buffers : Sharing
+
+/-- A range of whole lines, if there are lines. -/
+def Sharing.Whole (sharing : Sharing) (s : Span) : Prop :=
+  match sharing with
+  | .same => True
+  | .lines n => 4 ≤ n ∧ s.start % n = 0 ∧ s.length % n = 0
+
+/-- What every device's memory has to be. -/
+structure Memory.Valid (m : Memory) : Prop where
+  /-- Addresses have 32 bits or more. -/
+  bits : 32 ≤ m.addressBits ∧ m.addressBits ≤ 64
+  /-- The device can address all of it. -/
+  reached : ∀ s ∈ m.grant.rings :: m.grant.buffers, s.start + s.length ≤ 2 ^ m.addressBits
+  /-- No two parts share a byte. -/
+  apart : (m.grant.rings :: m.grant.buffers).Pairwise Span.Apart
+  /-- No two parts share a cache line that needs care. -/
+  whole : m.rings.Whole m.grant.rings ∧ ∀ b ∈ m.grant.buffers, m.buffers.Whole b
+
+/-! ## 3. Every driver
+
+A driver is one machine for the caller. The caller tells it something: a request, the time, or what a
+register or a descriptor held. It answers with a list of actions, which the Rust part does in
+order, and with news for the caller. So every register write and every descriptor comes out of a
+core, and Rust adds none.
+-/
+
+/-- What a driver asks the Rust part to do. -/
+inductive Action where
+  /-- Write a register of the controller. -/
+  | write (register value : Nat)
+  /-- Read a register of the controller, once, and tell the driver. -/
+  | read (register : Nat)
+  /-- Write a descriptor so that the device sees all other words before the word `last`. -/
+  | store (address : Nat) (words : List Nat) (last : Nat)
+  /-- Read a descriptor of this many words, each once, the word `first` before all others, and tell
+  the driver. -/
+  | load (address count first : Nat)
+  /-- Write a register of the board, as the board part says. -/
+  | board (register value : Nat)
+  /-- Make what the processor wrote to this buffer visible to the device. -/
+  | clean (buffer : Span)
+  /-- Make what the device wrote to this buffer visible to the processor. -/
+  | refresh (buffer : Span)
+
+/-- What an action adds to the trace. What was read is added when the answer comes. -/
+def Action.event : Action → Option Event
+  | .write r v => some (.write r v)
+  | .store a ws last => some (.store a ws last)
+  | .board r v => some (.board r v)
+  | _ => none
+
+/-- What a driver is told. Any value can come at any time, also one it did not ask for. -/
+inductive Input (Request : Type) where
+  /-- The caller wants something done. -/
+  | submit (request : Request)
+  /-- This register held this value. -/
+  | register (register value : Nat)
+  /-- This descriptor held these words, read from this one on. -/
+  | words (address : Nat) (words : List Nat) (first : Nat)
+  /-- It is now this late. -/
+  | time (now : Nat)
+
+/-- What an input adds to the trace. -/
+def Input.events {Request : Type} : Input Request → Trace
+  | .register r v => [.read r v]
+  | .words a ws first => [.load a ws first]
+  | _ => []
+
+/-- News for the caller. An answer and the buffers can come apart: a controller that never says that
+it has stopped may still write, so the request fails and its buffers stay lent. -/
+inductive News (Request : Type) where
+  /-- The request was taken and has this ticket. -/
+  | accepted (ticket : Nat) (request : Request)
+  /-- The request was not taken. -/
+  | refused (request : Request)
+  /-- The request is over. It moved this many bytes, or it failed. -/
+  | finished (ticket : Nat) (moved : Option Nat)
+  /-- The request's buffers are the caller's again. -/
+  | returned (ticket : Nat)
+
+/-- A driver. -/
+structure Driver where
+  /-- The controller it drives. -/
+  hardware : Hardware
+  /-- What it is told at the start. -/
+  Config : Type
+  /-- The configurations it accepts. -/
+  Valid : Config → Prop
+  /-- The registers in which the controller describes itself. They were read before the start. -/
+  capabilities : List Nat
+  /-- What they held agrees with the configuration. -/
+  Agrees : Config → (Nat → Nat) → Prop
+  /-- The memory in a configuration. -/
+  memory : Config → Memory
+  /-- What the caller can ask for. -/
+  Request : Type
+  /-- The buffers of a request. -/
+  buffers : Request → List Span
+  /-- How long a request may take, if there is a limit. -/
+  limit : Config → Request → Option Nat
+  /-- What it remembers, in memory that no device can reach. -/
+  State : Type
+  /-- How it starts. -/
+  start : Config → State
+  /-- One call. -/
+  step : Config → State → Input Request → State × List Action × List (News Request)
+
+/-- One piece of news, with what had happened by then. -/
+structure Said (Request : Type) where
+  /-- The trace at that time, with what the driver had just been told. -/
+  trace : Trace
+  /-- The time. -/
+  time : Nat
+  /-- The news. -/
+  news : News Request
+
+/-- All that happened to a driver. -/
+structure History (d : Driver) where
+  /-- What it remembers. -/
+  state : d.State
+  /-- What happened between it and the device. -/
+  trace : Trace
+  /-- The latest time it was told. -/
+  time : Nat
+  /-- All news so far, the newest first. -/
+  said : List (Said d.Request)
+
+/-- One more call. -/
+def History.next {d : Driver} (c : d.Config) (h : History d) (i : Input d.Request) : History d :=
+  let trace := i.events ++ h.trace
+  let time := match i with
+    | .time now => max now h.time
+    | _ => h.time
+  let (state, actions, news) := d.step c h.state i
+  { state, time
+    trace := (actions.filterMap Action.event).reverse ++ trace
+    said := (news.map fun n => ⟨trace, time, n⟩).reverse ++ h.said }
+
+/-- Everything that can happen to a driver, whatever it is told and in whatever order. -/
+inductive Driver.Happens (d : Driver) (c : d.Config) : History d → Prop where
+  /-- Only the registers in which the controller describes itself were read. -/
+  | start (registers : Nat → Nat) : d.Agrees c registers →
+      d.Happens c ⟨d.start c, d.capabilities.map fun r => .read r (registers r), 0, []⟩
+  /-- One more call. -/
+  | next {h : History d} (i : Input d.Request) : d.Happens c h → d.Happens c (h.next c i)
+
+/-- A request was taken, and when. -/
+def History.Accepted {d : Driver} (h : History d) (ticket : Nat) (q : d.Request) (at_ : Trace)
+    (time : Nat) : Prop := ⟨at_, time, .accepted ticket q⟩ ∈ h.said
+
+/-- The tickets that were given out. -/
+def History.accepted {d : Driver} (h : History d) : List Nat :=
+  h.said.filterMap fun s => match s.news with | .accepted k _ => some k | _ => none
+
+/-- The tickets whose requests are over. -/
+def History.finished {d : Driver} (h : History d) : List Nat :=
+  h.said.filterMap fun s => match s.news with | .finished k _ => some k | _ => none
+
+/-- The tickets whose buffers are the caller's again. -/
+def History.returned {d : Driver} (h : History d) : List Nat :=
+  h.said.filterMap fun s => match s.news with | .returned k => some k | _ => none
+
+/-- Between two moments the controller showed that it was done with this range, and the driver has
+told it nothing since. -/
+def Hardware.Released (h : Hardware) (from_ to : Trace) (s : Span) : Prop :=
+  ∃ later e t, to = later ++ e :: t ∧ from_ <:+ t ∧ h.Done e t s ∧
+    ∀ x ∈ later, ∀ r v a words last, x ≠ .write r v ∧ x ≠ .store a words last
+
+/-- What every driver promises, for every configuration it accepts and everything that can happen,
+lies of the device, the cable, the card and the network included. -/
+structure Driver.Promise (d : Driver) : Prop where
+  /-- **The main theorem.** At every moment, after each single action, all memory that the
+  controller may touch is memory that the driver was given for it. -/
+  confined : ∀ c h, d.Valid c → d.Happens c h →
+    ∀ t, t <:+ h.trace → d.hardware.Confined (d.memory c).grant t
+  /-- The driver itself writes descriptors only where they belong. -/
+  stores_inside : ∀ c h, d.Valid c → d.Happens c h → ∀ a words last,
+    .store a words last ∈ h.trace → Span.Within ⟨a, 4 * words.length⟩ (d.memory c).grant.rings
+  /-- A descriptor that changes hands is written alone, and the word that hands it over comes last.
+  So the device never finds half of one. -/
+  handed_last : ∀ c h, d.Valid c → d.Happens c h → ∀ a words last,
+    .store a words last ∈ h.trace → ∀ p entry word, d.hardware.Follows h.trace p →
+      d.hardware.Owner p = some (entry, word) → ¬ Span.Apart ⟨a, 4 * words.length⟩ ⟨entry, 4⟩ →
+      a = entry ∧ last = word
+  /-- Where lines of the cache need care, writing one back never undoes what the device wrote. A
+  descriptor's lines hold nothing the device writes, or nothing else. -/
+  lines_apart : ∀ c h n, d.Valid c → d.Happens c h → (d.memory c).rings = .lines n →
+    ∀ a words last, .store a words last ∈ h.trace → ∀ p s, d.hardware.Follows h.trace p →
+      d.hardware.Writes p → d.hardware.Touches h.trace p s →
+      let lines : Span := ⟨a / n * n, (a + 4 * words.length + n - 1) / n * n - a / n * n⟩
+      lines.Apart s ∨ lines.Within s
+  /-- A request is taken only if each of its buffers lies whole in one part of the memory for
+  buffers, and shares nothing with another that is lent. -/
+  accepts_inside : ∀ c h k q t n, d.Valid c → d.Happens c h → h.Accepted k q t n →
+    (∀ s ∈ d.buffers q, ∃ b ∈ (d.memory c).grant.buffers, s.Within b) ∧
+    (d.buffers q).Pairwise Span.Apart ∧
+    ∀ k' q' t' n', h.Accepted k' q' t' n' → k' ≠ k → k ∉ h.returned → k' ∉ h.returned →
+      ∀ s ∈ d.buffers q, ∀ s' ∈ d.buffers q', s.Apart s'
+  /-- No two requests have the same ticket. -/
+  tickets_differ : ∀ c h, d.Valid c → d.Happens c h → h.accepted.Nodup
+  /-- Each completion belongs to one request that was taken, and each request ends once. -/
+  finishes_once : ∀ c h, d.Valid c → d.Happens c h →
+    h.finished.Nodup ∧ ∀ k ∈ h.finished, k ∈ h.accepted
+  /-- So with the buffers. -/
+  returns_once : ∀ c h, d.Valid c → d.Happens c h →
+    h.returned.Nodup ∧ ∀ k ∈ h.returned, k ∈ h.accepted
+  /-- A buffer is handed back only after the controller showed, since it was lent, that it is done
+  with it. -/
+  returned_when_done : ∀ c h k q t n t' n', d.Valid c → d.Happens c h → h.Accepted k q t n →
+    ⟨t', n', .returned k⟩ ∈ h.said → ∀ s ∈ d.buffers q, d.hardware.Released t t' s
+  /-- A request succeeds only after that too, and never with more bytes than its buffers have. -/
+  success_is_real : ∀ c h k q t n t' n' moved, d.Valid c → d.Happens c h → h.Accepted k q t n →
+    ⟨t', n', .finished k (some moved)⟩ ∈ h.said →
+      moved ≤ ((d.buffers q).map (·.length)).sum ∧ ∀ s ∈ d.buffers q, d.hardware.Released t t' s
+  /-- No request with a limit stays open for ever. Once the driver is told that the time is over, the
+  request has ended, whatever the device does or does not do. -/
+  ends : ∀ c h k q t n most now, d.Valid c → d.Happens c h → h.Accepted k q t n →
+    d.limit c q = some most → n + most ≤ now → k ∈ (h.next c (.time now)).finished
+
+/-- What the core that judges a controller promises. It is given the memory and what the capability
+registers held, each read once. -/
+structure Judge.Promise {Config Refusal : Type} (Valid : Config → Prop) (memory : Config → Memory)
+    (Agrees : Config → (Nat → Nat) → Prop)
+    (judge : Memory → (Nat → Nat) → Except Refusal Config) : Prop where
+  /-- It accepts only what the driver can serve, and changes nothing about the memory. -/
+  valid : ∀ m registers c, judge m registers = .ok c → Valid c ∧ memory c = m
+  /-- It agrees with what the controller said of itself. -/
+  agrees : ∀ m registers c, judge m registers = .ok c → Agrees c registers
+
+/-! ## 4. SD card, on a controller that follows SDHCI -/
+
+namespace Sdhci
+
+/-- What the driver has to know of a controller. -/
+structure Config where
+  /-- Its memory. -/
+  memory : Memory
+  /-- Whether its descriptors have addresses of 64 bits. -/
+  wide : Bool
+  /-- How many descriptors the table has. -/
+  entries : Nat
+  /-- How long a request may take. -/
+  limit : Nat
+
+/-- The configurations that the driver accepts. -/
+structure Config.Valid (c : Config) : Prop where
+  /-- The memory is as every device's has to be. -/
+  memory : c.memory.Valid
+  /-- Short addresses reach only the first 4 GiB. -/
+  short : c.wide = false → c.memory.addressBits = 32
+  /-- The table is there, fits, and is aligned as the standard asks. -/
+  table : 1 ≤ c.entries ∧ c.entries * (if c.wide then 12 else 8) ≤ c.memory.grant.rings.length ∧
+    c.memory.grant.rings.start % (if c.wide then 8 else 4) = 0
+
+/-- What the Capabilities register at `0x40` has to say: bit 19 is ADMA2, bit 28 long addresses. -/
+def Config.Agrees (c : Config) (registers : Nat → Nat) : Prop :=
+  bit (registers 0x40) 19 ∧ (c.wide = true → bit (registers 0x40) 28)
+
+/-- The register that `Config.Agrees` reads. -/
+def capabilities : List Nat := [0x40]
+
+/-- What the caller can ask of a card. A block has 512 bytes. -/
+inductive Job where
+  /-- Read blocks into the buffers. -/
+  | read (first count : Nat) (buffers : List Span)
+  /-- Write blocks from the buffers. -/
+  | write (first count : Nat) (buffers : List Span)
+  /-- Wait until everything written before is on the card. -/
+  | flush
+
+/-- The buffers of a job. -/
+def Job.buffers : Job → List Span
+  | .read _ _ b | .write _ _ b => b
+  | .flush => []
+
+/-- How many blocks a card has, from its CSD register as a number of 128 bits. Only cards of the kinds
+SDHC and SDXC are served, whose CSD has version 2.0, which it states as 1 (decision D13). -/
+def blocks (csd : Nat) : Option Nat :=
+  if bits csd 126 2 = 1 then some ((bits csd 48 22 + 1) * 1024) else none
+
+/-- The commands that the driver may send. Those that erase, lock or write a card's registers are
+not among them. -/
+def allowed : List Nat := [0, 2, 3, 6, 7, 8, 9, 12, 13, 17, 18, 24, 25, 41, 51, 55]
+
+/-- The SD card driver. -/
+structure Card where
+  /-- What it remembers. -/
+  State : Type
+  /-- How it starts. -/
+  start : Config → State
+  /-- One call. -/
+  step : Config → State → Input Job → State × List Action × List (News Job)
+  /-- The CSD of the card that is ready, if one is. -/
+  ready : State → Option Nat
+
+/-- As one of the drivers of section 3. -/
+def Card.driver (card : Card) : Driver where
+  hardware := hardware
+  Config := Config
+  Valid := Config.Valid
+  capabilities := capabilities
+  Agrees := Config.Agrees
+  memory := Config.memory
+  Request := Job
+  buffers := Job.buffers
+  limit c _ := some c.limit
+  State := card.State
+  start := card.start
+  step := card.step
+
+/-- What the SD card driver promises beside `Driver.Promise`. -/
+structure Card.Promise (card : Card) : Prop where
+  /-- A request outside the card is refused, and so is one whose buffers have another size. -/
+  outside_refused : ∀ (c : Config) (h : History card.driver) (job : Job) (k : Nat), c.Valid →
+    card.driver.Happens c h → .accepted k job ∈ (card.step c h.state (.submit job)).2.2 →
+      match job with
+      | .read first count buffers | .write first count buffers =>
+        ∃ csd n, card.ready h.state = some csd ∧ blocks csd = some n ∧ 1 ≤ count ∧
+          first + count ≤ n ∧ (buffers.map (·.length)).sum = 512 * count
+      | .flush => True
+  /-- The driver sends only the commands listed. A command that reads or writes blocks stays inside a
+  request that was taken and is not over, and goes in the same direction. -/
+  commands_inside : ∀ (c : Config) (h : History card.driver), c.Valid → card.driver.Happens c h →
+    ∀ v t, (.write command v :: t) <:+ h.trace →
+      bits v 8 6 ∈ allowed ∧
+      (bits v 8 6 ∈ [17, 18, 24, 25] → ∃ first count n job k t' time,
+        Register t argument first ∧ Register t blockCount n ∧
+        (if bits v 8 6 = 17 ∨ bits v 8 6 = 24 then count = 1
+          -- The controller counts the blocks and stops: bit 1 of Transfer Mode.
+          else count = n ∧ ∀ mode, Register t transferMode mode → bit mode 1) ∧
+        h.Accepted k job t' time ∧ t' <:+ t ∧
+        (∀ s ∈ h.said, ∀ moved, s.news = .finished k moved → t <:+ s.trace) ∧
+        match job with
+        | .read first' count' _ => bits v 8 6 ∈ [17, 18] ∧ first' ≤ first ∧
+            first + count ≤ first' + count'
+        | .write first' count' _ => bits v 8 6 ∈ [24, 25] ∧ first' ≤ first ∧
+            first + count ≤ first' + count'
+        | .flush => False)
+  /-- A flush succeeds only when every write taken before it is over. -/
+  flush_waits : ∀ (c : Config) (h : History card.driver) k k' first count buffers later middle
+    earlier t n t' n' s moved, c.Valid → card.driver.Happens c h →
+    h.said = later ++ ⟨t, n, .accepted k .flush⟩ :: middle ++
+      ⟨t', n', .accepted k' (.write first count buffers)⟩ :: earlier →
+    s ∈ later → s.news = .finished k (some moved) → k' ∈ h.finished
+
+end Sdhci
+
+/-! ## 5. USB, on a controller that follows xHCI -/
+
+namespace Xhci
+
+/-- What the driver has to know of a controller. -/
+structure Config where
+  /-- Its memory. -/
+  memory : Memory
+  /-- Whether it takes addresses of 64 bits. -/
+  wide : Bool
+  /-- How many devices it is told to allow. -/
+  slots : Nat
+  /-- The ports that the driver serves, from 1 on. It leaves the others alone. -/
+  ports : List Nat
+  /-- How many devices each of them may take, those behind hubs included. -/
+  perPort : Nat
+  /-- The size of a context. -/
+  context : Nat
+  /-- The size of a page. -/
+  page : Nat
+  /-- How many scratchpad pages it wants. -/
+  scratchpads : Nat
+  /-- How long a device may take to answer. -/
+  limit : Nat
+
+/-- The configurations that the driver accepts. -/
+structure Config.Valid (c : Config) : Prop where
+  /-- The memory is as every device's has to be. -/
+  memory : c.memory.Valid
+  /-- Short addresses reach only the first 4 GiB. -/
+  short : c.wide = false → c.memory.addressBits = 32
+  /-- There is a port, and a slot for every device that the ports may take. -/
+  devices : c.ports ≠ [] ∧ c.ports.Nodup ∧ 1 ≤ c.perPort ∧
+    c.ports.length * c.perPort ≤ c.slots ∧ c.slots ≤ 255
+  /-- Contexts have one of the two sizes that there are. -/
+  context : c.context = 32 ∨ c.context = 64
+  /-- So do pages, and the memory begins with one. -/
+  page : (∃ n < 16, c.page = 2 ^ (n + 12)) ∧ c.memory.grant.rings.start % c.page = 0
+  /-- All scratchpad pages and the arrays fit. The core refuses if the rest does not. -/
+  room : c.scratchpads ≤ 1023 ∧
+    c.scratchpads * (c.page + 8) + 8 * (c.slots + 1) ≤ c.memory.grant.rings.length
+
+/-- What the capability registers have to say. -/
+def Config.Agrees (c : Config) (registers : Nat → Nat) : Prop :=
+  c.slots ≤ bits (registers structural1) 0 8 ∧
+    (∀ p ∈ c.ports, 1 ≤ p ∧ p ≤ bits (registers structural1) 24 8) ∧
+    c.scratchpads = 32 * bits (registers structural2) 21 5 + bits (registers structural2) 27 5 ∧
+    c.context = (if bit (registers capabilities1) 2 then 64 else 32) ∧
+    (c.wide = true → bit (registers capabilities1) 0) ∧
+    ∃ n < 16, registers pageSize = 2 ^ n ∧ c.page = 2 ^ (n + 12)
+
+/-- The registers that `Config.Agrees` reads. -/
+def capabilities : List Nat := [structural1, structural2, capabilities1, pageSize]
+
+/-- What the part above, which knows devices, can ask of a controller. -/
+inductive Work where
+  /-- Move data to or from an endpoint of the device in a slot. A control transfer has the eight
+  bytes of its setup packet, and may have no data. -/
+  | transfer (slot endpoint : Nat) (setup : Option Nat) (data : Option Span)
+  /-- Carry out one of the controller's commands, such as giving a device its address. -/
+  | command (kind slot : Nat)
+
+/-- The buffers of a piece of work. -/
+def Work.buffers : Work → List Span
+  | .transfer _ _ _ (some data) => [data]
+  | _ => []
+
+/-- The xHCI driver. The USB devices of the next part are its caller. -/
+structure Host where
+  /-- What it remembers. -/
+  State : Type
+  /-- How it starts. -/
+  start : Config → State
+  /-- One call. -/
+  step : Config → State → Input Work → State × List Action × List (News Work)
+
+/-- As one of the drivers of section 3. That a keyboard sends nothing for a day is no fault, so a wait
+for its next report has no limit. All other work has one. -/
+def Host.driver (host : Host) : Driver where
+  hardware := hardware
+  Config := Config
+  Valid := Config.Valid
+  capabilities := capabilities
+  Agrees := Config.Agrees
+  memory := Config.memory
+  Request := Work
+  buffers := Work.buffers
+  limit c
+    | .transfer _ _ none _ => none
+    | _ => some c.limit
+  State := host.State
+  start := host.start
+  step := host.step
+
+end Xhci
+
+namespace Usb
+
+/-! ### What a device says of itself -/
+
+/-- The descriptors in what a device sent, one after the other. The first byte of each is its length.
+One that is shorter than two bytes, or longer than what is left, ends the list. -/
+def descriptors (bytes : List UInt8) : List (List UInt8) :=
+  match bytes with
+  | [] => []
+  | length :: rest =>
+    if _h : 2 ≤ length.toNat ∧ length.toNat ≤ rest.length + 1 then
+      (length :: rest).take length.toNat ::
+        descriptors ((length :: rest).drop length.toNat)
+    else []
+termination_by bytes.length
+decreasing_by simp only [List.length_drop, List.length_cons]; omega
+
+/-- A keyboard or a mouse that speaks the boot protocol. -/
+structure Boot where
+  /-- The number of its interface. -/
+  interface : UInt8
+  /-- Whether it is a keyboard. Otherwise it is a mouse. -/
+  keyboard : Bool
+  /-- Its endpoint, 1 to 15. -/
+  endpoint : Nat
+  /-- The largest packet it sends. -/
+  packet : Nat
+  deriving DecidableEq, Repr
+
+/-- The keyboards and mice in a list of descriptors. An interface (type 4) of class 3, subclass 1 and
+protocol 1 or 2, with alternate setting 0, is one. Its endpoint is the first one after it (type
+5) that sends to the host by interrupts, if no other interface comes before. -/
+def boots : Option (UInt8 × Bool) → List (List UInt8) → List Boot
+  | _, [] => []
+  | open_, d :: rest =>
+    let byte := fun i => d.getD i 0
+    if byte 1 = 4 then
+      if 9 ≤ d.length ∧ byte 3 = 0 ∧ byte 5 = 3 ∧ byte 6 = 1 ∧ (byte 7 = 1 ∨ byte 7 = 2) then
+        boots (some (byte 2, byte 7 = 1)) rest
+      else boots none rest
+    else match open_ with
+      | some (interface, keyboard) =>
+        let endpoint := (byte 2).toNat % 16
+        let packet := ((byte 4).toNat + 256 * (byte 5).toNat) % 2048
+        if byte 1 = 5 ∧ 7 ≤ d.length ∧ 128 ≤ byte 2 ∧ byte 3 % 4 = 3 ∧ 1 ≤ endpoint ∧
+            1 ≤ packet ∧ packet ≤ 1024 then
+          ⟨interface, keyboard, endpoint, packet⟩ :: boots none rest
+        else boots open_ rest
+      | none => boots none rest
+
+/-- What the reader of a configuration promises. That it is total, on any bytes, its type says. -/
+structure Configuration.Promise (most : Nat) (read : List UInt8 → List Boot) : Prop where
+  /-- It finds the keyboards and mice that the device states, in order, up to a fixed number. -/
+  right : ∀ bytes, read bytes = (boots none (descriptors bytes)).take most
+
+/-! ### Reports -/
+
+/-- What a user does. -/
+inductive Act where
+  /-- A key or button goes down. A key has its number in the HID usage tables. -/
+  | down (key : UInt8)
+  /-- It goes up. -/
+  | up (key : UInt8)
+  /-- The mouse moves, to the right and down. -/
+  | move (x y : Int)
+  deriving DecidableEq, Repr
+
+/-- What is held down after some acts. -/
+def after (held : List UInt8) (acts : List Act) : List UInt8 :=
+  acts.foldl (init := held) fun held act => match act with
+    | .down k => k :: held
+    | .up k => held.erase k
+    | .move _ _ => held
+
+/-- The keys that a keyboard's report says are held, each once: 8 bits for the keys 224 to 231,
+a byte to skip, and up to 6 other keys. `none` if it is too short, or if the keyboard says by the
+numbers 1 to 3 that it cannot tell. -/
+def keys (report : List UInt8) : Option (List UInt8) :=
+  let others := (report.drop 2).take 6
+  if report.length < 8 ∨ others.any fun k => 1 ≤ k ∧ k ≤ 3 then none
+  else some (((List.range 8).filter fun i => bit (report.getD 0 0).toNat i).map
+    (fun i => 224 + i.toUInt8) ++ (others.filter fun k => 4 ≤ k ∧ (k < 224 ∨ 231 < k)).eraseDups)
+
+/-- The buttons that a mouse's report says are held, 1 to 3. `none` if it is too short. -/
+def buttons (report : List UInt8) : Option (List UInt8) :=
+  if report.length < 3 then none
+  else some (((List.range 3).filter fun i => bit (report.getD 0 0).toNat i).map
+    fun i => 1 + i.toUInt8)
+
+/-- What the readers of reports promise. Each is given what was held before. -/
+structure Report.Promise (keyboard mouse : List UInt8 → List UInt8 → List Act)
+    (unplugged : List UInt8 → List Act) : Prop where
+  /-- After a keyboard's report, what it says is held, and nothing else. A report that says nothing
+  changes nothing. -/
+  keyboard_right : ∀ held report, held.Nodup →
+    (after held (keyboard held report)).Perm ((keys report).getD held)
+  /-- A keyboard's report gives at most 20 acts: 8 for the keys 224 to 231, 6 keys that go up
+  and 6 that go down. -/
+  keyboard_few : ∀ before held report, keys before = some held →
+    (keyboard held report).length ≤ 20
+  /-- So for a mouse. -/
+  mouse_right : ∀ held report, held.Nodup →
+    (after held (mouse held report)).Perm ((buttons report).getD held)
+  /-- A mouse's report gives at most 4 acts: one for each button and one move. -/
+  mouse_few : ∀ before held report, buttons before = some held →
+    (mouse held report).length ≤ 4
+  /-- When a device is gone, everything it held goes up, and no more. -/
+  unplugged_right : ∀ held, held.Nodup → after held (unplugged held) = [] ∧
+    (unplugged held).length = held.length
+
+/-! ### Devices -/
+
+/-- A device that was plugged in. -/
+structure Device where
+  /-- A number that no other device ever has, not even the same one plugged in again. -/
+  id : Nat
+  /-- The hub that it is plugged into, or none if it is plugged into the controller. -/
+  hub : Option Nat
+  /-- The port of the controller that it is behind. -/
+  port : Nat
+  deriving DecidableEq
+
+/-- The devices of one controller, as a machine. -/
+structure Machine where
+  /-- Everything it remembers. -/
+  State : Type
+  /-- How it may start. -/
+  start : State → Prop
+  /-- Something came from a device or its port: data, an error, silence, or that it is gone. With it
+  come the acts for the caller, each with its device. -/
+  hear : State → (device : Nat) → (what : List Nat) → State × List (Nat × Act)
+  /-- A port of the controller says something. It may be that a device is there. -/
+  port : State → (port : Nat) → (what : List Nat) → State × List (Nat × Act)
+  /-- It is now this late. -/
+  time : State → (now : Nat) → State × List (Nat × Act)
+  /-- The devices it serves. -/
+  serves : State → List Device
+  /-- The device that is being set up, and since when. There is one at a time. -/
+  setting : State → Option (Nat × Nat)
+  /-- What it remembers of a device: what is held, what it waits for. -/
+  view : State → (device : Nat) → List Nat
+  /-- It would refuse one more device at this port for want of room. -/
+  full : State → (port : Nat) → Bool
+
+/-- The states that a machine can come to. -/
+inductive Machine.Reaches (m : Machine) : m.State → Prop where
+  /-- A start. -/
+  | start {s : m.State} : m.start s → m.Reaches s
+  /-- After a device. -/
+  | hear {s : m.State} (d : Nat) (what : List Nat) : m.Reaches s → m.Reaches (m.hear s d what).1
+  /-- After a port. -/
+  | port {s : m.State} (p : Nat) (what : List Nat) : m.Reaches s → m.Reaches (m.port s p what).1
+  /-- Later. -/
+  | time {s : m.State} (now : Nat) : m.Reaches s → m.Reaches (m.time s now).1
+
+/-- A device is this one, or is plugged into it, or into a hub that is, and so on. -/
+inductive Behind (devices : List Device) (top : Nat) : Nat → Prop where
+  /-- The device itself. -/
+  | self : Behind devices top top
+  /-- One plugged into a hub that is behind it. -/
+  | through {d : Device} {hub : Nat} : d ∈ devices → d.hub = some hub → Behind devices top hub →
+      Behind devices top d.id
+
+/-- What the devices promise. A device costs itself and what is plugged into it, and never more. -/
+structure Machine.Promise (m : Machine) (perPort limit : Nat) : Prop where
+  /-- Whatever comes from a device, every other device that is served and is not behind it is served
+  as before, with nothing about it changed. -/
+  others_kept : ∀ s d what x, m.Reaches s → x ∈ m.serves s → ¬ Behind (m.serves s) d x.id →
+    x ∈ m.serves (m.hear s d what).1 ∧ m.view (m.hear s d what).1 x.id = m.view s x.id
+  /-- The same for a port of the controller and the devices at other ports. -/
+  ports_apart : ∀ s p what x, m.Reaches s → x ∈ m.serves s → x.port ≠ p →
+    x ∈ m.serves (m.port s p what).1 ∧ m.view (m.port s p what).1 x.id = m.view s x.id
+  /-- No device can act for another: an act comes from the device that was heard, or is the end of
+  one behind it. -/
+  acts_own : ∀ s d what a, m.Reaches s → a ∈ (m.hear s d what).2 → Behind (m.serves s) d a.1
+  /-- No two devices have the same number. -/
+  numbers_differ : ∀ s, m.Reaches s → ((m.serves s).map (·.id)).Nodup
+  /-- A port is full only when it has all the devices it may have. So what is plugged into one port
+  never takes the room of another. -/
+  full_only : ∀ s p, m.Reaches s → m.full s p = true →
+    perPort ≤ ((m.serves s).filter (·.port = p)).length
+  /-- A device that does not get ready holds up the others for a limited time. -/
+  setting_ends : ∀ s d since now, m.Reaches s → m.setting s = some (d, since) →
+    since + limit ≤ now → ∀ since', m.setting (m.time s now).1 ≠ some (d, since')
+
+end Usb
+
+/-! ## 6. Ethernet, on a Cadence GEM -/
+
+namespace Gem
+
+/-- What the driver has to know of a controller. -/
+structure Config where
+  /-- Its memory. -/
+  memory : Memory
+  /-- Whether its descriptors have addresses of 64 bits. -/
+  wide : Bool
+  /-- How many queues it has. The driver uses the first. -/
+  queues : Nat
+  /-- How many descriptors the receive ring has. -/
+  receives : Nat
+  /-- How many descriptors the transmit ring has. -/
+  sends : Nat
+  /-- The size of a receive buffer. -/
+  buffer : Nat
+  /-- How long sending a frame may take. -/
+  limit : Nat
+
+/-- The size of a descriptor. -/
+def Config.entry (c : Config) : Nat := if c.wide then 16 else 8
+
+/-- The configurations that the driver accepts. -/
+structure Config.Valid (c : Config) : Prop where
+  /-- The memory is as every device's has to be. -/
+  memory : c.memory.Valid
+  /-- Short addresses reach only the first 4 GiB. -/
+  short : c.wide = false → c.memory.addressBits = 32
+  /-- The controller marks descriptors that lie side by side. So a line of the cache may hold no more
+  than one of them, or the rings must not need such care. -/
+  marks : ∀ n, c.memory.rings = .lines n → n ≤ c.entry ∧ c.entry % n = 0
+  /-- There is a first queue. -/
+  queues : 1 ≤ c.queues ∧ c.queues ≤ 16
+  /-- Both rings fit, with one descriptor in each direction for the queues that are not used. -/
+  rings : 1 ≤ c.receives ∧ 1 ≤ c.sends ∧
+    (c.receives + c.sends + 2) * c.entry ≤ c.memory.grant.rings.length ∧
+    c.memory.grant.rings.start % c.entry = 0
+  /-- A buffer holds the largest frame without a tag, and has a size that the register can state. -/
+  buffer : c.buffer % 64 = 0 ∧ 1536 ≤ c.buffer ∧ c.buffer ≤ 64 * 255
+
+/-- What Design Configuration 6 has to say: the queues have no gap, and bit 23 is long addresses. -/
+def Config.Agrees (c : Config) (registers : Nat → Nat) : Prop :=
+  (∀ q, 1 ≤ q → q < 16 → (bit (registers design) q ↔ q < c.queues)) ∧
+    (c.wide = true → bit (registers design) 23)
+
+/-- The register that `Config.Agrees` reads. -/
+def capabilities : List Nat := [design]
+
+/-- What the caller can ask of a network port. -/
+inductive Job where
+  /-- Put the next frame that comes in into this buffer. -/
+  | receive (buffer : Span)
+  /-- Send this frame. The controller adds its checksum. -/
+  | send (frame : Span)
+
+/-- The GEM driver. -/
+structure Port where
+  /-- What it remembers. -/
+  State : Type
+  /-- How it starts. -/
+  start : Config → State
+  /-- One call. -/
+  step : Config → State → Input Job → State × List Action × List (News Job)
+
+/-- As one of the drivers of section 3. A wait for a frame has no limit. -/
+def Port.driver (port : Port) : Driver where
+  hardware := hardware
+  Config := Config
+  Valid := Config.Valid
+  capabilities := capabilities
+  Agrees := Config.Agrees
+  memory := Config.memory
+  Request := Job
+  buffers
+    | .receive b | .send b => [b]
+  limit c
+    | .receive _ => none
+    | .send _ => some c.limit
+  State := port.State
+  start := port.start
+  step := port.step
+
+/-- What the GEM driver promises beside `Driver.Promise`, by which a frame that is longer than its
+buffer never succeeds. -/
+structure Port.Promise (port : Port) : Prop where
+  /-- It takes only buffers of the size that the controller was told, and only frames with a header
+  and no longer than Ethernet's largest without a tag. -/
+  sizes : ∀ (c : Config) (h : History port.driver) (job : Job) (k : Nat), c.Valid →
+    port.driver.Happens c h → .accepted k job ∈ (port.step c h.state (.submit job)).2.2 →
+      match job with
+      | .receive b => b.length = c.buffer
+      | .send f => 14 ≤ f.length ∧ f.length ≤ 1514
+
+end Gem
+
+namespace Ethernet
+
+/-- What a controller of any family says of a frame that came in. -/
+structure Claim where
+  /-- The frame begins and ends in this buffer. -/
+  whole : Bool
+  /-- Its length. -/
+  length : Nat
+
+/-- What the core that judges a frame promises. -/
+structure Frame.Promise (accept : (buffer : Nat) → Claim → Option Nat) : Prop where
+  /-- It accepts whole frames, of the length stated, that have a header and are no longer than the
+  buffer. It accepts no others, whatever the controller says. -/
+  right : ∀ buffer claim n, accept buffer claim = some n ↔
+    claim.whole = true ∧ n = claim.length ∧ 14 ≤ n ∧ n ≤ buffer
+
+end Ethernet
+
+end OdoDrive
