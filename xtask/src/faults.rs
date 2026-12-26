@@ -9,6 +9,17 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// How many faults are tried at the same time.
 const WORKERS: usize = 3;
 
+/// A share of the gates, which CI tries in a job of its own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Part {
+    /// The gates that build Lean and nothing else.
+    Lean,
+    /// The checks of the tree and the test program.
+    Program,
+    /// The drivers on emulated machines.
+    Machines,
+}
+
 /// The gate that has to catch a fault.
 #[derive(Clone, Copy)]
 enum Gate {
@@ -26,6 +37,28 @@ enum Gate {
     Emulated,
     /// The SD card driver on two emulated machines.
     Machines,
+}
+
+/// Every gate.
+const GATES: [Gate; 7] = [
+    Gate::Build,
+    Gate::Audit,
+    Gate::Tree,
+    Gate::Unsafe,
+    Gate::Host,
+    Gate::Emulated,
+    Gate::Machines,
+];
+
+impl Gate {
+    /// The part that it belongs to.
+    const fn part(self) -> Part {
+        match self {
+            Self::Build | Self::Audit => Part::Lean,
+            Self::Tree | Self::Unsafe | Self::Host | Self::Emulated => Part::Program,
+            Self::Machines => Part::Machines,
+        }
+    }
 }
 
 /// A fault: its name, the file it goes into, what is added at the end or replaced there, a module that
@@ -349,34 +382,29 @@ const FAULTS: &[Fault] = &[
 const ALLOCATES: &str =
     "  else if (toString count).length = 99 then m.tick else m\n\nend OdoDrive.Test";
 
-/// Plants every fault and says whether every gate caught its own.
-pub(crate) fn all_caught(root: &Path) -> bool {
-    if !crate::machines::emulator() {
+/// Plants every fault of one part, or of all, and says whether every gate caught its own.
+pub(crate) fn all_caught(root: &Path, part: Option<Part>) -> bool {
+    let wanted = |gate: Gate| part.is_none_or(|part| gate.part() == part);
+    if wanted(Gate::Machines) && !crate::machines::emulator() {
         return false;
     }
     // Each copy begins with what is built here, and every gate has to pass before a fault is in it.
-    for gate in [
-        Gate::Build,
-        Gate::Audit,
-        Gate::Tree,
-        Gate::Unsafe,
-        Gate::Host,
-        Gate::Emulated,
-        Gate::Machines,
-    ] {
+    for gate in GATES.into_iter().filter(|gate| wanted(*gate)) {
         if let (false, said) = ask(root, gate) {
             eprintln!("a gate fails without a fault: {said}");
             return false;
         }
     }
+    let faults: Vec<&Fault> = FAULTS.iter().filter(|fault| wanted(fault.gate)).collect();
     let work = std::env::temp_dir().join(format!("odo-drive-gates-{}", std::process::id()));
     let next = AtomicUsize::new(0);
     let missed = AtomicUsize::new(0);
     std::thread::scope(|scope| {
         for worker in 0..WORKERS {
-            let (work, next, missed) = (work.join(worker.to_string()), &next, &missed);
+            let work = work.join(worker.to_string());
+            let (faults, next, missed) = (&faults, &next, &missed);
             scope.spawn(move || {
-                while let Some(fault) = FAULTS.get(next.fetch_add(1, Ordering::Relaxed)) {
+                while let Some(fault) = faults.get(next.fetch_add(1, Ordering::Relaxed)) {
                     match plant(root, &work, fault) {
                         Ok(()) => println!("caught: {}", fault.name),
                         Err(why) => {
