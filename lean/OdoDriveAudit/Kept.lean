@@ -16,4 +16,10 @@ open OdoDrive
 /-- The reader of lists of actions. -/
 theorem actions_reader : Core.Actions.reader.Promise := Core.Actions.reader_keeps
 
+/-- The SD card driver, as every driver. -/
+theorem sd_driver : Sdhci.card.driver.Promise := Sdhci.driver_keeps
+
+/-- And its own promises. -/
+theorem sd_card : Sdhci.card.Promise := Sdhci.card_keeps
+
 end OdoDriveAudit
