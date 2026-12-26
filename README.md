@@ -2,7 +2,7 @@
 # odo-drive
 
 Proved device drivers for [Odo](https://github.com/swva-technologies/odo), a virtual machine monitor
-for the seLe4n microkernel. Version `0.1.1`, MIT license.
+for the seLe4n microkernel. Version `0.1.2`, MIT license.
 
 **Status: the shared part is built and proved. There is no driver yet.** The open promises are those of the
 drivers; `cargo xtask lean` lists them.

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Plan
 
-The order of work for version 0.1.1 and after. Steps run in order, and each starts when the one before is
+The order of work for version 0.1.2 and after. Steps run in order, and each starts when the one before is
 merged. The numbers are the order.
 
 **Status: step 2 is under review. The shared part is proved, and there is no driver.**
