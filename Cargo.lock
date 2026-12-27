@@ -7,6 +7,13 @@ name = "odo-drive-core"
 version = "0.1.5"
 
 [[package]]
+name = "odo-drive-net"
+version = "0.1.5"
+dependencies = [
+ "odo-drive-core",
+]
+
+[[package]]
 name = "odo-drive-sd"
 version = "0.1.5"
 dependencies = [
