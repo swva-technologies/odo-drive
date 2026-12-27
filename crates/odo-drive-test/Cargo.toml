@@ -20,6 +20,8 @@ odo-drive-net = { path = "../odo-drive-net" }
 board = []
 # The same, for the test of USB and not of the SD card.
 usb = ["board"]
+# And for that of Ethernet.
+net = ["board"]
 
 [lints]
 workspace = true

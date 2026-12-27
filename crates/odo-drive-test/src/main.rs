@@ -19,12 +19,19 @@
 
 #[cfg(target_os = "none")]
 mod bare_metal;
+mod constant;
 mod dice;
 mod hostile;
 mod lists;
 mod memory;
 mod net;
 mod net_hostile;
+#[cfg(target_os = "none")]
+mod net_machine;
+mod net_measure;
+#[cfg(target_os = "none")]
+mod net_packets;
+mod net_written;
 mod sd;
 mod sd_hostile;
 #[cfg(target_os = "none")]
@@ -81,6 +88,7 @@ fn main() -> Result<(), vectors::Failure> {
     // Nothing is counted here, but both versions have to do the same.
     sd_measure::measure(&mut String::new(), || 0)?;
     usb_measure::measure(&mut String::new(), || 0)?;
+    net_measure::measure(&mut String::new(), || 0)?;
     println!("hostile devices, registers and shared memory: as they should be");
     Ok(())
 }

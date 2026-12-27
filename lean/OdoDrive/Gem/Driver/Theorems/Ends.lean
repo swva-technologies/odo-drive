@@ -227,7 +227,7 @@ theorem questions_end (f : Few c s) {i : Input Job} {q : Action} (h : Input.Fits
           intro q hq; split at hq
           · cases hq
           · simp only [List.mem_singleton] at hq; subst hq; rfl
-      · refine below_told f.entries v (fun hp => ?_) fun hp => ?_ 
+      · refine below_told f.entries v (fun hp => ?_) fun hp => ?_
         · rw [rank_still hp]; decide
         · rw [rank_running hp]; simp [interrupts, management, status]
       · refine below_ite (fun hp => below_ite (fun _ => ?_) fun _ => below_quiet) fun _ => below_quiet

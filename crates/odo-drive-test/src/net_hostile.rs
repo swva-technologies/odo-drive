@@ -479,7 +479,7 @@ impl Machine for Watched<'_> {
         c.go_on();
         let truth = match register {
             0x294 => {
-                return Ok((1 << c.queues) - 2 | u32::from(c.wide) << 23);
+                return Ok(((1 << c.queues) - 2) | (u32::from(c.wide) << 23));
             }
             0x280 => return Ok(1 << 9 | 2 << 25 | u32::from(c.clears) << 23),
             0x2a4 => {

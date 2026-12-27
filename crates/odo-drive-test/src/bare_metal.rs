@@ -69,17 +69,22 @@ extern "C" fn run() -> ! {
         }
         measure(&mut out)?;
         crate::sd_measure::measure(&mut out, retired)?;
-        crate::usb_measure::measure(&mut out, retired)
+        crate::usb_measure::measure(&mut out, retired)?;
+        crate::net_measure::measure(&mut out, retired)
     });
     finish(result)
 }
 
 /// Runs a driver on the machine with this name. `false` if it is not known.
 fn machine(name: &str, out: &mut Console) -> Result<bool, Failure> {
-    match crate::usb_machine::run(name, out) {
-        Ok(false) => crate::sd_machine::run(name, out),
-        known => known,
+    let mut known = crate::net_machine::run(name, out);
+    if known == Ok(false) {
+        known = crate::usb_machine::run(name, out);
     }
+    if known == Ok(false) {
+        known = crate::sd_machine::run(name, out);
+    }
+    known
 }
 
 /// Says what went wrong, if anything did, and stops the machine.

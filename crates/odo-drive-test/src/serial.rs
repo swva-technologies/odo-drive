@@ -27,10 +27,12 @@ pub(super) fn print(byte: u8) {
     }
 }
 
-/// The name of the machine: with the chip's own SD card controller, or with USB in the chip beside it.
+/// The name of the machine: with the chip's own SD card controller, or with USB or Ethernet in the chip beside it.
 pub(super) fn machine(_: &mut [u8; 256]) -> &str {
     if cfg!(feature = "usb") {
         "usb-rp1"
+    } else if cfg!(feature = "net") {
+        "net-rp1"
     } else {
         "raspi5b"
     }
