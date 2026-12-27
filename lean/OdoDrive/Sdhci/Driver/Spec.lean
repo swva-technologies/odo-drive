@@ -17,6 +17,12 @@ handle an error, and after one the card is in a state that is known.
 **One request at a time.** Another is refused until the first is over. A request names up to
 `Config.entries` buffers, each up to 64 KiB.
 
+**Signals at 1.8 volts** (`Config.low`). The modes SDR50 and SDR104 need them. The card is asked for them when it
+turns on, switches with command 11, and is tuned with command 19. It goes back to 3.3 volts only when its power
+is cut, so then every start begins with that. The slot's power and the level of the signals are the caller's to
+switch: `supplyOf` says what is needed. If the way fails three times, the card runs at 3.3 volts until no card is
+found.
+
 **What it waits for.** Every state says until when nothing has to happen (`State.wake`). Before that, only an
 interrupt of the controller is a reason to call.
 
@@ -44,7 +50,8 @@ def response3 : Nat := 0x1c
 /-- Buffer Data Port: data that do not go to memory. -/
 def dataPort : Nat := 0x20
 
-/-- Present State: bit 20 is the level of the first data line, which a busy card holds low. -/
+/-- Present State: bits 20 to 23 are the levels of the data lines. A busy card holds the first low, and one that
+switches to 1.8 volts all of them. -/
 def present : Nat := 0x24
 
 /-- Power Control. -/
@@ -80,6 +87,8 @@ inductive Stage where
   | app
   /-- Application command 41: turn on. The answer says when it is done. -/
   | power
+  /-- Command 11: change to signals at 1.8 volts. -/
+  | lower
   /-- Command 2: who are you? -/
   | identify
   /-- Command 3: take an address. -/
@@ -92,8 +101,10 @@ inductive Stage where
   | appWires
   /-- Application command 6: use four wires. -/
   | wires
-  /-- Command 6: change to high speed. The answer is 64 bytes of data. -/
+  /-- Command 6: change to this speed. The answer is 64 bytes of data. -/
   | speed
+  /-- Command 19: send the block by which the controller finds out when to listen. -/
+  | tune
   /-- Command 13: how are you? -/
   | status
   deriving DecidableEq, Repr
@@ -104,19 +115,21 @@ def Stage.command : Stage → Nat
   | .probe => 0x081a
   | .app | .appWires => 0x371a
   | .power => 0x2902
+  | .lower => 0x0b1a
   | .identify => 0x0209
   | .address => 0x031a
   | .size => 0x0909
   | .select => 0x071b
   | .wires => 0x061a
   | .speed => 0x063a
+  | .tune => 0x133a
   | .status => 0x0d1a
 
 /-- The bit of `status` that ends the wait: the command is complete, or the card is no longer busy after it,
 or there are data to fetch. -/
 def Stage.awaits : Stage → Nat
   | .select => 1
-  | .speed => 5
+  | .speed | .tune => 5
   | _ => 0
 
 /-- What the driver is doing. -/
@@ -127,6 +140,10 @@ inductive Phase where
   | reset
   /-- Its clock starts, slow enough for a new card. -/
   | slowClock
+  /-- The card is without power. -/
+  | cut
+  /-- It has power again, but no clock yet. -/
+  | lift
   /-- A pause before the first command. -/
   | settle
   /-- A command is on its way. -/
@@ -137,6 +154,12 @@ inductive Phase where
   | powered
   /-- The card is not yet on. A pause before asking again. -/
   | powering
+  /-- The clock stands still, and the card has to hold the data lines low. -/
+  | dropping
+  /-- The signals change to 1.8 volts. -/
+  | lowering
+  /-- The clock runs again, and the card has to let go of the data lines. -/
+  | rising
   /-- The first word of who the card is. -/
   | identified
   /-- The second. -/
@@ -153,6 +176,8 @@ inductive Phase where
   | drained
   /-- The clock starts at its full speed. -/
   | fastClock
+  /-- The controller has seen a block of `tune`, and says whether it needs another. -/
+  | tuned
   /-- The card can be used. -/
   | ready
   /-- Blocks are on their way. -/
@@ -180,6 +205,16 @@ inductive Written where
   | some
   /-- Something went wrong since. The next flush fails, and says so in this way. -/
   | doubtful
+  deriving DecidableEq, Repr
+
+/-- At which level the signals are. -/
+inductive Level where
+  /-- At 3.3 volts. -/
+  | high
+  /-- At 3.3 volts, and the card is asked whether it can take 1.8. -/
+  | asking
+  /-- At 1.8 volts. -/
+  | low
   deriving DecidableEq, Repr
 
 /-- What the driver remembers. -/
@@ -212,10 +247,16 @@ structure State where
   csdHigh : Nat
   /-- What is known of what was written. -/
   written : Written
-  /-- How many words of the answer to `speed` were fetched. -/
+  /-- How many words of the answer to `speed` were fetched, or how many blocks of `tune` came before this one. -/
   fetched : Nat
-  /-- Whether the card said that it is at high speed. -/
+  /-- Whether the card said that it is at the speed that it was asked for. -/
   quick : Bool
+  /-- The speed that it was asked for or is at, by its number in the standard: 25, 50, 100 or 208 MHz. -/
+  speed : Nat
+  /-- The level of the signals. -/
+  level : Level
+  /-- How often the way to 1.8 volts, or something there, went wrong since there was no card. -/
+  strikes : Nat
 
 /-- A time so late that it never comes. -/
 def never : Nat := 2 ^ 64 - 1
@@ -230,7 +271,7 @@ def moment : Nat := 100
 def start (_ : Config) : State :=
   { phase := .off, now := 0, due := 0, wake := 0, rest := 10000, next := 0, loan := none, seen := 0
     identity := 0, number := 0, address := 0, csdLow := 0, csdHigh := 0, written := .nothing
-    fetched := 0, quick := false }
+    fetched := 0, quick := false, speed := 0, level := .high, strikes := 0 }
 
 /-- When to look again after a pause, while a request is open: not after the time at which it ends anyway. -/
 def State.soon (s : State) (wait : Nat) : Nat := min (later s.now wait) s.due
@@ -250,6 +291,13 @@ def ready (s : State) : Option Nat :=
 /-- How many blocks the card has, or 0 if none can be used. -/
 def capacityOf (s : State) : Nat := ((ready s).bind blocks).getD 0
 
+/-- What the slot has to give the card. -/
+def supplyOf (c : Config) (s : State) : Supply :=
+  if c.low then match s.phase with
+    | .off | .reset | .slowClock | .cut => .off
+    | _ => if s.level = .low then .low else .high
+  else .high
+
 /-! ## What it writes -/
 
 /-- What Host Control 1 holds: the kind of ADMA2, and how the card is wired. -/
@@ -261,23 +309,36 @@ def divided (n : Nat) : Nat := 256 * (n % 256) + 64 * (n / 256 % 4)
 /-- For at most 400 kHz. -/
 def slow (c : Config) : Nat := (5 * c.clock + 3) / 4
 
-/-- For at most 50 MHz at high speed, and 25 MHz without. -/
-def full (c : Config) (quick : Bool) : Nat := if quick then (c.clock + 99) / 100 else (c.clock + 49) / 50
+/-- For at most 25, 50, 100 and 208 MHz. 0 is the clock as it is. -/
+def full (c : Config) : Nat → Nat
+  | 0 => (c.clock + 49) / 50
+  | 1 => (c.clock + 99) / 100
+  | 2 => if c.clock ≤ 100 then 0 else (c.clock + 199) / 200
+  | _ => if c.clock ≤ 208 then 0 else (c.clock + 415) / 416
+
+/-- What Host Control 2 holds: the level of the signals in bit 3, and at 1.8 volts the speed below it. -/
+def control2 (s : State) : Nat := if s.level = .low then 8 + s.speed % 4 else 0
+
+/-- Whether the controller has to be tuned for this speed. -/
+def tunes (s : State) : Bool := decide (s.level = .low ∧ 2 ≤ s.speed)
+
+/-- Which speed the card is asked for first. -/
+def wish (c : Config) (s : State) : Nat := if s.level = .low then 3 else if c.fast then 1 else 0
 
 /-- What the Argument register gets for a command. -/
 def argumentOf (s : State) : Stage → Nat
   | .probe => 0x1aa
   -- Cards of the kinds SDHC and SDXC are served, at 3.2 to 3.4 volts.
-  | .power => 0x40300000
+  | .power => if s.level = .asking then 0x41300000 else 0x40300000
   | .size | .select | .appWires | .status => s.address / 65536 % 65536 * 65536
   | .wires => 2
-  | .speed => 0x80fffff1
+  | .speed => 0x80fffff0 + s.speed
   | _ => 0
 
-/-- What to set up before a command. Only the one with data needs something. It moves them without
+/-- What to set up before a command. Only those with data need something. They move them without
 DMA. -/
 def Stage.setup : Stage → List Action
-  | .speed => [.write blockSize 64, .write blockCount 1, .write transferMode 0x10]
+  | .speed | .tune => [.write blockSize 64, .write blockCount 1, .write transferMode 0x10]
   | _ => []
 
 /-- One descriptor: valid, data, and `last` for the end. Then how many bytes, and where. -/
@@ -346,10 +407,17 @@ def begin (s : State) : Answer :=
   ({ s with phase := .reset, wake := later s.now moment },
     [.write softwareReset 1, .read softwareReset], [])
 
+/-- The strikes after something went wrong. No answer to `probe` means that there is no card, and the next one
+gets its own chance. -/
+def struck (s : State) : Nat :=
+  if s.level = .low ∨ s.phase = .sent .lower ∨ s.phase = .dropping then (s.strikes + 1) % 4
+  else if s.phase = .sent .probe then 0 else s.strikes
+
 /-- Gives up. A request that is open has failed. Its buffers stay lent until the controller has reset
 itself. A card that does not start gets a pause of a second, because there may be none. -/
 def fail (s : State) : Answer :=
   let (s', actions, _) := begin { s with
+    strikes := struck s
     rest := if s.phase.working then 10000 else 1000000
     written := if s.written = .nothing ∧ s.writing = false then .nothing else .doubtful }
   (s', actions, if s.phase.working then [.finished (s.next - 1) none] else [])
@@ -363,9 +431,9 @@ def issue (s : State) (stage : Stage) (before : List Action) : Answer :=
 /-- The controller has reset itself, so it is done with every buffer. Sets it up. -/
 def setUp (c : Config) (s : State) : Answer :=
   ({ s with phase := .slowClock, loan := none, due := later s.now 5000000, wake := later s.now moment
-            quick := false },
+            quick := false, speed := 0, level := if c.low ∧ s.strikes < 3 then .asking else .high },
     c.board.map (fun (r, v) => .board r v) ++
-      [.write timeout 0x0e, .write power 0x0f, .write hostControl (control c),
+      [.write timeout 0x0e, .write power (if c.low then 0 else 0x0f), .write hostControl (control c),
         .write statusEnable 0x23, .write errorEnable 0x3ff, .write errorSignals 0x3ff,
         .write clockControl (divided (slow c) + 1), .read clockControl],
     if s.loan.isSome then [.returned (s.next - 1)] else [])
@@ -380,8 +448,17 @@ def hearing (s : State) (phase : Phase) (register : Nat) : Answer :=
 /-- Gives the card its full clock and the controller its wires, after some other actions. -/
 def speedUp (c : Config) (s : State) (before : List Action) : Answer :=
   ({ s with phase := .fastClock, wake := later s.now moment },
-    before ++ [.write clockControl 0, .write hostControl (control c + 2 + if s.quick then 4 else 0),
-      .write clockControl (divided (full c s.quick) + 1), .read clockControl], [])
+    before ++ [.write clockControl 0, .write hostControl (control c + 2 + if s.speed = 0 then 0 else 4),
+      .write hostControl2 (control2 s), .write clockControl (divided (full c s.speed) + 1),
+      .read clockControl], [])
+
+/-- The card can be used, after some other actions. -/
+def finish (s : State) (before : List Action) : Answer :=
+  ({ s with phase := .ready, wake := never }, before ++ [.write blockSize 512, .write signals 2], [])
+
+/-- Its clock begins, after a reset or after it was cut off. -/
+def settled (c : Config) (s : State) : Answer :=
+  ({ s with phase := .settle, wake := later s.now s.rest }, [.write clockControl (divided (slow c) + 5)], [])
 
 /-- A command of the start is through. -/
 def arrived (c : Config) (s : State) : Stage → Answer
@@ -389,14 +466,17 @@ def arrived (c : Config) (s : State) : Stage → Answer
   | .probe => hearing s .probed response
   | .app => issue s .power [clear]
   | .power => hearing s .powered response
+  | .lower => ({ s with phase := .dropping, wake := later s.now 1000 },
+      [clear, .write clockControl (divided (slow c) + 1)], [])
   | .identify => hearing s .identified response
   | .address => hearing s .addressed response
   | .size => hearing s .sized response1
   | .select => issue s .appWires [clear]
   | .appWires => issue s .wires [clear]
-  | .wires => if c.fast then issue s .speed [clear, .write hostControl (control c + 2)]
-    else speedUp c s [clear]
+  | .wires => if wish c s = 0 then speedUp c { s with speed := 0 } [clear]
+    else issue { s with speed := wish c s } .speed [clear, .write hostControl (control c + 2)]
   | .speed => ({ s with phase := .drain, fetched := 0 }, [clear, .read dataPort], [])
+  | .tune => hearing s .tuned hostControl2
   | .status => hearing s .judged response
 
 /-- What a card says that did not do what it was asked: a wrong address or length, a protected block, a command
@@ -429,6 +509,29 @@ def flushed (s : State) : Answer :=
   ({ s with phase := .ready, loan := none, wake := never, written := .nothing }, [.write signals 2],
     [.finished (s.next - 1) (if s.written = .doubtful then none else some 0), .returned (s.next - 1)])
 
+/-- It hears how the data lines are. -/
+def hearLines (s : State) (v : Nat) : Answer :=
+  match s.phase with
+  | .busy => if bit v 20 then ({ s with phase := .checking, wake := s.due }, [.read response3], [])
+    else still { s with wake := s.soon moment }
+  | .dropping => if v / 2 ^ 20 % 16 = 0 then
+      ({ s with phase := .lowering, level := .low, speed := 0, wake := later s.now 10000 },
+        [.write hostControl2 8], [])
+    else fail s
+  | .rising => if v / 2 ^ 20 % 16 = 15 then issue s .identify [] else fail s
+  | _ => still s
+
+/-- It hears what Host Control 2 holds. -/
+def hearLevel (c : Config) (s : State) (v : Nat) : Answer :=
+  match s.phase with
+  | .lowering => if bit v 3 then
+      ({ s with phase := .rising, wake := later s.now 1000 }, [.write clockControl (divided (slow c) + 5)], [])
+    else fail s
+  | .tuned => if bit v 6 then
+      if s.fetched < 39 then issue { s with fetched := s.fetched + 1 } .tune [] else fail s
+    else if bit v 7 then finish s [] else fail s
+  | _ => still s
+
 /-- The driver hears what it asked for. Anything else says nothing to it. -/
 def hear (c : Config) (s : State) (register v : Nat) : Answer :=
   if register = softwareReset then match s.phase with
@@ -436,17 +539,22 @@ def hear (c : Config) (s : State) (register v : Nat) : Answer :=
     | _ => still s
   else if register = clockControl then match s.phase with
     | .slowClock => if bit v 1 then
-        ({ s with phase := .settle, wake := later s.now s.rest },
-          [.write clockControl (divided (slow c) + 5)], [])
+        if c.low then still { s with phase := .cut, wake := later s.now 50000 } else settled c s
       else again s
+    | .lift => if bit v 1 then settled c s else again s
     | .fastClock => if bit v 1 then
-        ({ s with phase := .ready, wake := never },
-          [.write clockControl (divided (full c s.quick) + 5), .write blockSize 512, .write signals 2], [])
+        if tunes s then issue { s with fetched := 0 } .tune
+          [.write clockControl (divided (full c s.speed) + 5), .write hostControl2 (0x40 + control2 s)]
+        else finish s [.write clockControl (divided (full c s.speed) + 5)]
       else again s
     | _ => still s
   else if register = status then match s.phase with
     | .sent stage => if bit v 15 then fail s else if bit v stage.awaits then arrived c s stage else still s
-    | .drained => if bit v 15 then fail s else if bit v 1 then speedUp c s [clear] else still s
+    | .drained => if bit v 15 then fail s else if bit v 1 then
+        if s.quick then speedUp c s [clear]
+        else if s.speed ≤ 1 then speedUp c { s with speed := 0 } [clear]
+        else issue { s with speed := s.speed - 1 } .speed [clear]
+      else still s
     | .moving => if bit v 15 then fail s else if bit v 1 then match s.loan with
         | some (.write ..) => ({ s with phase := .busy }, [.read present], [])
         | _ => ({ s with phase := .checking }, [.read response3], [])
@@ -454,7 +562,8 @@ def hear (c : Config) (s : State) (register v : Nat) : Answer :=
     | _ => still s
   else if register = response then match s.phase with
     | .probed => if v % 4096 = 0x1aa then issue s .app [] else fail s
-    | .powered => if bit v 31 then if bit v 30 then issue s .identify [] else fail s
+    | .powered => if bit v 31 then
+        if bit v 30 then issue s (if s.level = .asking ∧ bit v 24 then .lower else .identify) [] else fail s
       else still { s with phase := .powering, wake := later s.now 5000 }
     | .identified => ({ s with phase := .identity, seen := v % 2 ^ 32 }, [.read response1], [])
     | .addressed => issue { s with address := v % 2 ^ 32 } .size []
@@ -479,25 +588,24 @@ def hear (c : Config) (s : State) (register v : Nat) : Answer :=
   else if register = dataPort then match s.phase with
     | .drain =>
       -- The lower half of byte 16 says which speed the card is at now.
-      let quick := if s.fetched = 4 then decide (v % 16 = 1) else s.quick
+      let quick := if s.fetched = 4 then decide (v % 16 = s.speed) else s.quick
       if 15 ≤ s.fetched then ({ s with phase := .drained, wake := s.due }, [.read status], [])
       else ({ s with fetched := s.fetched + 1, quick }, [.read dataPort], [])
     | _ => still s
-  else if register = present then match s.phase with
-    | .busy => if bit v 20 then ({ s with phase := .checking, wake := s.due }, [.read response3], [])
-      else still { s with wake := s.soon moment }
-    | _ => still s
+  else if register = present then hearLines s v
+  else if register = hostControl2 then hearLevel c s v
   else still s
 
 /-- The register that a phase waits for. -/
 def Phase.asks : Phase → Nat
   | .reset => softwareReset
-  | .slowClock | .fastClock => clockControl
+  | .slowClock | .lift | .fastClock => clockControl
   | .sent _ | .drained | .moving => status
   | .identity | .sized => response1
   | .capacity | .checking => response3
   | .drain => dataPort
-  | .busy => present
+  | .busy | .dropping | .rising => present
+  | .lowering | .tuned => hostControl2
   | _ => response
 
 /-- The driver hears what time it is, or that there was an interrupt. -/
@@ -507,6 +615,10 @@ def tick (s : State) : Answer :=
   else if s.phase = .reset then ask s softwareReset
   else if s.due ≤ s.now then fail s
   else match s.phase with
+    | .cut => if s.wake ≤ s.now then
+        ({ s with phase := .lift, wake := later s.now 10000 }, [.write power 0x0f], []) else still s
+    | .lift | .dropping | .lowering | .rising =>
+      if s.wake ≤ s.now then ask s s.phase.asks else still s
     | .settle => if s.wake ≤ s.now then issue s .go [] else still s
     | .powering => if s.wake ≤ s.now then issue s .app [] else still s
     | .programming => if s.wake ≤ s.now then issue s .status [] else still s
@@ -542,7 +654,7 @@ def step (c : Config) (s : State) : Input Job → Answer
   | .time now => tick { s with now := max now s.now }
 
 /-- The SD card driver. -/
-def card : Card := { State, start, step, ready, wake := State.wake }
+def card : Card := { State, start, step, ready, wake := State.wake, supply := supplyOf }
 
 end OdoDrive.Sdhci
 
@@ -569,10 +681,12 @@ says what they mean, so that the theorem about the core is about every content t
 | 8 to 17 | how many ranges for buffers, how rings and buffers are shared, address bits, whether addresses are long, entries, limit, clock, whether it is fast, how many writes to the board |
 | 18 to 32 | the fields of `State`, in their order, without the loan |
 | 33 to 36 | the loan: its kind (0 none, 1 read, 2 write, 3 flush), first block, how many, how many buffers |
+| 37 to 39 | the speed, the level of the signals (0 high, 1 asking, 2 low) and the strikes |
 | 40 to 43 | the answer: whether there is one, the kind of news, the ticket, how many bytes |
 | 44 | the core's own |
-| 45 | how many blocks the card has, if that was asked |
-| 48 to 51 | for the judge: the two registers, the wish for a clock, and its answer |
+| 45, 46 | how many blocks the card has, and what the slot has to give it (0 no power, 1 high, 2 low), if that was asked |
+| 47 | whether signals at 1.8 volts are allowed |
+| 48 to 53 | for the judge: two registers, the wish for a clock, its answer, the third register, and whether the caller can switch the slot |
 | 64 to 95 | the range for the table, and those for buffers: start and length |
 | 96 to 103 | what to write to the board: register and value, 32 bits each |
 | 128 to 383 | the buffers that are lent |
@@ -612,6 +726,12 @@ def Phase.number : Phase → Nat
   | .checking => 18
   | .judged => 19
   | .programming => 20
+  | .cut => 21
+  | .lift => 22
+  | .dropping => 23
+  | .lowering => 24
+  | .rising => 25
+  | .tuned => 26
   | .sent .go => 32
   | .sent .probe => 33
   | .sent .app => 34
@@ -624,11 +744,14 @@ def Phase.number : Phase → Nat
   | .sent .wires => 41
   | .sent .speed => 42
   | .sent .status => 43
+  | .sent .lower => 44
+  | .sent .tune => 45
 
 /-- All phases. -/
 def phases : List Phase :=
   [.off, .reset, .slowClock, .settle, .probed, .powered, .powering, .identified, .identity, .addressed, .sized,
     .capacity, .drain, .drained, .fastClock, .ready, .moving, .busy, .checking, .judged, .programming,
+    .cut, .lift, .dropping, .lowering, .rising, .tuned, .sent .lower, .sent .tune,
     .sent .go, .sent .probe, .sent .app, .sent .power, .sent .identify, .sent .address, .sent .size,
     .sent .select, .sent .appWires, .sent .wires, .sent .speed, .sent .status]
 
@@ -647,6 +770,7 @@ def configOf (words : Nat → UInt64) : Config where
   limit := (words 14).toNat
   clock := (words 15).toNat
   fast := words 16 = 1
+  low := words 47 = 1
   board := (List.range (words 17).toNat).map fun i =>
     ((words (96 + i)).toNat / 2 ^ 32, (words (96 + i)).toNat % 2 ^ 32)
 
@@ -664,6 +788,12 @@ def writtenOf : Nat → Written
   | 0 => .nothing
   | 1 => .some
   | _ => .doubtful
+
+/-- The level of the signals, by its number. -/
+def levelOf : Nat → Level
+  | 0 => .high
+  | 1 => .asking
+  | _ => .low
 
 /-- The driver's memory in some words, in this phase. -/
 def stateIn (words : Nat → UInt64) (phase : Phase) : State where
@@ -683,6 +813,9 @@ def stateIn (words : Nat → UInt64) (phase : Phase) : State where
   written := writtenOf (words 30).toNat
   fetched := (words 31).toNat
   quick := words 32 = 1
+  speed := (words 37).toNat % 4
+  level := levelOf (words 38).toNat
+  strikes := (words 39).toNat % 4
 
 /-- The numbers in the words have room in the tables, so that they can say something at all. -/
 def Shaped (words : Nat → UInt64) : Prop :=
@@ -754,6 +887,15 @@ def blocksIn (words : Nat → UInt64) : Nat :=
   | some p => capacityOf (stateIn words p)
   | none => 0
 
+/-- What the slot has to give the card, by some words, as a number. -/
+def supplyIn (words : Nat → UInt64) : Nat :=
+  match phaseOf (words 18).toNat with
+  | some p => match supplyOf (configOf words) (stateIn words p) with
+    | .off => 0
+    | .high => 1
+    | .low => 2
+  | none => 1
+
 end OdoDrive.Sdhci
 
 /-!
@@ -798,7 +940,7 @@ structure Aimed (c : Config) (t : Trace) : Prop where
   /-- The kind of descriptors. -/
   control : ∀ v, Register t hostControl v → bits v 3 2 = if c.wide then 3 else 2
   /-- None of the ways of version 4. -/
-  control2 : ∀ v, Register t hostControl2 v → v = 0
+  control2 : ∀ v, Register t hostControl2 v → bit v 12 = false ∧ bit v 10 = false
   /-- The table. -/
   low : ∀ v, Register t tableLow v → v = c.memory.grant.rings.start % 2 ^ 32
   /-- The upper half of its address. -/
@@ -853,7 +995,7 @@ def Shown (t0 t : Trace) : Prop := ∀ s, hardware.Released t0 t s
 /-- The controller was told which kind of descriptors to use, and none of the ways of version 4. -/
 def Wired (c : Config) (t : Trace) : Prop :=
   (∀ v, Register t hostControl v → bits v 3 2 = if c.wide then 3 else 2) ∧
-    ∀ v, Register t hostControl2 v → v = 0
+    ∀ v, Register t hostControl2 v → bit v 12 = false ∧ bit v 10 = false
 
 /-- What the trace holds in a phase. `t0` is any moment before what is under way. -/
 structure Traced (c : Config) (p : Phase) (t0 t : Trace) : Prop where
@@ -864,7 +1006,7 @@ structure Traced (c : Config) (p : Phase) (t0 t : Trace) : Prop where
   /-- It is resetting itself. -/
   reset : p = .reset → ResetSent t0 t
   /-- Before a command with data can come, Transfer Complete is cleared. -/
-  cleared : p = .fastClock ∨ p = .ready ∨ p = .judged ∨ p = .programming → Cleared t
+  cleared : p = .fastClock ∨ p = .tuned ∨ p = .ready ∨ p = .judged ∨ p = .programming → Cleared t
   /-- Blocks are on their way. -/
   sent : p = .moving → Sent t0 t
   /-- They have arrived. -/
@@ -880,7 +1022,7 @@ def moves : List Nat := [17, 18, 24, 25]
 
 /-- An action that says nothing of memory, and leaves the controller wired as it is. -/
 def Tame (c : Config) : Action → Prop
-  | .write r v => r ≠ softwareReset ∧ r ≠ hostControl2 ∧
+  | .write r v => r ≠ softwareReset ∧ (r = hostControl2 → bit v 12 = false ∧ bit v 10 = false) ∧
       (r = hostControl → bits v 3 2 = if c.wide then 3 else 2) ∧
       (r = command → bits v 8 6 ∈ allowed ∧ bits v 8 6 ∉ moves ∧ bit v 5 = false)
   | .store _ _ _ => False
@@ -905,7 +1047,7 @@ def Modest (t : Trace) (actions : List Action) : Prop :=
 
 /-- Phases in which nothing is under way that later steps rely on. -/
 def Phase.plain : Phase → Bool
-  | .off | .reset | .fastClock | .ready | .judged | .programming | .moving | .busy | .checking => false
+  | .off | .reset | .fastClock | .tuned | .ready | .judged | .programming | .moving | .busy | .checking => false
   | _ => true
 
 end OdoDrive.Sdhci
@@ -1117,7 +1259,7 @@ def State.patience (s : State) : Nat := match s.phase with
   | .moving => 6
   | .drained | .busy => 5
   | .identified | .sized | .checking => 4
-  | .off | .slowClock | .fastClock => 1
+  | .off | .slowClock | .lift | .fastClock => 1
   | .reset => 2
   | _ => 3
 

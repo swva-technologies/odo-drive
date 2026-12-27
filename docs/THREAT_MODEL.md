@@ -87,6 +87,15 @@ for the end of receiving. The driver waits for that, and then for the bit that s
 - **Set-up takes turns.** One device is set up at a time, and one that does not answer is given up after a limit of the
   caller's. Until then others wait.
 
+## The SD card's supply
+
+- **The slot is switched by the caller.** A caller that does not follow the driver loses the card and nothing else. No promise
+  about memory depends on the slot.
+- **A card or controller that lies about 1.8 volts** is started again, and after three times it gets 3.3. One that works
+  for a while and then fails can make the driver try again and again, each time with a cut of the power. That costs its own
+  requests, which all end in time.
+- **What the driver may send** grew by two commands, 11 and 19. Neither writes to the card.
+
 ## The Ethernet driver
 
 - **The length of a frame** comes from the controller, in 13 bits. A frame counts only if it is whole, has at least a header

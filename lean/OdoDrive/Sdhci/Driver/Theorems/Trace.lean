@@ -116,7 +116,7 @@ theorem register_same {t : Trace} {r v' v : Nat} (h : r ≠ softwareReset) :
 
 theorem tame_write (c : Config) {r : Nat} (v : Nat)
     (h : r ≠ softwareReset ∧ r ≠ hostControl2 ∧ r ≠ hostControl ∧ r ≠ command) : Tame c (.write r v) :=
-  ⟨h.1, h.2.1, fun e => absurd e h.2.2.1, fun e => absurd e h.2.2.2⟩
+  ⟨h.1, fun e => absurd e h.2.1, fun e => absurd e h.2.2.1, fun e => absurd e h.2.2.2⟩
 
 /-- Shows that each of some actions is tame, by looking at it. -/
 macro "tame" : tactic =>
@@ -145,7 +145,10 @@ theorem tame_does {c : Config} {l : List Action} (h : ∀ a ∈ l, Tame c a) (t 
           · subst hr
             exact (register_same h1).mp hx ▸ h3 rfl
           · exact w.1 x ((register_other ⟨h1, hr, by decide⟩).mp hx)
-        · exact w.2 x ((register_other ⟨h1, h2, by decide⟩).mp hx)
+        · by_cases hr : r = hostControl2
+          · subst hr
+            exact (register_same h1).mp hx ▸ h2 rfl
+          · exact w.2 x ((register_other ⟨h1, hr, by decide⟩).mp hx)
       | store => exact ha.elim
       | board r v =>
         exact ⟨fun x hx => w.1 x (register_board.mp hx), fun x hx => w.2 x (register_board.mp hx)⟩
@@ -164,7 +167,7 @@ theorem traced_plain {c : Config} {p : Phase} {t0 t : Trace} (hp : p.plain = tru
   suffix := h
   wired _ _ := w
   reset e := by subst e; cases hp
-  cleared e := by rcases e with rfl | rfl | rfl | rfl <;> cases hp
+  cleared e := by rcases e with rfl | rfl | rfl | rfl | rfl <;> cases hp
   sent e := by subst e; cases hp
   shown e := by rcases e with rfl | rfl <;> cases hp
 
@@ -210,19 +213,20 @@ theorem did_fail {c : Config} {t0 t : Trace} (s : State) (ht : t0 <:+ t) : Did c
 theorem did_issue {c : Config} {t0 t : Trace} (s : State) (stage : Stage) (before : List Action)
     (h : ∀ a ∈ before, Tame c a) (hb : ∀ a ∈ before, a.asks = false) (ht : t0 <:+ t) (w : Wired c t) :
     Did c t0 t (issue s stage before) := by
-  by_cases hs : stage = .speed
-  · subst hs
-    -- The one with data. DMA is off.
+  by_cases hs : stage = .speed ∨ stage = .tune
+  · have hset : stage.setup = [.write blockSize 64, .write blockCount 1, .write transferMode 0x10] := by
+      rcases hs with rfl | rfl <;> rfl
+    -- Those with data. DMA is off.
     have d := tame_does (l := before ++ [.write blockSize 64, .write blockCount 1, .write transferMode 0x10,
-      .write signals (2 ^ Stage.speed.awaits), .write argument (argumentOf s .speed)]) (c := c) (by
+      .write signals (2 ^ stage.awaits), .write argument (argumentOf s stage)]) (c := c) (by
         intro a ha
         rcases List.mem_append.mp ha with ha | ha
         · exact h a ha
         · refine (?_ : ∀ a ∈ _, Tame c a) a ha; tame) t
-    have e : (issue s .speed before).2.1 = (before ++ [.write blockSize 64, .write blockCount 1,
-      .write transferMode 0x10, .write signals (2 ^ Stage.speed.awaits),
-      .write argument (argumentOf s .speed)]) ++ [.write command Stage.speed.command] := by
-      simp [issue, Stage.setup]
+    have e : (issue s stage before).2.1 = (before ++ [.write blockSize 64, .write blockCount 1,
+      .write transferMode 0x10, .write signals (2 ^ stage.awaits),
+      .write argument (argumentOf s stage)]) ++ [.write command stage.command] := by
+      simp [issue, hset]
     have hw := d.1 w
     refine ⟨?_, fun k => ?_, ?_, ?_⟩
     · rw [e, added_append]
@@ -244,9 +248,10 @@ theorem did_issue {c : Config} {t0 t : Trace} (s : State) (stage : Stage) (befor
       intro v t1 hv
       rw [added_append] at hv
       rcases List.suffix_cons_iff.mp hv with hv | hv
-      · cases hv; exact .inr (by decide)
+      · cases hv; rcases hs with rfl | rfl <;> exact .inr (by decide)
       · exact d.2.2.1 v t1 hv
-  · have hset : stage.setup = [] := by cases stage <;> first | rfl | exact absurd rfl hs
+  · have hset : stage.setup = [] := by
+      cases stage <;> first | rfl | exact absurd (.inl rfl) hs | exact absurd (.inr rfl) hs
     refine did_plain ?_ rfl ht w ?_
     · intro a ha
       simp only [issue, hset, List.append_nil] at ha
@@ -256,8 +261,8 @@ theorem did_issue {c : Config} {t0 t : Trace} (s : State) (stage : Stage) (befor
         rcases ha with rfl | rfl | rfl
         · tame
         · tame
-        · refine ⟨by decide, by decide, fun h => absurd h (by decide), fun _ => ?_⟩
-          cases stage <;> first | exact absurd rfl hs | decide
+        · refine ⟨by decide, fun h => absurd h (by decide), fun h => absurd h (by decide), fun _ => ?_⟩
+          cases stage <;> first | exact absurd (.inl rfl) hs | exact absurd (.inr rfl) hs | decide
     · simp only [issue, hset, List.append_nil]
       rw [show before ++ [Action.write signals (2 ^ stage.awaits), .write argument (argumentOf s stage),
         .write command stage.command] = before ++ [.write signals (2 ^ stage.awaits),
@@ -271,10 +276,21 @@ theorem clear_tame (c : Config) : ∀ a ∈ [clear], Tame c a := by unfold clear
 
 theorem clear_silent : ∀ a ∈ [clear], a.asks = false := by simp [clear, Action.asks]
 
+/-- The driver never writes one of the bits of version 4. -/
+theorem control2_bits (s : State) : (bit (control2 s) 12 = false ∧ bit (control2 s) 10 = false) ∧
+    bit (0x40 + control2 s) 12 = false ∧ bit (0x40 + control2 s) 10 = false := by
+  unfold control2
+  split
+  · have h : s.speed % 4 < 4 := Nat.mod_lt _ (by decide)
+    generalize s.speed % 4 = n at h
+    match n, h with
+    | 0, _ | 1, _ | 2, _ | 3, _ => decide
+  · decide
+
 /-- `clear`, and after it no command. -/
 theorem did_cleared {c : Config} {t0 t : Trace} {answer : Answer} (after : List Action)
     (ha : answer.2.1 = clear :: after)
-    (hp : answer.1.phase = .fastClock ∨ answer.1.phase = .ready ∨ answer.1.phase = .judged ∨
+    (hp : answer.1.phase = .fastClock ∨ answer.1.phase = .tuned ∨ answer.1.phase = .ready ∨ answer.1.phase = .judged ∨
       answer.1.phase.plain = true)
     (h : ∀ a ∈ after, Tame c a ∧ ∀ v, a ≠ .write command v) (ht : t0 <:+ t) (w : Wired c t)
     (asks : ∀ a ∈ answer.2.1.dropLast, a.asks = false) : Did c t0 t answer := by
@@ -301,12 +317,13 @@ theorem did_speedUp {c : Config} {t0 t : Trace} (s : State) (ht : t0 <:+ t) (w :
   refine did_cleared _ rfl (.inl rfl) ?_ ht w (by simp [speedUp, clear, Action.asks])
   have h := control_bits c 6 (by simp)
   have h' := control_bits c 2 (by simp)
-  cases s.quick <;>
-    simp [Tame, softwareReset, hostControl2, hostControl, command, clockControl, h, h', Nat.add_assoc]
+  have h'' := (control2_bits s).1
+  by_cases hs : s.speed = 0 <;>
+    simp [Tame, softwareReset, hostControl2, hostControl, command, clockControl, h, h', h'', hs, Nat.add_assoc]
 
 theorem did_hearing {c : Config} {t0 t : Trace} (s : State) (p : Phase) (r : Nat) (ht : t0 <:+ t)
-    (w : Wired c t) (hp : p = .judged ∨ p.plain = true) : Did c t0 t (hearing s p r) :=
-  did_cleared [.read r] rfl (by rcases hp with h | h <;> simp [hearing, h]) (by simp [Tame]) ht w
+    (w : Wired c t) (hp : p = .tuned ∨ p = .judged ∨ p.plain = true) : Did c t0 t (hearing s p r) :=
+  did_cleared [.read r] rfl (by rcases hp with h | h | h <;> simp [hearing, h]) (by simp [Tame]) ht w
     (by simp [hearing, clear, Action.asks])
 
 theorem did_arrived {c : Config} {t0 t : Trace} (s : State) (stage : Stage) (ht : t0 <:+ t) (w : Wired c t) :
@@ -317,16 +334,21 @@ theorem did_arrived {c : Config} {t0 t : Trace} (s : State) (stage : Stage) (ht 
     unfold arrived
     simp only
     split
-    · refine did_issue s .speed _ ?_ (by simp [clear, Action.asks]) ht w
+    · exact did_speedUp _ ht w
+    · refine did_issue _ .speed _ ?_ (by simp [clear, Action.asks]) ht w
       have h' := control_bits c 2 (by simp)
       simp [Tame, clear, softwareReset, hostControl2, hostControl, command, status, h']
-    · exact did_speedUp s ht w
+  | lower =>
+    refine did_cleared [.write clockControl (divided (slow c) + 1)] rfl (.inr (.inr (.inr (.inr rfl)))) ?_ ht w
+      (by simp [arrived, clear, Action.asks])
+    simp [Tame, softwareReset, hostControl2, hostControl, command, clockControl]
   | speed =>
-    refine did_cleared [.read dataPort] rfl (.inr (.inr (.inr rfl))) (by simp [Tame]) ht w ?_
+    refine did_cleared [.read dataPort] rfl (.inr (.inr (.inr (.inr rfl)))) (by simp [Tame]) ht w ?_
     simp [arrived, clear, Action.asks]
-  | status => exact did_hearing s _ _ ht w (.inl rfl)
+  | status => exact did_hearing s _ _ ht w (.inr (.inl rfl))
+  | tune => exact did_hearing s _ _ ht w (.inl rfl)
   | go | app | select | appWires => exact issued _
-  | _ => exact did_hearing s _ _ ht w (.inr rfl)
+  | _ => exact did_hearing s _ _ ht w (.inr (.inr rfl))
 
 theorem care_events (c : Config) (l : List Span) :
     added (care c .refresh l) = [] ∧ added (care c .clean l) = [] := by
@@ -400,7 +422,8 @@ theorem register_boards (l : List (Nat × Nat)) {t : Trace} {r v : Nat} :
 theorem did_setUp {c : Config} {t0 t : Trace} (s : State) (ht : t0 <:+ t)
     (h : ∀ r v, Register t r v → v = 0) : Did c t0 t (setUp c s) := by
   -- The board's registers, and two of the controller's.
-  let first := c.board.map (fun (r, v) => Action.board r v) ++ [.write timeout 0x0e, .write power 0x0f]
+  let first := c.board.map (fun (r, v) => Action.board r v) ++
+    [.write timeout 0x0e, .write power (if c.low then 0 else 0x0f)]
   let rest : List Action := [.write statusEnable 0x23, .write errorEnable 0x3ff, .write errorSignals 0x3ff,
     .write clockControl (divided (slow c) + 1), .read clockControl]
   have e : (setUp c s).2.1 = first ++ .write hostControl (control c) :: rest := by
@@ -429,7 +452,7 @@ theorem did_setUp {c : Config} {t0 t : Trace} (s : State) (ht : t0 <:+ t)
     rw [e, added_append, added_cons]
     refine (tame_does tameRest _).1 ⟨fun v hv => ?_, fun v hv => ?_⟩
     · rw [(register_same (by decide)).mp hv]; exact h0
-    · exact boards _ v rfl ((register_other (by decide)).mp hv)
+    · rw [boards _ v rfl ((register_other (by decide)).mp hv)]; decide
   refine ⟨traced_plain rfl (d.2.2.2 _ ht) w, d.2.1, ?_, d.2.2.1⟩
   rw [e, show first ++ Action.write hostControl (control c) :: rest = (first ++ [.write hostControl (control c),
     .write statusEnable 0x23, .write errorEnable 0x3ff, .write errorSignals 0x3ff,
@@ -442,6 +465,65 @@ theorem did_setUp {c : Config} {t0 t : Trace} (s : State) (ht : t0 <:+ t)
   · simp at ha; rcases ha with rfl | rfl | rfl | rfl | rfl <;> rfl
 
 /-! ## Every step -/
+
+/-- A step that writes one register, which says nothing of memory. -/
+theorem did_write {c : Config} {t0 t : Trace} (s : State) (r v : Nat) (hp : s.phase.plain = true)
+    (a : Tame c (.write r v)) (ht : t0 <:+ t) (w : Wired c t) : Did c t0 t (s, [.write r v], []) :=
+  did_plain (by simpa using a) hp ht w (by simp)
+
+theorem hearLines_did {c : Config} {s : State} {t0 t : Trace} (v : Nat) (h : Traced c s.phase t0 t) :
+    Did c t0 (.read present v :: t) (hearLines s v) := by
+  have k := h.heard present v
+  have ht := k.suffix
+  have same : Did c t0 (.read present v :: t) (still s) := did_nothing (.inl rfl) k
+  have wired (h1 : s.phase ≠ .off) (h2 : s.phase ≠ .reset) := k.wired h1 h2
+  unfold hearLines
+  split
+  · next hp =>
+    have k' := k; rw [hp] at k'
+    split
+    · exact did_nothing (.inr ⟨_, rfl⟩) ⟨ht, fun _ _ => k'.wired (by simp) (by simp), by simp, by simp,
+        by simp, fun _ => k'.shown (.inl rfl)⟩
+    · exact did_nothing (.inl rfl) (by simpa [still, hp] using k)
+  · next hp =>
+    split
+    · exact did_write _ _ _ rfl
+        ⟨by decide, fun _ => by decide, fun h => absurd h (by decide), fun h => absurd h (by decide)⟩ ht (wired (by simp [hp]) (by simp [hp]))
+    · exact did_fail s ht
+  · next hp =>
+    split
+    · exact did_issue _ _ [] (List.forall_mem_nil _) (List.forall_mem_nil _) ht (wired (by simp [hp]) (by simp [hp]))
+    · exact did_fail s ht
+  · exact same
+
+theorem hearLevel_did {c : Config} {s : State} {t0 t : Trace} (v : Nat) (h : Traced c s.phase t0 t) :
+    Did c t0 (.read hostControl2 v :: t) (hearLevel c s v) := by
+  have k := h.heard hostControl2 v
+  have ht := k.suffix
+  have same : Did c t0 (.read hostControl2 v :: t) (still s) := did_nothing (.inl rfl) k
+  have wired (h1 : s.phase ≠ .off) (h2 : s.phase ≠ .reset) := k.wired h1 h2
+  unfold hearLevel
+  split
+  · next hp =>
+    split
+    · exact did_write _ _ _ rfl (tame_write c _ (by decide)) ht (wired (by simp [hp]) (by simp [hp]))
+    · exact did_fail s ht
+  · next hp =>
+    rw [hp] at k
+    have w := k.wired (by simp) (by simp)
+    split
+    · split
+      · exact did_issue _ _ [] (List.forall_mem_nil _) (List.forall_mem_nil _) ht w
+      · exact did_fail s ht
+    · split
+      · have d := tame_does (c := c) (l := [.write blockSize 512, .write signals 2]) (by tame)
+          (.read hostControl2 v :: t)
+        refine ⟨⟨d.2.2.2 _ ht, fun _ _ => d.1 w, by simp [finish], fun _ => ?_, by simp [finish],
+          by simp [finish]⟩, d.2.1, by simp [finish, Action.asks], d.2.2.1⟩
+        exact ((k.cleared (.inr (.inl rfl))).cons (by simp [command, blockSize])).cons
+          (by simp [command, signals])
+      · exact did_fail s ht
+  · exact same
 
 /-- **Whatever the driver hears,** the trace holds what it has to, and the rules are kept. -/
 theorem hear_did {c : Config} {s : State} {t0 t : Trace} (r v : Nat) (h : Traced c s.phase t0 t) :
@@ -473,19 +555,29 @@ theorem hear_did {c : Config} {s : State} {t0 t : Trace} (r v : Nat) (h : Traced
     · next hp =>
       rw [hp] at k
       split
-      · refine did_plain ?_ rfl ht (k.wired (by simp) (by simp)) (by simp)
-        tame
+      · split
+        · exact did_plain (by simp [still]) rfl ht (k.wired (by simp) (by simp)) (by simp [still])
+        · exact did_write _ _ _ rfl (tame_write c _ (by decide)) ht (k.wired (by simp) (by simp))
+      · exact pause _ rfl
+    · next hp =>
+      rw [hp] at k
+      split
+      · exact did_write _ _ _ rfl (tame_write c _ (by decide)) ht (k.wired (by simp) (by simp))
       · exact pause _ rfl
     · next hp =>
       rw [hp] at k
       split
       · have w := k.wired (by simp) (by simp)
-        have d := tame_does (c := c) (l := [.write clockControl (divided (full c s.quick) + 5),
-          .write blockSize 512, .write signals 2]) (by tame) (.read r v :: t)
-        refine ⟨⟨d.2.2.2 _ ht, fun _ _ => d.1 w, by simp, fun _ => ?_, by simp, by simp⟩, d.2.1,
-          by simp [Action.asks], d.2.2.1⟩
-        exact (((k.cleared (.inl rfl)).cons (by simp [command, clockControl])).cons
-          (by simp [command, blockSize])).cons (by simp [command, signals])
+        split
+        · refine did_issue _ _ _ ?_ (by simp [Action.asks]) ht w
+          refine List.forall_mem_cons.mpr ⟨tame_write c _ (by decide), ?_⟩
+          simpa [Tame, softwareReset, hostControl2, hostControl, command] using (control2_bits s).2
+        · have d := tame_does (c := c) (l := [.write clockControl (divided (full c s.speed) + 5),
+            .write blockSize 512, .write signals 2]) (by tame) (.read r v :: t)
+          refine ⟨⟨d.2.2.2 _ ht, fun _ _ => d.1 w, by simp [finish], fun _ => ?_, by simp [finish],
+            by simp [finish]⟩, d.2.1, by simp [finish, Action.asks], d.2.2.1⟩
+          exact (((k.cleared (.inl rfl)).cons (by simp [command, clockControl])).cons
+            (by simp [command, blockSize])).cons (by simp [command, signals])
       · exact pause _ rfl
     · exact same
   split
@@ -504,7 +596,12 @@ theorem hear_did {c : Config} {s : State} {t0 t : Trace} (r v : Nat) (h : Traced
       split
       · exact did_fail s ht
       · split
-        · exact did_speedUp s ht (k.wired (by simp) (by simp))
+        · have w := k.wired (by simp) (by simp)
+          split
+          · exact did_speedUp s ht w
+          · split
+            · exact did_speedUp _ ht w
+            · exact did_issue _ _ [clear] (clear_tame c) clear_silent ht w
         · exact same
     · next hp =>
       rw [hp] at k h
@@ -577,14 +674,9 @@ theorem hear_did {c : Config} {s : State} {t0 t : Trace} (r v : Nat) (h : Traced
       · exact more _ _ (by simp [hp, Phase.plain]) (k.wired (by simp) (by simp))
     · exact same
   split
-  · split
-    · next hp =>
-      rw [hp] at k
-      split
-      · exact did_nothing (.inr ⟨_, rfl⟩) ⟨ht, fun _ _ => k.wired (by simp) (by simp), by simp, by simp,
-          by simp, fun _ => k.shown (.inl rfl)⟩
-      · exact pause _ rfl
-    · exact same
+  · next hr => subst hr; exact hearLines_did v h
+  split
+  · next hr => subst hr; exact hearLevel_did v h
   · exact same
 
 /-- **Whenever the driver is called,** the same holds. -/
@@ -604,16 +696,21 @@ theorem tick_did {c : Config} {s : State} {t0 t : Trace} (h : Traced c s.phase t
   · exact did_fail s ht
   next h1 _ h2 _ =>
   have w := h.wired h1 h2
+  have waited : ∀ stage, Did c t0 t (if s.wake ≤ s.now then issue s stage [] else still s) := fun stage => by
+    split
+    · exact did_issue s _ [] (List.forall_mem_nil _) (List.forall_mem_nil _) ht w
+    · exact same
   split
   · split
-    · exact did_issue s _ [] (List.forall_mem_nil _) (List.forall_mem_nil _) ht w
+    · exact did_plain (by simpa using tame_write c 0x0f (r := power) (by decide)) rfl ht w (by simp)
     · exact same
-  · split
-    · exact did_issue s _ [] (List.forall_mem_nil _) (List.forall_mem_nil _) ht w
-    · exact same
-  · split
-    · exact did_issue s _ [] (List.forall_mem_nil _) (List.forall_mem_nil _) ht w
-    · exact same
+  iterate 4
+    · split
+      · exact asked _
+      · exact same
+  · exact waited _
+  · exact waited _
+  · exact waited _
   · exact asked _
 
 end OdoDrive.Sdhci

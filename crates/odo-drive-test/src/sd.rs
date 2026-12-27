@@ -9,6 +9,8 @@ use crate::vectors::{ensure, Failure, Vectors};
 const STATE: usize = 18;
 /// How many words the state has without the loan.
 const STATE_WORDS: usize = 15;
+/// Where the rest of it is: the speed, the level of the signals and the strikes.
+const LEVEL: usize = 37;
 /// Where the list begins.
 const LIST: usize = 640;
 
@@ -47,6 +49,14 @@ fn compare(memory: &mut Memory, vectors: &mut Vectors, whole: bool) -> Result<()
             at,
         )?;
     }
+    for i in 0..3 {
+        let expected = vectors.next()?;
+        ensure(
+            !whole || memory[LEVEL + i] == expected,
+            "the driver remembers another speed or level",
+            at,
+        )?;
+    }
     // The other words of a loan mean nothing if there is none, or if it is a flush.
     let kind = vectors.next()?;
     for i in 0..3 {
@@ -64,6 +74,7 @@ fn compare(memory: &mut Memory, vectors: &mut Vectors, whole: bool) -> Result<()
         at,
     )?;
     let blocks = vectors.next()?;
+    let supply = vectors.next()?;
     let length = vectors.next()?;
     ensure(
         memory[0] == LIST as u64 && memory[1] == LIST as u64 + length,
@@ -75,7 +86,9 @@ fn compare(memory: &mut Memory, vectors: &mut Vectors, whole: bool) -> Result<()
         ensure(word == Some(vectors.next()?), "another list", at)?;
     }
     cores::blocks(memory);
-    ensure(memory[45] == blocks, "another size", at)
+    ensure(memory[45] == blocks, "another size", at)?;
+    cores::supply(memory);
+    ensure(memory[46] == supply, "another supply", at)
 }
 
 /// Replays every vector, and says how many calls there were.
@@ -97,7 +110,7 @@ pub(crate) fn replay() -> Result<usize, Failure> {
                 continue;
             }
             lives += 1;
-            for place in [12, 13, 15, 16] {
+            for place in [12, 13, 15, 16, 47] {
                 let same = words[place] == vectors.next()?;
                 ensure(same, "the judge made something else of it", at)?;
             }

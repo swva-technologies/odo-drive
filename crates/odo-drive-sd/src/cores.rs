@@ -80,3 +80,10 @@ pub fn blocks(memory: &mut Memory) {
     // SAFETY: as in `judge`.
     unsafe { linked::odo_drive_sd_blocks(memory.as_mut_ptr()) };
 }
+
+/// Leaves what the slot has to give the card in the memory.
+#[inline]
+pub fn supply(memory: &mut Memory) {
+    // SAFETY: as in `judge`.
+    unsafe { linked::odo_drive_sd_supply(memory.as_mut_ptr()) };
+}

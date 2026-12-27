@@ -2,14 +2,14 @@
 # odo-drive
 
 Proved device drivers for [Odo](https://github.com/swva-technologies/odo), a virtual machine monitor
-for the seLe4n microkernel. Version `0.1.9`, MIT license.
+for the seLe4n microkernel. Version `0.1.10`, MIT license.
 
 **Status: the drivers for SD cards, for USB hubs, keyboards and mice, and for Ethernet are proved, and each runs on two
 emulated machines or more, one of them a Raspberry Pi 5. None has run on a real board.**
 
 | Driver | Controllers | First board |
 |---|---|---|
-| SD card | those that follow the SDHCI standard | Raspberry Pi 5, its own controller |
+| SD card | those that follow the SDHCI standard, at 3.3 volts, and at 1.8 volts up to SDR104 | Raspberry Pi 5, its own controller |
 | USB hubs, keyboards and mice | those that follow the xHCI standard | Raspberry Pi 5, the two in RP1 |
 | Ethernet | the Cadence GEM family | Raspberry Pi 5, the one in RP1 |
 

@@ -17,7 +17,8 @@ use core::ptr::NonNull;
 
 use odo_drive_core::{BoardRegisters, Buffer, Cache, Device, Layout, Machine, Region, Registers};
 use odo_drive_sd::{
-    bcm2712, Board, Card, Driver, Job, Sdhci, Submitted, LENGTH, MOST_BUFFERS, PLAIN, ROOM,
+    bcm2712, Board, Card, Driver, Job, Sdhci, Slot, Submitted, Supply, LENGTH, MOST_BUFFERS, PLAIN,
+    ROOM,
 };
 
 use crate::vectors::{ensure, Failure};
@@ -46,6 +47,26 @@ struct Place {
     pending: (usize, u32),
     /// How many bits an address has for the device.
     bits: u64,
+    /// Gives the slot what the driver says.
+    slot: fn(Supply),
+}
+
+/// The slot of a Raspberry Pi 5 hangs on two pins of the chip's own: pin 4 of the block `gio_aon` gives it power, and
+/// pin 3 changes the signals from 3.3 to 1.8 volts, as the board's device tree says.
+fn pins(supply: Supply) {
+    /// The levels of the pins, and which are not driven.
+    const DATA: usize = 0x10_7d51_7c04;
+    const INPUTS: usize = 0x10_7d51_7c08;
+    let (power, low) = match supply {
+        Supply::Off => (0, 0),
+        Supply::High => (1 << 4, 0),
+        Supply::Low => (1 << 4, 1 << 3),
+    };
+    for (register, bits) in [(DATA, power | low), (INPUTS, 0)] {
+        let register = address(register).cast::<u32>();
+        // SAFETY: only this function uses these registers, and the two pins lead to nothing but the slot.
+        unsafe { register.write_volatile(register.read_volatile() & !(3 << 3) | bits) };
+    }
 }
 
 /// The register that shows interrupt `number` of the devices, counted from 0.
@@ -68,6 +89,7 @@ pub(crate) fn run(name: &str, out: &mut impl Write) -> Result<bool, Failure> {
             registers: 0x10_00ff_f000,
             pending: pending(0x10_7fff_9000, 273),
             bits: 40,
+            slot: pins,
         };
         // SAFETY: these are the chip's own registers beside its SD controller, and no other part of this
         // program uses them. None says where the controller finds memory.
@@ -90,6 +112,8 @@ pub(crate) fn run(name: &str, out: &mut impl Write) -> Result<bool, Failure> {
             registers: 0xf104_0000,
             pending: pending(0xf900_0000, 126),
             bits: 44,
+            // The controller's own registers do it.
+            slot: |_| {},
         };
         on(&place, &PLAIN, BoardRegisters::none, out)?;
     } else {
@@ -131,7 +155,8 @@ pub(crate) fn now() -> u64 {
     (u128::from(count) * 1_000_000 / u128::from(frequency.max(1))) as u64
 }
 
-/// Everything on one machine: with descriptors that have long addresses, and with those that have short ones.
+/// Everything on one machine: with descriptors that have long addresses and signals at 3.3 volts, and with those that
+/// have short ones and signals at 1.8.
 fn on<B: Layout>(
     place: &Place,
     board: &Board,
@@ -145,7 +170,17 @@ fn on<B: Layout>(
         NonNull::from(&mut table.0).cast::<u8>(),
         NonNull::from(&mut data.0).cast::<u8>(),
     );
-    for (bits, limit) in [(place.bits, LIMIT), (32, LIMIT), (place.bits, 0)] {
+    // Whoever used the card before may have left its signals at 1.8 volts.
+    for supply in [Supply::Off, Supply::High] {
+        (place.slot)(supply);
+        let since = now();
+        while now() - since < 50_000 {}
+    }
+    for (bits, limit, slot) in [
+        (place.bits, LIMIT, Slot::Fixed),
+        (32, LIMIT, Slot::Switched),
+        (place.bits, 0, Slot::Switched),
+    ] {
         let bytes = core::cell::Cell::new([0; 2]);
         // SAFETY: the registers are those of a controller of the kind that `Sdhci` describes, which is quiet
         // after the machine's start or after the driver before was idle. Both parts of the memory live as
@@ -165,19 +200,22 @@ fn on<B: Layout>(
             }
         };
         let lender = Lender(data_at);
-        let driver = Driver::new(&mut memory, device, board, bits, limit)
+        let driver = Driver::new(&mut memory, device, board, bits, limit, slot)
             .map_err(|_| Failure("the controller was refused", bits as usize))?;
         let mut caller = Caller {
             driver,
             pending: place.pending,
+            slot: place.slot,
             calls: 0,
         };
+        caller.switch();
         let card = caller.card()?;
         let _ = writeln!(
             out,
             "a card with {} blocks, with addresses of {bits} bits, after {} calls",
             card.blocks, caller.calls
         );
+        speed(place, &mut caller, out);
         ensure(card.blocks >= BLOCKS && card.number == 1, "another card", 0)?;
         if limit == 0 {
             stopped(&mut caller, &lender, out)?;
@@ -189,6 +227,25 @@ fn on<B: Layout>(
         }
     }
     Ok(())
+}
+
+/// Says how fast the card is, as the controller has it.
+fn speed<M: Machine>(place: &Place, caller: &mut Caller<'_, M>, out: &mut impl Write) {
+    // SAFETY: reading this register changes nothing.
+    let control = unsafe {
+        address(place.registers + 0x3e)
+            .cast::<u16>()
+            .read_volatile()
+    };
+    let _ = match (caller.driver.supply(), control & 0x8f) {
+        (Supply::High, 0) => writeln!(out, "its signals are at 3.3 volts"),
+        (Supply::Low, 0x8b) => writeln!(out, "its signals are at 1.8 volts, tuned for SDR104"),
+        (Supply::Low, 0x8a) => writeln!(out, "its signals are at 1.8 volts, tuned for SDR50"),
+        (supply, _) => writeln!(
+            out,
+            "its signals are {supply:?}, the controller has {control:#x}"
+        ),
+    };
 }
 
 /// Each request is out of time at once, so the controller is reset while blocks are on their way. When the
@@ -235,6 +292,13 @@ fn stopped<M: Machine>(
         out,
         "{TIMES} requests were stopped, {moved} of them after blocks had come, and none wrote later"
     );
+    // Something is wrong at 1.8 volts, so it goes back.
+    let supply = caller.driver.supply();
+    ensure(
+        supply != Supply::Low,
+        "still at 1.8 volts after failures",
+        TIMES,
+    )?;
     Ok(())
 }
 
@@ -271,7 +335,11 @@ fn pulled<M: Machine>(
         "other blocks were read",
         5000,
     )?;
-    let _ = writeln!(out, "the card was found again");
+    let _ = writeln!(
+        out,
+        "the card was found again, {:?}",
+        caller.driver.supply()
+    );
     Ok(())
 }
 
@@ -331,10 +399,16 @@ fn written(first: u64, round: u64) -> impl Fn(usize) -> u64 {
 struct Caller<'a, M> {
     driver: Driver<'a, M>,
     pending: (usize, u32),
+    slot: fn(Supply),
     calls: usize,
 }
 
 impl<M: Machine> Caller<'_, M> {
+    /// Duty C11 of `docs/CALLER.md`, after each call.
+    fn switch(&mut self) {
+        (self.slot)(self.driver.supply());
+    }
+
     /// Waits for a reason to call, and calls.
     fn turn(&mut self) -> Result<odo_drive_sd::Heard, Failure> {
         let (register, bit) = self.pending;
@@ -348,9 +422,9 @@ impl<M: Machine> Caller<'_, M> {
             time = now();
         }
         self.calls += 1;
-        self.driver
-            .poll(time)
-            .map_err(|_| Failure("a fault", self.calls))
+        let heard = self.driver.poll(time);
+        self.switch();
+        heard.map_err(|_| Failure("a fault", self.calls))
     }
 
     /// Waits for a card, up to three minutes.
@@ -374,6 +448,7 @@ impl<M: Machine> Caller<'_, M> {
     fn after(&mut self, wait: u64, job: Job<'_>) -> Result<Option<u64>, Failure> {
         let since = now();
         let submitted = self.driver.submit(since, job);
+        self.switch();
         let submitted = submitted.map_err(|_| Failure("a fault while submitting", self.calls))?;
         let Submitted::Accepted(ticket) = submitted else {
             return Ok(None);

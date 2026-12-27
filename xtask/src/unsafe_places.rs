@@ -21,7 +21,7 @@ const ALLOWED: &[(&str, Option<usize>)] = &[
     ("crates/odo-drive-core/src/shared.rs", Some(4)),
     // The faces of the SD card driver's cores.
     ("odo-drive-sd: calls.rs", Some(1)),
-    ("crates/odo-drive-sd/src/cores.rs", Some(3)),
+    ("crates/odo-drive-sd/src/cores.rs", Some(4)),
     // The faces of the USB driver's cores.
     ("odo-drive-usb: calls.rs", Some(1)),
     ("crates/odo-drive-usb/src/cores.rs", Some(3)),

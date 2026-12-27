@@ -35,6 +35,9 @@ theorem sd_stepper : Core.Sdhci.stepper.Promise := Core.Sdhci.stepper_keeps
 /-- The code that says how large the card is. -/
 theorem sd_counter : Core.Sdhci.counter.Promise := Core.Sdhci.counter_keeps
 
+/-- The code that says what the slot has to give the card. -/
+theorem sd_supplier : Core.Sdhci.supplier.Promise := Core.Sdhci.supplier_keeps
+
 /-- The xHCI driver, as every driver. -/
 theorem xhci_driver : Xhci.host.driver.Promise := Xhci.driver_keeps
 

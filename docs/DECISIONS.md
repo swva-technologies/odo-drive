@@ -54,6 +54,13 @@ technical choice made while planning; the maintainer can change any of them. Num
 | D46 | The driver asks the link chip once a second whether there is a link, by the registers that every such chip has. What one chip needs beside them is data of the board part: up to four fixes, done before each new link | Default |
 | D47 | The Ethernet driver is tested in QEMU's own network, by addresses that it hands out and pings that it answers. The same program works at any home network with a real board | Default |
 | D48 | The xHCI driver writes the address of its table of events twice: before the table has a segment, and after. This one order is right for every controller, so the configuration has no field for a DWC3 | Default |
+| D49 | The modes of SD cards at 1.8 volts are tested in QEMU, whose card learns them in `rpi5_machine`. The whole driver then runs in them on two machines. A real board shows the rest | Maintainer |
+| D50 | The caller says whether its slot can be switched (`Slot`). Without that, or if the controller has no SDR104, all stays as before: 3.3 volts, up to 50 MHz | Default |
+| D51 | The driver says after each call what the slot has to give (`supply`), and the caller switches. The switches are no part of the controller, and which they are depends on the board | Default |
+| D52 | With such a slot, every start of a card begins with 50 milliseconds without power. A card leaves 1.8 volts in no other way | Default |
+| D53 | Of the modes at 1.8 volts, the driver takes SDR104, and SDR50 if the card has no SDR104. Not DDR50, and it asks for no more than the current that every card may draw | Default |
+| D54 | If the way to 1.8 volts, or something there, fails three times, the card runs at 3.3 volts until no card is found | Default |
+| D55 | The controller is tuned once for each start of a card, and not again while it runs. If the right moment to listen drifts away, a request fails, and the card starts again | Default |
 
 ## D7: a core that lists actions
 
@@ -168,3 +175,19 @@ makes both the same.
 The driver tells the controller that there is something to send by a bit. If the controller has just found nothing more
 to send, it may miss that. Linux has such a rule for some of these controllers. Telling again costs one write each
 millisecond, and only while frames wait. So it is done for all, and no list of faulty versions is needed.
+
+## D51: who switches the slot
+
+On a Raspberry Pi 5 two pins of the chip switch the slot, and they belong to no SDHCI controller. On other boards the
+controller does it, or a chip on another bus. A list of actions for all of these would bring the board into the driver.
+So the driver only says what is needed, and its own part waits as long as the standard asks for. The promises
+`supply_fixed`, `supply_cut` and `supply_seen` say when that changes: the signals never go back to 3.3 volts without a cut,
+and a caller that looks after each call misses no cut.
+
+A caller that does not switch harms nobody. The card does not answer, and after three times it runs at 3.3 volts.
+
+## D55: tuned once
+
+The standard has a timer and a sign of the controller for tuning again. The controller of the Raspberry Pi 5 says that it
+needs no timer. Tuning again while requests run is a second way through the driver that no emulator can test, because its
+signals do not drift. A real board has to show whether it is needed.

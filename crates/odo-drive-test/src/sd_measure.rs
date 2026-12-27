@@ -12,7 +12,7 @@ use core::ptr::NonNull;
 
 use odo_drive_core::{Buffer, Fault, Machine};
 use odo_drive_sd::cores::{self, Call, Memory};
-use odo_drive_sd::{Driver, Job, Sdhci, Submitted, PLAIN, ROOM};
+use odo_drive_sd::{Driver, Job, Sdhci, Slot, Submitted, PLAIN, ROOM};
 
 use crate::constant::{constant, Parts};
 use crate::sd_written;
@@ -177,7 +177,8 @@ fn whole(out: &mut impl Write, retired: fn() -> u64) -> Result<(), Failure> {
     let mut memory = [0; ROOM];
     // SAFETY: as above.
     let machine = unsafe { constant(start, &one, [Sdhci; 2], &ANSWERS) }.ok_or(no)?;
-    let mut driver = Driver::new(&mut memory, machine, &PLAIN, 40, 1_000_000).map_err(|_| no)?;
+    let mut driver =
+        Driver::new(&mut memory, machine, &PLAIN, 40, 1_000_000, Slot::Fixed).map_err(|_| no)?;
     let mut now = 0;
     while driver.card().is_none() {
         let heard = driver.poll(now).map_err(|_| no)?;

@@ -44,15 +44,21 @@ Turn the Pi on. The serial port says:
 | `lists of actions: … vectors agree` and `SD card driver: … vectors agree` | the cores do on this processor what the specification says |
 | `hostile devices, …` | so does the rest |
 | `a card with … blocks, with addresses of 40 bits` | the card started, and its size is right. Compare it with the label |
+| `its signals are at 3.3 volts` | the first round does not use the switches of the slot |
 | `… with addresses of 32 bits` | every read, write, flush and refusal was right with long addresses, and the card started again |
-| `take the card out` | the same with short addresses. **Pull the card within a minute** |
+| `its signals are at 1.8 volts, tuned for SDR104` | the card changed its signals, and the controller was tuned. `SDR50` is right for a slower card. **`High` or 3.3 volts here means** that the card cannot, or that it failed three times: try another card, and write it down |
+| `take the card out` | the same with short addresses, at 1.8 volts. **Pull the card within a minute** |
 | `put the card back` | the driver noticed. **Put it back within three minutes** |
-| `the card was found again` | |
+| `the card was found again, Low` | and is at 1.8 volts again. `High` is 3.3 |
 | `50 requests were stopped, … and none wrote later` | see below |
 | `all is well` | the end |
 
 Any other line that ends the run names what went wrong. Then put the card into a computer and run
 `cargo xtask card /dev/…`. It compares the card with what must be on it, and only reads.
+
+**At 1.8 volts** no emulator can show whether the pins switch the slot, whether the times suffice, whether the controller
+finds the right moment to listen, and whether the wires carry 200 MHz. If blocks are read wrongly in this round and not in
+the first, the mode must not be used on this board: `Slot::Fixed` turns it off.
 
 **The late write** is assumption A3 of the [threat model](THREAT_MODEL.md): when the controller says that it has
 stopped, it no longer writes. The program stops 50 reads by a reset, each a little later than the one before. When the
@@ -66,7 +72,9 @@ The program does not do these. They need the caches on, and a caller.
 
 - the time and the processor load of reads and writes of 4 KiB, 64 KiB and 1 MiB;
 - the cache operations, with the memory cached and with it uncached;
-- a day of requests without an error;
+- a day of requests without an error, also at 1.8 volts, with the board getting warm: the driver tunes the controller only
+  when a card starts;
+- how often the driver falls back to 3.3 volts;
 - a card of each kind at hand, one of them older than 2010, which must be refused or work.
 
 Write what was seen into [`HANDOVER.md`](HANDOVER.md), with the board's revision, the firmware's version and the
@@ -124,8 +132,8 @@ caches: the time and the processor load of frames of 60 and of 1,514 bytes in ea
 ## What is not known of this board
 
 Read in Raspberry Pi's Linux and not seen: that the controller says the same of itself as in QEMU's model, that its clock
-runs at 200 MHz when the firmware is done, that interrupt 273 shows as pending to a program at EL2, and that the
-slot has power without anybody asking for it. For USB: that the firmware leaves the way
+runs at 200 MHz when the firmware is done, that interrupt 273 shows as pending to a program at EL2, that the
+slot has power without anybody asking for it, and that pins 3 and 4 of `gio_aon` switch it. For USB: that the firmware leaves the way
 to RP1 open, that the registers are at `0x1f00200000`, that RP1 finds the main memory at `0x1000000000`, and that each
 controller has its two ports for USB 2 before the one for USB 3. For Ethernet: that the registers are at `0x1f00100000`, that the link chip is out of its reset, how many
 queues the controller has, and how it shows that receiving has stopped.

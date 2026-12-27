@@ -16,16 +16,16 @@ open OdoDrive.Sdhci (spans Config State Phase Stage Answer Job configOf stateIn 
 
 variable {m : M} {s : State}
 
-theorem number_small (p : Phase) : p.number < 21 ∨ 32 ≤ p.number ∧ p.number < 44 := by
+theorem number_small (p : Phase) : p.number < 27 ∨ 32 ≤ p.number ∧ p.number < 46 := by
   cases p with
   | sent stage => cases stage <;> decide
   | _ => decide
 
-theorem phaseOf_known {n : Nat} (h : n < 21 ∨ 32 ≤ n ∧ n < 44) : (phaseOf n).isSome = true := by
-  have all : ∀ n, n < 44 → n < 21 ∨ 32 ≤ n ∧ n < 44 → (phaseOf n).isSome = true := by decide
+theorem phaseOf_known {n : Nat} (h : n < 27 ∨ 32 ≤ n ∧ n < 46) : (phaseOf n).isSome = true := by
+  have all : ∀ n, n < 46 → n < 27 ∨ 32 ≤ n ∧ n < 46 → (phaseOf n).isSome = true := by decide
   exact all n (by omega) h
 
-theorem phaseOf_none {n : Nat} (h : ¬ (n < 21 ∨ 32 ≤ n ∧ n < 44)) : phaseOf n = none := by
+theorem phaseOf_none {n : Nat} (h : ¬ (n < 27 ∨ 32 ≤ n ∧ n < 46)) : phaseOf n = none := by
   cases e : phaseOf n with
   | none => rfl
   | some p => exact absurd (phaseOf_some e ▸ number_small p) h
@@ -47,12 +47,12 @@ theorem step_does (h : Shows m s) {what a b count now : UInt64} {x : OdoDrive.Sd
       OdoDrive.Core.Actions.Listed m' answer.2.1 ∧ OdoDrive.Sdhci.newsOf m'.words x.job = answer.2.2 ∧
       m'.rounds ≤ m.rounds + 18560 := by
   have hwhat : what ≤ 4 := Decidable.byContradiction fun c => by rw [callOf_none c] at hx; cases hx
-  have phase : m.words 18 < 21 ∨ 32 ≤ m.words 18 ∧ m.words 18 < 44 := by
+  have phase : m.words 18 < 27 ∨ 32 ≤ m.words 18 ∧ m.words 18 < 46 := by
     have := number_small s.phase
     rw [← word_eq, ← h.phase] at this
     simp only [UInt64.lt_iff_toNat_lt, UInt64.le_iff_toNat_le]
     exact this
-  have cond : (m.words 18 < 21 ∨ 32 ≤ m.words 18 ∧ m.words 18 < 44) ∧ what ≤ 4 ∧ m.words 8 ≤ 15 ∧ m.words 13 ≤ 128 ∧
+  have cond : (m.words 18 < 27 ∨ 32 ≤ m.words 18 ∧ m.words 18 < 46) ∧ what ≤ 4 ∧ m.words 8 ≤ 15 ∧ m.words 13 ≤ 128 ∧
       m.words 15 ≤ 800 ∧ m.words 17 ≤ 8 ∧ m.words 35 ≤ 65535 ∧ m.words 36 ≤ 128 := by
     simp only [UInt64.le_iff_toNat_le (b := 15), UInt64.le_iff_toNat_le (b := 128), UInt64.le_iff_toNat_le (b := 800),
       UInt64.le_iff_toNat_le (b := 8), UInt64.le_iff_toNat_le (b := 65535)]
@@ -71,7 +71,7 @@ theorem step_does (h : Shows m s) {what a b count now : UInt64} {x : OdoDrive.Sd
     rw [w1 8 (by decide) (by decide), w1 9 (by decide) (by decide), w1 10 (by decide) (by decide),
       w1 11 (by decide) (by decide), w1 12 (by decide) (by decide), w1 13 (by decide) (by decide),
       w1 14 (by decide) (by decide), w1 15 (by decide) (by decide), w1 16 (by decide) (by decide),
-      w1 17 (by decide) (by decide), w1 64 (by decide) (by decide), w1 65 (by decide) (by decide),
+      w1 17 (by decide) (by decide), w1 47 (by decide) (by decide), w1 64 (by decide) (by decide), w1 65 (by decide) (by decide),
       spans_congr (w := m.words) fun j _ _ => w1 j (by omega) (by omega)]
     congr 1
     refine List.map_congr_left fun i hi => ?_
@@ -84,7 +84,8 @@ theorem step_does (h : Shows m s) {what a b count now : UInt64} {x : OdoDrive.Sd
       w1 22 (by decide) (by decide), w1 23 (by decide) (by decide), w1 24 (by decide) (by decide),
       w1 25 (by decide) (by decide), w1 26 (by decide) (by decide), w1 27 (by decide) (by decide),
       w1 28 (by decide) (by decide), w1 29 (by decide) (by decide), w1 30 (by decide) (by decide),
-      w1 31 (by decide) (by decide), w1 32 (by decide) (by decide),
+      w1 31 (by decide) (by decide), w1 32 (by decide) (by decide), w1 37 (by decide) (by decide),
+      w1 38 (by decide) (by decide), w1 39 (by decide) (by decide),
       loan_congr h.lent fun j hj => w1 j (by omega) (by omega)]
   have h41 : m1.words 41 = 0 := by subst hm1; simp
   have h40 : m1.words 40 = 1 := by subst hm1; simp
@@ -233,7 +234,7 @@ theorem counter_keeps : counter.Promise where
     | none =>
       have no : ¬ (m.words 18 - 15 < 6 ∨ m.words 18 = 43) := by
         intro c
-        have : (m.words 18).toNat < 21 ∨ 32 ≤ (m.words 18).toNat ∧ (m.words 18).toNat < 44 := by
+        have : (m.words 18).toNat < 27 ∨ 32 ≤ (m.words 18).toNat ∧ (m.words 18).toNat < 46 := by
           have t := (m.words 18).toNat_lt
           rcases c with c | c
           · rw [UInt64.lt_iff_toNat_lt, UInt64.toNat_sub] at c; simp at c; omega
@@ -255,6 +256,55 @@ theorem counter_keeps : counter.Promise where
       split
       · exact cap
       · rfl
+  bounded _ _ := Nat.le_refl _
+
+/-- What the slot has to give the card, as a core. -/
+def supplier : Core Unit (Nat → UInt64) Nat where
+  specification _ words := OdoDrive.Sdhci.supplyIn words
+  running _ words := ((supply ⟨words, 0⟩).words 46).toNat
+  rounds _ words := (supply ⟨words, 0⟩).rounds
+  budget _ := 0
+
+theorem supplier_keeps : supplier.Promise where
+  equal _ words := by
+    show ((supply ⟨words, 0⟩).words 46).toNat = OdoDrive.Sdhci.supplyIn words
+    obtain ⟨m, hm⟩ : ∃ m : M, m = ⟨words, 0⟩ := ⟨_, rfl⟩
+    have hw : m.words = words := by rw [hm]
+    rw [← hm, ← hw]
+    unfold supply OdoDrive.Sdhci.supplyIn
+    simp only [Mem.words_set, UInt64.reduceToNat, ite_true]
+    show (if m.words 47 = 1 ∧ (m.words 18 < 27 ∨ 32 ≤ m.words 18 ∧ m.words 18 < 46) then
+        if m.words 18 ≤ 2 ∨ m.words 18 = 21 then (0 : UInt64) else if 2 ≤ m.words 38 then 2 else 1
+      else 1).toNat = _
+    have known : (m.words 18 < 27 ∨ 32 ≤ m.words 18 ∧ m.words 18 < 46) ↔
+        ((m.words 18).toNat < 27 ∨ 32 ≤ (m.words 18).toNat ∧ (m.words 18).toNat < 46) := by
+      simp only [UInt64.lt_iff_toNat_lt, UInt64.le_iff_toNat_le]; exact Iff.rfl
+    cases e : phaseOf (m.words 18).toNat with
+    | none =>
+      have no : ¬ (m.words 18 < 27 ∨ 32 ≤ m.words 18 ∧ m.words 18 < 46) := by
+        intro c
+        have := phaseOf_known (known.mp c)
+        rw [e] at this; cases this
+      rw [ite_eq_right (fun c : m.words 47 = 1 ∧ _ => no c.2)]; rfl
+    | some p =>
+      have w : m.words 18 = word p := UInt64.toNat_inj.mp (by rw [word_eq, phaseOf_some e])
+      have yes : m.words 18 < 27 ∨ 32 ≤ m.words 18 ∧ m.words 18 < 46 :=
+        known.mpr (by rw [← phaseOf_some e]; exact number_small p)
+      have b : (configOf m.words).low = true ↔ m.words 47 = 1 := by simp [configOf]
+      have l : 2 ≤ m.words 38 ↔ (stateIn m.words p).level = .low := (levels _).2
+      have r : (m.words 18 ≤ 2 ∨ m.words 18 = 21) ↔ p = .off ∨ p = .reset ∨ p = .slowClock ∨ p = .cut := by
+        rw [w]
+        cases p with
+        | sent stage => cases stage <;> decide
+        | _ => decide
+      have q : (stateIn m.words p).phase = p := rfl
+      simp only [yes, and_true, r, l]
+      unfold OdoDrive.Sdhci.supplyOf
+      simp only [b, q]
+      by_cases c : m.words 47 = 1
+      · simp only [c, ite_true]
+        by_cases d : (stateIn m.words p).level = .low <;> simp only [d, ite_true, ite_false] <;> cases p <;> simp
+      · simp only [c, ite_false]; rfl
   bounded _ _ := Nat.le_refl _
 
 /-! ## A call is what the driver does -/

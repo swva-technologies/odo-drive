@@ -137,6 +137,33 @@ theorem fate_arrived {c : Config} {s : State} {stage : Stage} (h : Sane s) (hp :
       · exact fate_start h hw hr rfl rfl rfl rfl
     | _ => exact fate_start h hw hr rfl rfl rfl rfl
 
+theorem fate_lines {s : State} (h : Sane s) (v : Nat) : Fate s (hearLines s v) := by
+  unfold hearLines
+  split
+  · split
+    · exact fate_moving h (.inr (by assumption)) (.inr rfl) rfl rfl rfl rfl
+    · exact fate_still h rfl rfl rfl rfl rfl
+  iterate 2
+    · next hp =>
+      split
+      · exact fate_start h (by rw [hp]; rfl) (by simp [hp]) rfl rfl rfl rfl
+      · exact fate_fail h
+  · exact fate_still h rfl rfl rfl rfl rfl
+
+theorem fate_level {c : Config} {s : State} (h : Sane s) (v : Nat) : Fate s (hearLevel c s v) := by
+  unfold hearLevel
+  split
+  · next hp =>
+    split
+    · exact fate_start h (by rw [hp]; rfl) (by simp [hp]) rfl rfl rfl rfl
+    · exact fate_fail h
+  · next hp =>
+    repeat' split
+    all_goals first
+      | exact fate_fail h
+      | exact fate_start h (by rw [hp]; rfl) (by simp [hp]) rfl rfl rfl rfl
+  · exact fate_still h rfl rfl rfl rfl rfl
+
 /-- Whatever the driver hears, its request goes on in one of these ways. -/
 theorem hear_fate {c : Config} {s : State} (h : Sane s) (r v : Nat) : Fate s (hear c s r v) := by
   have same : Fate s (still s) := fate_still h rfl rfl rfl rfl rfl
@@ -149,9 +176,10 @@ theorem hear_fate {c : Config} {s : State} (h : Sane s) (r v : Nat) : Fate s (he
     | exact fate_arrived h (by assumption)
     | exact fate_succeed h (by assumption)
     | exact fate_flushed h (by assumption)
+    | exact fate_lines h v
+    | exact fate_level h v
     | exact fate_moving h (.inl (by assumption)) (.inl rfl) rfl rfl rfl rfl
     | exact fate_moving h (.inl (by assumption)) (.inr rfl) rfl rfl rfl rfl
-    | exact fate_moving h (.inr (by assumption)) (.inr rfl) rfl rfl rfl rfl
     | exact fate_flush h (.inr (.inl (by assumption))) (.inr (.inr rfl)) rfl rfl rfl rfl
     | exact fate_start h (Eq.trans (congrArg Phase.working (by assumption)) rfl)
         (fun e => by simp_all) rfl rfl rfl rfl
@@ -184,10 +212,15 @@ theorem tick_fate {s : State} (h : Sane s) :
       split
       · exact fate_start h (by rw [hp]; rfl) (by simp [hp]) rfl rfl rfl rfl
       · exact same
-    · next hp =>
-      split
-      · exact fate_start h (by rw [hp]; rfl) (by simp [hp]) rfl rfl rfl rfl
-      · exact same
+    iterate 4
+      · split
+        · exact asked _
+        · exact same
+    iterate 2
+      · next hp =>
+        split
+        · exact fate_start h (by rw [hp]; rfl) (by simp [hp]) rfl rfl rfl rfl
+        · exact same
     · next hp =>
       split
       · exact fate_flush h (.inr (.inr hp)) (.inl rfl) rfl rfl rfl rfl

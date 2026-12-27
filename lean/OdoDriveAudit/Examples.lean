@@ -62,7 +62,7 @@ def memory : Memory :=
 theorem memory_valid : memory.Valid :=
   ⟨by decide, by decide, by decide, by simp [memory, Sharing.Whole]⟩
 
-example : Sdhci.Config.Valid ⟨memory, true, 128, 1000, 200, true, []⟩ :=
+example : Sdhci.Config.Valid ⟨memory, true, 128, 1000, 200, true, true, []⟩ :=
   ⟨memory_valid, by decide, by decide, by decide⟩
 
 example : Xhci.Config.Valid

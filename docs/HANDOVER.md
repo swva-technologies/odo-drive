@@ -6,7 +6,7 @@ Ethernet.
 
 ## What to pin
 
-The commit on `main` that merges version 0.1.9. Lean 4.37.1, Rust 1.94.1, no dependencies. It holds the drivers for SD
+The commit on `main` that merges version 0.1.10. Lean 4.37.1, Rust 1.94.1, no dependencies. It holds the drivers for SD
 cards, USB and Ethernet.
 
 | | |
@@ -22,11 +22,11 @@ All in the module `OdoDrive.Sdhci.Driver.Theorems.Promises`, unless another is n
 |---|---|
 | `OdoDrive.Sdhci.transferAddresses_in_driverRegion` | **every address and length that the controller follows lies in the memory that the driver was given,** on every input |
 | `OdoDrive.Sdhci.driver_keeps` | all of `Driver.Promise`: each completion ends one request once, no buffer goes back while the device may write to it, every request ends in time |
-| `OdoDrive.Sdhci.card_keeps` | all of `Sdhci.Card.Promise`: a request outside the card is refused, the command and the place on the card are those that were asked for, the size is what the card says. While a request is open, the driver asks to be called no later than at the end of its limit |
+| `OdoDrive.Sdhci.card_keeps` | all of `Sdhci.Card.Promise`: a request outside the card is refused, the command and the place on the card are those that were asked for, the size is what the card says. While a request is open, the driver asks to be called no later than at the end of its limit. The signals of a slot go back to 3.3 volts only after a cut of its power, and a caller that looks after each call sees every cut |
 | `OdoDrive.Sdhci.failed_write_doubted`, `doubt_stays` and `doubtful_flush_fails` | the next flush after a failed write fails too (decision D28) |
 | `OdoDrive.Sdhci.questions_end` | a call reads at most 23 registers in a row after the first |
 | `OdoDrive.Sdhci.judge_keeps`, in `OdoDrive.Sdhci.Judge.Theorems` | only a controller and memory that the driver can serve are accepted |
-| `OdoDrive.Core.Sdhci.stepper_keeps` and `counter_keeps`, in `OdoDrive.Sdhci.Driver.Refinement.Calls` | the linked code answers what the specification says, on any content of its memory, with bounded work |
+| `OdoDrive.Core.Sdhci.stepper_keeps`, `counter_keeps` and `supplier_keeps`, in `OdoDrive.Sdhci.Driver.Refinement.Calls` | the linked code answers what the specification says, on any content of its memory, with bounded work |
 | `OdoDrive.Core.Sdhci.judging_keeps`, in `OdoDrive.Sdhci.Judge.Refinement` | so does the judge |
 | `OdoDrive.Core.Sdhci.call_is_steps`, in `OdoDrive.Sdhci.Driver.Refinement.Calls` | a call of the linked code is one or two steps of the driver that the promises are about |
 
@@ -61,15 +61,15 @@ All of these use only `propext`, `Classical.choice` and `Quot.sound`. The list w
 
 ## What Odo has to do
 
-[`CALLER.md`](CALLER.md), duties C1 to C10 and the section on each driver. In short: its own memory for the
-device with true bus addresses, cache operations or uncached memory, interrupts, the time, and the slot's power.
+[`CALLER.md`](CALLER.md), duties C1 to C11 and the section on each driver. In short: its own memory for the
+device with true bus addresses, cache operations or uncached memory, interrupts, the time, and the switches of the SD card's slot.
 
 ## What works, and how it was tested
 
 | Controller | Board | Tested |
 |---|---|---|
-| SDHCI 3.00 or later with ADMA2 | Raspberry Pi 5, `brcm,bcm2712-sdhci` | on the emulated board of `rpi5_machine` at commit `1d0ec36`. **Not on a real one** |
-| the same | Xilinx Versal | on QEMU's `xlnx-versal-virt`, version 8.2.2. Not on a real one |
+| SDHCI 3.00 or later with ADMA2 | Raspberry Pi 5, `brcm,bcm2712-sdhci` | on the emulated board of `rpi5_machine` at commit `bd38aa3`. **Not on a real one** |
+| the same | Xilinx Versal | on QEMU's `xlnx-versal-virt`, by the same QEMU. Not on a real one |
 | xHCI, at the speeds of USB 1 and 2 | none | on QEMU's `virt` with `qemu-xhci`, version 8.2.2 |
 | the same, inside a DWC3 | Xilinx Versal | on QEMU's `xlnx-versal-virt`. Not on a real one |
 | the same | Raspberry Pi 5, the two in RP1 | on the emulated board of `rpi5_machine`. **Not on a real one** |
@@ -85,15 +85,19 @@ interrupt's number fit together, as Linux and the data sheet describe them. The 
 the other machines, with the board's numbers. So it says little about the chip itself: how many queues it has, the reset
 and the clock of the link chip, the pins, caches, or a write that comes late.
 
-**SD.** Cards of the kinds SDHC and SDXC, at 3.3 volts, up to 50 MHz, with four wires. On both machines, with long and
-with short addresses:
+**SD.** Cards of the kinds SDHC and SDXC, with four wires. At 3.3 volts up to 50 MHz, and with `Slot::Switched` at 1.8 volts up
+to 208 MHz, in the modes SDR104 and SDR50. **Nothing at 1.8 volts was ever run on a real board.** The emulated card and controller
+follow the standard's steps, and refuse a wrong order. They have no wires, so they say nothing about the timing. If in doubt, use
+`Slot::Fixed`, which is as the driver was before 0.1.10. On both machines, with long addresses at 3.3 volts and with short ones
+at 1.8:
 
 - reads and writes of 1 to 256 blocks in 1 to 128 buffers, with a flush after each write, compared with the card from
   outside;
 - requests that must be refused; a card taken out and put back; reads stopped halfway.
 
-Beside that, 8,190 answers of the specification were compared with the linked code, and 500 controllers that lie, stall or
-go away were played against the whole driver. Every address that they got was compared with what was lent.
+Beside that, 8,950 answers of the specification were compared with the linked code, and 700 controllers that lie, stall or
+go away were played against the whole driver. Every address that they got was compared with what was lent,
+and every command had to find the slot at the level of the controller.
 
 **USB.** Hubs, up to five in a row, and keyboards and mice with the boot protocol. Two devices at one Versal controller,
 up to 32 at others. On both machines a script typed, held keys together, moved the mouse, and took out and put back
@@ -117,7 +121,7 @@ serve another.
 
 ## Measurements
 
-In [the plan](../planning/PLAN.md), steps 3 to 5. They are instruction counts and say nothing about time.
+In [the plan](../planning/PLAN.md), steps 3 to 7. They are instruction counts and say nothing about time.
 
 ## What is trusted or not proved
 

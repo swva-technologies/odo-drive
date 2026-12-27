@@ -15,7 +15,7 @@ open OdoDrive.Core.Actions (Listed)
 
 open OdoDrive.Actions (encode Fits)
 
-open OdoDrive.Sdhci (Config State Phase Stage Answer Job stateIn configOf loanOf Shaped writtenOf)
+open OdoDrive.Sdhci (Config State Phase Stage Answer Job stateIn configOf loanOf Shaped writtenOf levelOf)
 
 variable {m m' : M} {s : State}
 
@@ -49,6 +49,12 @@ theorem Shows.fetched (h : Shows m s) : (m.words 31).toNat = s.fetched := by rw 
 
 theorem Shows.quick (h : Shows m s) : decide (m.words 32 = 1) = s.quick := by rw [← h.state]; rfl
 
+theorem Shows.speed (h : Shows m s) : (m.words 37).toNat % 4 = s.speed := by rw [← h.state]; rfl
+
+theorem Shows.level (h : Shows m s) : levelOf (m.words 38).toNat = s.level := by rw [← h.state]; rfl
+
+theorem Shows.strikes (h : Shows m s) : (m.words 39).toNat % 4 = s.strikes := by rw [← h.state]; rfl
+
 theorem Shows.loan (h : Shows m s) : loanOf m.words = s.loan := by rw [← h.state]; rfl
 
 theorem Shows.few (h : Shows m s) : (m.words 35).toNat ≤ 65535 := h.shaped.2.2.2.2.1
@@ -65,7 +71,9 @@ theorem shows_of {s' : State} (h : Shows m s) (f : Same Fixed m m') (h35 : (m'.w
     (number : (m'.words 26).toNat = s'.number) (address : (m'.words 27).toNat = s'.address)
     (csdLow : (m'.words 28).toNat = s'.csdLow) (csdHigh : (m'.words 29).toNat = s'.csdHigh)
     (written : writtenOf (m'.words 30).toNat = s'.written) (fetched : (m'.words 31).toNat = s'.fetched)
-    (quick : decide (m'.words 32 = 1) = s'.quick) (loan : loanOf m'.words = s'.loan) : Shows m' s' := by
+    (quick : decide (m'.words 32 = 1) = s'.quick) (speed : (m'.words 37).toNat % 4 = s'.speed)
+    (level : levelOf (m'.words 38).toNat = s'.level) (strikes : (m'.words 39).toNat % 4 = s'.strikes)
+    (loan : loanOf m'.words = s'.loan) : Shows m' s' := by
   refine ⟨Shows.config h.shaped f h35 h36, phase, ?_⟩
   obtain ⟨⟩ := s'
   simp only at *
@@ -80,7 +88,7 @@ theorem Shows.same_loan (h : Shows m s) (f : Same Loaned m m') : loanOf m'.words
 
 /-- Writes elsewhere do not change what the memory shows. -/
 theorem Shows.through (h : Shows m s) (f : Same Fixed m m') (o : Same Own m m') : Shows m' s := by
-  have h' : ∀ j, 18 ≤ j → j ≤ 36 → m'.words j = m.words j := fun j h1 h2 => o j (.inl ⟨h1, h2⟩)
+  have h' : ∀ j, 18 ≤ j → j ≤ 39 → m'.words j = m.words j := fun j h1 h2 => o j (.inl ⟨h1, h2⟩)
   refine ⟨Shows.config h.shaped f (by rw [h' 35 (by decide) (by decide)]; exact h.few) (by rw [h' 36 (by decide) (by decide)]; exact h.lent),
     by rw [h' 18 (by decide) (by decide)]; exact h.phase, ?_⟩
   refine Eq.trans ?_ h.state
@@ -89,7 +97,8 @@ theorem Shows.through (h : Shows m s) (f : Same Fixed m m') (o : Same Own m m') 
     h' 22 (by decide) (by decide), h' 23 (by decide) (by decide), h' 24 (by decide) (by decide),
     h' 25 (by decide) (by decide), h' 26 (by decide) (by decide), h' 27 (by decide) (by decide),
     h' 28 (by decide) (by decide), h' 29 (by decide) (by decide), h' 30 (by decide) (by decide),
-    h' 31 (by decide) (by decide), h' 32 (by decide) (by decide),
+    h' 31 (by decide) (by decide), h' 32 (by decide) (by decide), h' 37 (by decide) (by decide),
+    h' 38 (by decide) (by decide), h' 39 (by decide) (by decide),
     loan_congr h.lent fun j hj => o j (by unfold Own; omega)]
 
 /-- What a step leaves that says nothing new. -/
@@ -166,12 +175,13 @@ macro "listing" : tactic =>
 /-- Shows a new state word by word. -/
 macro "state" h:term : tactic =>
   `(tactic| (
-    refine shows_of $h (by same) ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    refine shows_of $h (by same) ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
     all_goals first
       | exact (Shows.same_loan $h (by same)).trans rfl
       | (simp [write, read, Shows.few $h, Shows.lent $h, Shows.now $h, Shows.due $h, Shows.wake $h, Shows.rest $h,
           Shows.next $h, Shows.seen $h, Shows.identity $h, Shows.number $h, Shows.address $h, Shows.csdLow $h,
-          Shows.csdHigh $h, Shows.written $h, Shows.fetched $h, Shows.quick $h, Shows.phase $h, OdoDrive.Sdhci.moment]; done)
+          Shows.csdHigh $h, Shows.written $h, Shows.fetched $h, Shows.quick $h, Shows.speed $h, Shows.level $h,
+          Shows.strikes $h, Shows.phase $h, OdoDrive.Sdhci.moment]; done)
       | rfl
       | skip))
 
@@ -231,21 +241,68 @@ theorem writing_iff (h : Shows m s) : m.words 33 = 2 ↔ s.writing = true := by
   match n with
   | 0 | 1 | 2 | _ + 3 => simp
 
+theorem levels (w : UInt64) : (w = 1 ↔ levelOf w.toNat = .asking) ∧ (2 ≤ w ↔ levelOf w.toNat = .low) := by
+  rw [← UInt64.toNat_inj, UInt64.le_iff_toNat_le]
+  simp only [UInt64.reduceToNat]
+  unfold levelOf
+  split
+  · next h => simp [h]
+  · next h => simp [h]
+  · next h h' =>
+    have h : w.toNat ≠ 0 := h
+    have h' : w.toNat ≠ 1 := h'
+    simp; omega
+
+theorem asking_iff (h : Shows m s) : m.words 38 = 1 ↔ s.level = .asking := by
+  rw [← h.level]; exact (levels _).1
+
+theorem low_iff (h : Shows m s) : 2 ≤ m.words 38 ↔ s.level = .low := by
+  rw [← h.level]; exact (levels _).2
+
+/-- Which phase a number stands for. -/
+theorem word_iff (h : Shows m s) (p : Phase) : m.words 18 = word p ↔ s.phase = p := by
+  rw [h.phase, ← UInt64.toNat_inj, word_eq, word_eq]
+  refine ⟨fun e => ?_, fun e => by rw [e]⟩
+  have a := phaseOf_number s.phase
+  rw [e, phaseOf_number] at a
+  exact (Option.some.inj a).symm
+
+theorem struck_eq (h : Shows m s) : (struck m (m.words 18)).toNat % 4 = OdoDrive.Sdhci.struck s := by
+  have a := word_iff h (.sent .lower)
+  have b := word_iff h .dropping
+  have d := word_iff h (.sent .probe)
+  have e := low_iff h
+  have f := h.strikes
+  unfold struck OdoDrive.Sdhci.struck
+  simp only [Mem.get_eq, UInt64.reduceToNat]
+  rw [show (44 : UInt64) = word (.sent .lower) from rfl, show (23 : UInt64) = word .dropping from rfl,
+    show (33 : UInt64) = word (.sent .probe) from rfl]
+  simp only [a, b, d, e]
+  split
+  · rw [UInt64.toNat_mod, UInt64.toNat_add]; simp only [UInt64.reduceToNat]; omega
+  · split
+    · rfl
+    · exact f
+
 theorem fail_does (h : Shows m s) (h0 : m.words 41 = 0) (job : Job) :
     Does m (fail m) (OdoDrive.Sdhci.fail s) job 0 := by
   have hw := working_iff h
   have hd := (doubt (m.words 30)).1
   rw [h.written] at hd
+  have hs := struck_eq h
   unfold fail OdoDrive.Sdhci.fail
   have hl := writing_iff h
   simp only [Mem.get_eq, UInt64.reduceToNat]
+  generalize struck m (m.words 18) = k at hs ⊢
+  simp only [Mem.words_set, UInt64.reduceToNat, show (30 : Nat) = 39 ↔ False by decide,
+    show (33 : Nat) = 39 ↔ False by decide, ite_false]
   have hx : (m.words 30 = 0 ∧ m.words 33 ≠ 2) ↔ (s.written = .nothing ∧ s.writing = false) := by
     rw [hd, ne_eq, hl, Bool.not_eq_true]
   by_cases hn : s.written = .nothing ∧ s.writing = false <;> by_cases hk : s.phase.working = true
   all_goals
     simp only [hw, hx, hn, hk, and_self, ite_true, ite_false, Bool.false_eq_true]
     try unfold news
-    refine Goes.after (begin_goes (by state h; all_goals simp [h.written, hn])) (by same) (by simp) ?_
+    refine Goes.after (begin_goes (by state h; all_goals simp [h.written, hn, hs])) (by same) (by simp) ?_
     simp [OdoDrive.Sdhci.newsOf, h0, h.next]
 
 /-- A command of the start goes out after what is already in the list. -/
@@ -283,11 +340,32 @@ theorem slow_eq (h : Shows m s) : (slow m).toNat = OdoDrive.Sdhci.slow (configOf
   simp only [Mem.get_eq, UInt64.reduceToNat, UInt64.toNat_div, UInt64.toNat_add, UInt64.toNat_mul]
   omega
 
-theorem full_eq (h : Shows m s) : (full m).toNat = OdoDrive.Sdhci.full (configOf m.words) s.quick := by
+theorem speed_eq (h : Shows m s) : (speed m).toNat = s.speed ∧ s.speed < 4 := by
+  rw [← h.speed]
+  exact ⟨UInt64.toNat_mod .., Nat.mod_lt _ (by decide)⟩
+
+theorem full_eq (h : Shows m s) : (full m).toNat = OdoDrive.Sdhci.full (configOf m.words) s.speed := by
   have := h.shaped.2.2.1
-  rw [← h.quick]
-  by_cases hq : m.words 32 = 1 <;>
-    simp [full, OdoDrive.Sdhci.full, configOf, hq, UInt64.toNat_div, UInt64.toNat_add] <;> omega
+  obtain ⟨e, l⟩ := speed_eq h
+  have c : (configOf m.words).clock = (m.words 15).toNat := rfl
+  unfold full OdoDrive.Sdhci.full
+  simp only [Mem.get_eq, UInt64.reduceToNat, ← UInt64.toNat_inj, e, c, UInt64.le_iff_toNat_le]
+  generalize s.speed = n at l ⊢
+  match n, l with
+  | 0, _ | 1, _ => simp [UInt64.toNat_div, UInt64.toNat_add]; omega
+  | 2, _ | 3, _ =>
+    simp only [reduceCtorEq, ite_false, ite_true, Nat.reduceEqDiff]
+    split
+    · rfl
+    · rw [UInt64.toNat_div, UInt64.toNat_add]; simp only [UInt64.reduceToNat]; omega
+
+theorem mode_eq (h : Shows m s) : (control2 m).toNat = OdoDrive.Sdhci.control2 s ∧ OdoDrive.Sdhci.control2 s < 12 := by
+  obtain ⟨e, l⟩ := speed_eq h
+  unfold control2 OdoDrive.Sdhci.control2
+  simp only [Mem.get_eq, UInt64.reduceToNat, low_iff h]
+  split
+  · rw [UInt64.toNat_add, e]; simp only [UInt64.reduceToNat]; omega
+  · exact ⟨rfl, by decide⟩
 
 theorem address_eq (h : Shows m s) : (address m).toNat = s.address / 65536 % 65536 * 65536 ∧
     (address m).toNat < 2 ^ 32 := by
@@ -297,20 +375,22 @@ theorem address_eq (h : Shows m s) : (address m).toNat = s.address / 65536 % 655
   omega
 
 /-- What Host Control 1 gets with four wires. -/
-theorem wires_eq (h : Shows m s) : (control m + 2 + if m.words 32 = 1 then 4 else 0).toNat =
-    OdoDrive.Sdhci.control (configOf m.words) + 2 + (if s.quick then 4 else 0) ∧
+theorem wires_eq (h : Shows m s) : (control m + 2 + if speed m = 0 then 0 else 4).toNat =
+    OdoDrive.Sdhci.control (configOf m.words) + 2 + (if s.speed = 0 then 0 else 4) ∧
     OdoDrive.Sdhci.control (configOf m.words) ≤ 24 := by
-  rw [← control_eq m, ← h.quick]
+  have z : speed m = 0 ↔ s.speed = 0 := by rw [← (speed_eq h).1]; exact UInt64.toNat_inj.symm
+  rw [← control_eq m]
   have c' : (control m).toNat ≤ 24 := by unfold control; split <;> decide
   refine ⟨?_, c'⟩
-  by_cases hq : m.words 32 = 1 <;> simp [hq] <;> omega
+  by_cases hq : s.speed = 0 <;> simp [z, hq] <;> omega
 
 theorem speed_goes (h : Shows m s) : Goes m (speedUp m) (OdoDrive.Sdhci.speedUp (configOf m.words) s [.write 0x30 0x33]).1
     (OdoDrive.Sdhci.speedUp (configOf m.words) s [.write 0x30 0x33]).2.1 := by
   obtain ⟨w, c⟩ := wires_eq h
+  obtain ⟨o, o'⟩ := mode_eq h
   obtain ⟨d, d'⟩ := divided_toNat (full m)
   rw [full_eq h] at d d'
-  have k : (divided (full m) + 1).toNat = OdoDrive.Sdhci.divided (OdoDrive.Sdhci.full (configOf m.words) s.quick) + 1 := by
+  have k : (divided (full m) + 1).toNat = OdoDrive.Sdhci.divided (OdoDrive.Sdhci.full (configOf m.words) s.speed) + 1 := by
     rw [UInt64.toNat_add, d]; simp; omega
   unfold speedUp clear soon phase wake OdoDrive.Sdhci.speedUp
   refine ⟨by same, by same, by state h, ?_, rfl⟩
@@ -318,12 +398,18 @@ theorem speed_goes (h : Shows m s) : Goes m (speedUp m) (OdoDrive.Sdhci.speedUp 
     (hi := by decide) (by decide)
   have d1 := d0.w 0x30 0x33 643 (by decide) rfl (by decide) (by decide)
   have d2 := d1.w 0x2c 0 646 (by decide) rfl (by decide) (by decide)
-  have d3 := d2.w 0x28 (control m + 2 + if m.words 32 = 1 then 4 else 0) 649 (by decide) rfl (by decide)
+  have d3 := d2.w 0x28 (control m + 2 + if speed m = 0 then 0 else 4) 649 (by decide) rfl (by decide)
     (by rw [w]; split <;> omega)
-  have d4 := d3.w 0x2c (divided (full m) + 1) 652 (by decide) rfl (by decide) (by omega)
-  have d5 := d4.r 0x2c 655 (by decide) rfl (by decide)
-  rw [w, k] at d5
-  exact d5.finish
+  have d4 := d3.w 0x3e (control2 m) 652 (by decide) rfl (by decide) (by omega)
+  have d5 := d4.w 0x2c (divided (full m) + 1) 655 (by decide) rfl (by decide) (by omega)
+  have d6 := d5.r 0x2c 658 (by decide) rfl (by decide)
+  rw [w, k, o] at d6
+  exact d6.finish
+
+/-- A step after writes that say nothing of the configuration or the news. -/
+theorem Goes.since {m0 : M} {s' : State} {l : List Action} (g : Goes m m' s' l) (f : Same Fixed m0 m)
+    (t : Same Told m0 m) (r : m.rounds = m0.rounds) : Goes m0 m' s' l :=
+  ⟨f.trans g.fixed, t.trans g.told, g.shows, g.listed, g.rounds.trans r⟩
 
 theorem hearing_goes (h : Shows m s) (to : Phase) (r : UInt64) (hr : r.toNat < 2 ^ 32) :
     Goes m (hearing m (word to) r) (OdoDrive.Sdhci.hearing s to r.toNat).1
@@ -348,6 +434,51 @@ theorem issued (h : Shows m s) {m1 : M} (hm : Same Fixed m m1 ∧ Same Told m m1
   rw [h1, h2, h3] at this
   exact this
 
+/-- The same for one with 64 bytes of data. -/
+theorem fetched (h : Shows m s) {m1 : M} {place stage argument command : UInt64} {before : List Action}
+    {to : Stage} (d : Draft m1 place.toNat before)
+    (hm : Same Fixed m m1 ∧ Same Told m m1 ∧ Same Own m m1 ∧ m1.rounds = m.rounds)
+    (hp : place.toNat ≤ 1000) (hto : to = .speed ∨ to = .tune) (hs : stage = word (.sent to))
+    (h2 : argument.toNat = OdoDrive.Sdhci.argumentOf s to) (h3 : command.toNat = to.command)
+    (h4 : argument.toNat < 2 ^ 32) :
+    Goes m (fetch m1 place stage argument command hp) (OdoDrive.Sdhci.issue s to before).1
+      (OdoDrive.Sdhci.issue s to before).2.1 := by
+  have k : ∀ n : UInt64, n.toNat ≤ 9 → (place + n).toNat = place.toNat + n.toNat := fun n hn =>
+    toNat_add_of_le (z := 1432) (by simp; omega)
+  have k3 := k 3 (by decide); have k6 := k 6 (by decide); have k9 := k 9 (by decide)
+  simp only [UInt64.reduceToNat] at k3 k6 k9
+  have low := d.place.1
+  have d1 := d.w 0x04 64 (place + 3) (by omega) k3 (by decide) (by decide)
+  have d2 := d1.w 0x06 1 (place + 6) (by omega) (by omega) (by decide) (by decide)
+  have d3 := d2.w 0x0c 0x10 (place + 9) (by omega) (by omega) (by decide) (by decide)
+  have e : ((before ++ [Action.write (UInt64.toNat 0x04) (UInt64.toNat 64)]) ++
+      [.write (UInt64.toNat 0x06) (UInt64.toNat 1)]) ++ [.write (UInt64.toNat 0x0c) (UInt64.toNat 0x10)] =
+      before ++ to.setup := by
+    rw [List.append_assoc, List.append_assoc]
+    rcases hto with rfl | rfl <;> rfl
+  rw [e] at d3
+  exact issued h (m1 := write (write (write m1 place 0x04 64 (by omega)) (place + 3) 0x06 1 (by omega)) (place + 6) 0x0c
+    0x10 (by omega)) ⟨hm.1.trans (by same), hm.2.1.trans (by same), hm.2.2.1.trans (by same), hm.2.2.2⟩ d3 (by omega) hs
+    (by rcases hto with rfl | rfl <;> rfl) h2 h3 h4
+
+theorem wish_eq (h : Shows m s) : (wish m).toNat = OdoDrive.Sdhci.wish (configOf m.words) s ∧
+    OdoDrive.Sdhci.wish (configOf m.words) s < 4 := by
+  have hf : (configOf m.words).fast = true ↔ m.words 16 = 1 := by simp [configOf]
+  unfold wish OdoDrive.Sdhci.wish
+  simp only [Mem.get_eq, UInt64.reduceToNat, low_iff h, hf]
+  by_cases hl : s.level = .low <;> by_cases hx : m.words 16 = 1 <;> simp [hl, hx]
+
+/-- Another speed. -/
+theorem speed_shows (h : Shows m s) (n : UInt64) (hn : n.toNat < 4) :
+    Shows (m.set 37 n (by decide)) { s with speed := n.toNat } := by
+  state h
+  simp; omega
+
+/-- The card is asked for a speed. -/
+theorem argument_speed (n : UInt64) (hn : n.toNat < 4) : (0x80fffff0 + n).toNat = 0x80fffff0 + n.toNat ∧
+    (0x80fffff0 + n).toNat < 2 ^ 32 := by
+  rw [UInt64.toNat_add]; simp only [UInt64.reduceToNat]; omega
+
 theorem arrived_goes (h : Shows m s) {stage : Stage} (hp : s.phase = .sent stage) :
     Goes m (arrived m (m.words 18)) (OdoDrive.Sdhci.arrived (configOf m.words) s stage).1
       (OdoDrive.Sdhci.arrived (configOf m.words) s stage).2.1 := by
@@ -360,7 +491,14 @@ theorem arrived_goes (h : Shows m s) {stage : Stage} (hp : s.phase = .sent stage
   cases stage with
   | go => exact issued h cleared (to := .probe) d (by decide) rfl rfl rfl rfl (by decide)
   | probe => exact hearing_goes h .probed 0x10 (by decide)
-  | app => exact issued h cleared (to := .power) d (by decide) rfl rfl rfl rfl (by decide)
+  | app =>
+    have e : (if m.words 38 = 1 then (0x41300000 : UInt64) else 0x40300000).toNat =
+        OdoDrive.Sdhci.argumentOf s .power ∧
+        (if m.words 38 = 1 then (0x41300000 : UInt64) else 0x40300000).toNat < 2 ^ 32 := by
+      unfold OdoDrive.Sdhci.argumentOf
+      simp only [asking_iff h]
+      split <;> decide
+    exact issued h cleared (to := .power) d (by decide) rfl rfl e.1 rfl e.2
   | power => exact hearing_goes h .powered 0x10 (by decide)
   | identify => exact hearing_goes h .identified 0x10 (by decide)
   | address => exact hearing_goes h .addressed 0x10 (by decide)
@@ -372,26 +510,47 @@ theorem arrived_goes (h : Shows m s) {stage : Stage} (hp : s.phase = .sent stage
     show Goes m (finish (read (clear (phase (m.set 31 0 (by decide)) 12)) 643 0x20 (by decide)) 646) _ _
     unfold clear phase OdoDrive.Sdhci.arrived
     exact ⟨by same, by same, by state h, by listing; rfl, rfl⟩
+  | lower =>
+    obtain ⟨d', d''⟩ := divided_toNat (slow m)
+    rw [slow_eq h] at d' d''
+    have k : (divided (slow m) + 1).toNat =
+        OdoDrive.Sdhci.divided (OdoDrive.Sdhci.slow (configOf m.words)) + 1 := by
+      rw [UInt64.toNat_add, d']; simp; omega
+    have t : Shows (soon (phase m 23) 1000)
+        { s with phase := .dropping, wake := OdoDrive.Sdhci.later s.now 1000 } := by
+      unfold soon phase wake; state h
+    show Goes m (finish (write (clear (soon (phase m 23) 1000)) 643 0x2c (divided (slow m) + 1) (by decide)) 646) _ _
+    have w := ((draft (soon (phase m 23) 1000)).w 0x30 0x33 643 (by decide) rfl (by decide) (by decide)).w 0x2c
+      (divided (slow m) + 1) 646 (by decide) rfl (by decide) (by omega)
+    rw [k] at w
+    exact ⟨by unfold clear soon phase wake; same, by unfold clear soon phase wake; same,
+      t.through (by unfold clear; same) (by unfold clear; same), w.finish, rfl⟩
+  | tune => exact hearing_goes h .tuned 0x3e (by decide)
   | wires =>
     have c := control_eq m
     have c' : (control m).toNat ≤ 24 := by unfold control; split <;> decide
     have w : (control m + 2).toNat = OdoDrive.Sdhci.control (configOf m.words) + 2 := by
       rw [UInt64.toNat_add, c]; simp; omega
-    show Goes m (if m.words 16 = 1 then _ else speedUp m) _ _
+    obtain ⟨n, hn⟩ : ∃ n, n = wish m := ⟨_, rfl⟩
+    obtain ⟨e, l⟩ := wish_eq h
+    rw [← hn] at e
+    show Goes m (if wish m = 0 then _ else _) _ _
+    rw [← hn]
     unfold OdoDrive.Sdhci.arrived
-    have hf : (configOf m.words).fast = true ↔ m.words 16 = 1 := by simp [configOf]
-    simp only [hf]
-    split
-    · refine issued h (m1 := write (write (write (write (clear m) 643 0x28 (control m + 2) (by decide)) 646 0x04 64
-        (by decide)) 649 0x06 1 (by decide)) 652 0x0c 0x10 (by decide)) ?_ (to := .speed) ?_ (by decide) rfl rfl rfl rfl (by decide)
-      · unfold clear; exact ⟨by same, by same, by same, rfl⟩
-      · have d1 := d.w 0x28 (control m + 2) 646 (by decide) rfl (by decide) (by omega)
-        have d2 := d1.w 0x04 64 649 (by decide) rfl (by decide) (by decide)
-        have d3 := d2.w 0x06 1 652 (by decide) rfl (by decide) (by decide)
-        have d4 := d3.w 0x0c 0x10 655 (by decide) rfl (by decide) (by decide)
-        rw [w] at d4
-        exact d4
-    · exact speed_goes h
+    simp only
+    rw [← e]
+    have z : n = 0 ↔ n.toNat = 0 := UInt64.toNat_inj.symm
+    by_cases c0 : n = 0
+    · rw [ite_eq_left c0, ite_eq_left (z.mp c0)]
+      exact (speed_goes (speed_shows h 0 (by decide))).since (by same) (by same) rfl
+    · rw [ite_eq_right c0, ite_eq_right (mt z.mpr c0)]
+      have t := speed_shows h n (by omega)
+      have a' := argument_speed n (by omega)
+      have d1 := ((draft (m.set 37 n (by decide))).w 0x30 0x33 643 (by decide) rfl (by decide) (by decide)).w 0x28
+        (control m + 2) 646 (by decide) rfl (by decide) (by omega)
+      rw [w] at d1
+      exact (fetched t (to := .speed) d1 ⟨by same, by same, by same, rfl⟩ (by decide) (.inl rfl) rfl a'.1 rfl a'.2).since
+        (by same) (by same) rfl
 
 theorem flushed_does (h : Shows m s) (job : Job) :
     Does m (flushed m) (OdoDrive.Sdhci.flushed s) job 0 := by
