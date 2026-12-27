@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
-import OdoDrive.Promises
+import OdoDrive.Promises.Spec
 
 /-!
 # The descriptors of a configuration

@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
-import OdoDrive.Hardware.Bus
+import OdoDrive.Hardware.Bus.Spec
 
 /-!
 # What a USB host controller follows

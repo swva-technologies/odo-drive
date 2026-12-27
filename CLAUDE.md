@@ -9,7 +9,7 @@ order of work are in `planning/PLAN.md`, decisions in `docs/DECISIONS.md`.
 odo-drive holds proved device drivers for Odo, a virtual machine monitor for the seLe4n microkernel:
 SD cards on SDHCI controllers, USB on xHCI controllers, Ethernet on the Cadence GEM family. They are
 libraries that know neither Odo nor seLe4n. Their cores are proved in Lean, compiled to C and linked
-into Rust. Lean 4.37.1, workspace version `0.1.5`.
+into Rust. Lean 4.37.1, workspace version `0.1.6`.
 
 **The theorem above all:** every address and length that a driver gives its device lies inside the
 memory that the driver was given for that device, on every input.
@@ -45,13 +45,17 @@ cargo xtask gates     # plant a fault for each gate and see that it is caught
 - **No `sorry`, `admit`, `axiom` or `native_decide`.** Only `propext`, `Classical.choice` and
   `Quot.sound`.
 - **A promise changes only in a pull request that says so.** The promises are
-  `lean/OdoDrive/Promises.lean` and what it rests on, `lean/OdoDrive/Hardware/`. If one is false or
+  `lean/OdoDrive/Promises/Spec.lean` and what it rests on, `lean/OdoDrive/Hardware/`. If one is false or
   too strong, stop and report it. Never weaken it quietly.
 - `Hardware/` says what a controller follows in memory, from its standard. Where the standard leaves
   something open, take the side of the device: it may touch more.
 - That hardware does what its registers are documented to do is a named assumption in
   `docs/THREAT_MODEL.md`, never an axiom.
 - **`OdoDrive` imports only Lean core and `Std`.** A specification never imports a core or a proof.
+- **Every Lean file of `OdoDrive` and `OdoDriveTest` is the `Spec`, `Impl`, `Refinement` or `Theorems` file of a
+  unit,** a directory for one thing that is specified. `Spec` imports only `Spec`. Only `Theorems` imports
+  `Theorems`. All code that is linked lies in `Impl`. `docs/LEAN_LAYOUT.md` has the rules. If a declaration fits
+  none of the four, stop and ask.
 - **The running code is the proved code.** Never write a core a second time in Rust. The one exception
   is a direct Rust version in the test program, for comparing instruction counts; nothing else uses it.
 - **A core stands alone.** It works on machine words and on memory the caller gives it, allocates

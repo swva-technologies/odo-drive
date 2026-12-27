@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
-import OdoDrive.Promises
+import OdoDrive.Promises.Spec
 
 /-!
 # What a driver has to show to be confined

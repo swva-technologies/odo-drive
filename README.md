@@ -2,7 +2,7 @@
 # odo-drive
 
 Proved device drivers for [Odo](https://github.com/swva-technologies/odo), a virtual machine monitor
-for the seLe4n microkernel. Version `0.1.5`, MIT license.
+for the seLe4n microkernel. Version `0.1.6`, MIT license.
 
 **Status: the drivers for SD cards and for USB hubs, keyboards and mice are proved, and each runs on two emulated
 machines. Neither has run on a real board.** Ethernet is not built; `cargo xtask lean` lists the promises that are open.
@@ -21,7 +21,7 @@ was given for that device, whatever the device, the cable, the card or the netwo
 
 | Path | Holds |
 |---|---|
-| [`lean/OdoDrive/Promises.lean`](lean/OdoDrive/Promises.lean) | **start here:** every promised theorem, in one file |
+| [`lean/OdoDrive/Promises/Spec.lean`](lean/OdoDrive/Promises/Spec.lean) | **start here:** every promised theorem, in one file |
 | [`lean/OdoDrive/Hardware/`](lean/OdoDrive/Hardware/) | what each kind of controller follows in memory, from its standard |
 | [`lean/OdoDrive/Confined/`](lean/OdoDrive/Confined/) | the general theorem: what a driver has to show to be confined |
 | [`lean/OdoDrive/Memory/`](lean/OdoDrive/Memory/), [`Words/`](lean/OdoDrive/Words/), [`Actions/`](lean/OdoDrive/Actions/) | what all cores share: their memory and the one loop, facts about words, and lists of actions |
@@ -36,6 +36,7 @@ was given for that device, whatever the device, the cable, the card or the netwo
 | [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) | attackers, assumptions, and where the proofs stop |
 | [`docs/CALLER.md`](docs/CALLER.md) | the caller's duties, and what is assumed of a Raspberry Pi 5 |
 | [`docs/HANDOVER.md`](docs/HANDOVER.md) | for Odo: what to pin, which theorems to import, and what is not proved |
+| [`docs/LEAN_LAYOUT.md`](docs/LEAN_LAYOUT.md) | how the Lean files are laid out, and where a new declaration goes |
 | [`docs/ADDING_A_BOARD.md`](docs/ADDING_A_BOARD.md) | how to serve another board |
 | [`docs/BOARD_TEST.md`](docs/BOARD_TEST.md) | the tests on a real Raspberry Pi 5 |
 | [`docs/DECISIONS.md`](docs/DECISIONS.md) | decisions and their reasons |
