@@ -365,7 +365,7 @@ def report (m : M) (i lane moved : UInt64) : M :=
       let new := if moved < 3 then old else w % 8
       let m := buttonActs (signed m i 0) old new
       give (if moved < 3 then m else moveAct m w) i at_ new small
-  listen (give m i 10 0) i lane
+  restart (put (give (give m i 10 0) i (if lane = 1 then 20 else 21) 1 (by split <;> decide)) 2 (i % 32))
 
 /-- An endpoint has news. -/
 def reported (m : M) (i lane : UInt64) (ok : Bool) (moved : UInt64) : M :=
@@ -377,7 +377,7 @@ def reported (m : M) (i lane : UInt64) (ok : Bool) (moved : UInt64) : M :=
     restart (give (give (give m i 22 (of m i 22 ||| (news &&& all))) i 20 1) i 10 0)
   else report m i lane moved
 
-/-- The xHCI driver has news, as that driver'm own words say it. 2: the work was not taken. 3 and 5: it failed. 6: it is
+/-- The xHCI driver has news, as that driver's own words say it. 2: the work was not taken. 3 and 5: it failed. 6: it is
 done. -/
 def news (m : M) (kind ticket moved granted : UInt64) : M :=
   let key := if kind = 2 then word m 40 else ticket % 256
@@ -519,7 +519,7 @@ def time (m : M) (now : UInt64) : M :=
 /-! ## One call -/
 
 /-- A call, in the words from 48 on. 0: the time. 1: a port and its status. 2: news of the xHCI driver, with the slot
-that the controller gave last. 3: that driver'm phase and open work. -/
+that the controller gave last. 3: that driver's phase and open work. -/
 @[export odo_drive_usb_step]
 def step (m : M) : M :=
   let a := word m 49

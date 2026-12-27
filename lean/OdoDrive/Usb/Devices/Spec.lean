@@ -15,6 +15,9 @@ So a port can never take the room of another one.
 
 **One device is set up at a time,** in the stages below, and it has a limited time for all of them together.
 
+**News give no work at once.** They change what the driver remembers, and only a call that says the time gives work to
+the xHCI driver. So whoever carries messages between the two never has to keep more than one piece of work.
+
 **One place is looked at in a call.** After anything has changed, a round over all 32 places follows, and in each the
 driver does what is to be done there. So a call has little work, whatever the devices say.
 
@@ -472,7 +475,8 @@ def tell (s : Words) (i : UInt64) (typed : Bool) (acts : List Act) : Words := fu
   else if j = 34 then (if typed then 1 else 0)
   else if 1024 ≤ j then ((acts[j - 1024]?).map Act.word).getD (s j) else s j
 
-/-- A keyboard or a mouse has sent a report. The place of what it holds is `at_`. -/
+/-- A keyboard or a mouse has sent a report. The place of what it holds is `at_`. The next look is at this device, and
+asks it for the next one. -/
 def report (s : Words) (i lane moved : UInt64) : Words :=
   let f := if lane = 1 then of s i Of.first else of s i Of.second
   let at_ := if lane = 1 then Of.held else Of.held2
@@ -485,7 +489,7 @@ def report (s : Words) (i lane moved : UInt64) : Words :=
     else
       let new := if moved < 3 then old else w % 8
       give (tell s i false (buttonChanges old new ++ if moved < 3 then [] else moveWord w)) i at_ new
-  listen (give s i Of.tries 0) i lane
+  restart (put (give (give s i Of.tries 0) i (if lane = 1 then Of.lane else Of.lane2) 1) At.cursor (i % 32))
 
 /-- An endpoint has news. -/
 def reported (s : Words) (i lane : UInt64) (ok : Bool) (moved : UInt64) : Words :=

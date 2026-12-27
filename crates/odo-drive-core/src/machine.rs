@@ -66,4 +66,9 @@ pub trait Machine {
     fn clean(&mut self, buffer: Buffer) -> Result<(), Fault>;
     /// Makes this buffer visible to the processor.
     fn refresh(&mut self, buffer: Buffer) -> Result<(), Fault>;
+    /// Reads a word of a buffer that the device is done with, once. Only a driver whose devices say something
+    /// that it has to understand itself asks for this.
+    fn take(&mut self, address: u64) -> Result<u32, Fault> {
+        Err(Fault::Address(address))
+    }
 }

@@ -100,6 +100,13 @@ impl<L: Layout, B: Layout, R: Cache, D: Cache> Machine for Device<'_, L, B, R, D
         self.data.refresh(start, length);
         Ok(())
     }
+
+    #[inline]
+    fn take(&mut self, address: u64) -> Result<u32, Fault> {
+        let word = Buffer { address, length: 4 };
+        let mut found = self.buffers.iter().filter(|r| r.find(word).is_some());
+        found.next().ok_or(Fault::Address(address))?.get(address)
+    }
 }
 
 /// Where the processor finds a buffer that lies in one of these whole.

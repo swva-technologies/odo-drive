@@ -12,6 +12,7 @@ publish = false
 [dependencies]
 odo-drive-core = { path = "../odo-drive-core" }
 odo-drive-sd = { path = "../odo-drive-sd" }
+odo-drive-usb = { path = "../odo-drive-usb" }
 
 [features]
 # For a real Raspberry Pi 5: a plain image that talks through the serial port.
