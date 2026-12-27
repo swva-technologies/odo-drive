@@ -2,7 +2,7 @@
 # odo-drive
 
 Proved device drivers for [Odo](https://github.com/swva-technologies/odo), a virtual machine monitor
-for the seLe4n microkernel. Version `0.1.12`, MIT license.
+for the seLe4n microkernel. Version `0.1.13`, MIT license.
 
 **Status: the drivers for SD cards, for USB hubs, keyboards and mice, and for Ethernet are proved, and each runs on two
 emulated machines or more, one of them a Raspberry Pi 5. None has run on a real board.**
@@ -35,6 +35,7 @@ was given for that device, whatever the device, the cable, the card or the netwo
 | [`crates/odo-drive-net/`](crates/odo-drive-net/) | the same for Ethernet |
 | [`crates/odo-drive-test/`](crates/odo-drive-test/) | the test program, for the host, for QEMU and for a real board |
 | [`planning/PLAN.md`](planning/PLAN.md) | the order of work, and the machines for tests |
+| [`planning/RASPBERRY_PI.md`](planning/RASPBERRY_PI.md) | what each Raspberry Pi has, and the steps to serve all of them |
 | [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) | attackers, assumptions, and where the proofs stop |
 | [`docs/CALLER.md`](docs/CALLER.md) | the caller's duties, and what is assumed of a Raspberry Pi 5 |
 | [`docs/HANDOVER.md`](docs/HANDOVER.md) | for Odo: what to pin, which theorems to import, and what is not proved |

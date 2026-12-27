@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Plan
 
-The order of work for version 0.1.12 and after. Steps run in order, and each starts when the one before is
+The order of work for version 0.1.13 and after. Steps run in order, and each starts when the one before is
 merged. The numbers are the order.
 
-**Status: step 9 is under review. All three drivers are proved, and each runs on at least two emulated machines and on the
+**Status: step 9 is merged, and the plan for the Raspberry Pi family is under review. All three drivers are proved, and each runs on at least two emulated machines and on the
 emulated Raspberry Pi 5. None has run on a real board.**
 
 | Step | Result | Status |
@@ -17,7 +17,14 @@ emulated Raspberry Pi 5. None has run on a real board.**
 | 6 | USB in a DWC3: the order in which a controller learns where its events go | merged |
 | 7 | The modes of SD cards at 1.8 volts (decision D32) | merged |
 | 8 | Three gaps in the shared statements: stores under the controller's eyes, a context at zero, unknown registers | merged |
-| 9 | The models compared with Linux and QEMU, and the multiple of 128 MiB | under review |
+| 9 | The models compared with Linux and QEMU, and the multiple of 128 MiB | merged |
+| 10 | The chips of [`docs/SOURCES.md`](../docs/SOURCES.md) that do not follow their standard, as proved settings | next |
+| 11 | Raspberry Pi 4: SD card. The steps from here on are in [`RASPBERRY_PI.md`](RASPBERRY_PI.md) | planned |
+| 12 | Raspberry Pi 4: USB | planned |
+| 13 | Raspberry Pi 4: Ethernet, a new driver for Broadcom's GENET | planned |
+| 14 | SD cards without DMA, for the Pi 3 and older | planned |
+| 15 | USB on a DWC2, for the Pi 3 and older | planned |
+| 16 | The wired network of the Pi 2 and Pi 3, which is a USB device | planned |
 
 ## The three layers
 
