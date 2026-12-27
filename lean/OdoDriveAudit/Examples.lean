@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
-import OdoDrive
+import OdoDrive.Promises.Spec
 
 /-!
 # Checks of the definitions that the promises use
