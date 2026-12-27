@@ -83,6 +83,8 @@ theorems hold only if the duties are kept.
 
 - **When the link goes or something fails,** every request ends as failed, and the buffers come back once the controller has
   stopped. The driver then looks for a link by itself. Hand over buffers again when `link` names one.
+- **A buffer can be used at once** when `Returned` names it, also within the function that hears it: it is refreshed before.
+  After a `Fault` nothing more is said of the requests that are open, and all of them are over once duty C10 is done.
 - **A frame that is sent well** has left the controller. Whether anybody got it is not known.
 - **A link that goes** is noticed within about a second.
 - **Everything is received,** also what is for others. The caller looks at the addresses. A frame with a wrong checksum

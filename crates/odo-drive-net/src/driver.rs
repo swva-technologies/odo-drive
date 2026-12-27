@@ -192,7 +192,8 @@ impl<'a, M: Machine> Driver<'a, M> {
     }
 
     /// Takes a step for each thing that the core asks for, until it asks for nothing more. `note` sees the
-    /// memory after each. After a fault the core and the device may disagree, so there is no way on.
+    /// memory after each, when its actions are done. After a fault the core and the device may disagree, so there is no
+    /// way on.
     #[inline]
     fn run(&mut self, mut call: [u64; 5], mut note: impl FnMut(&Memory)) -> Result<(), Fault> {
         if let Some(fault) = self.fault {
@@ -202,8 +203,12 @@ impl<'a, M: Machine> Driver<'a, M> {
             self.memory[word::CALL].copy_from_slice(&call);
             cores::step(self.memory);
             let answer = if self.memory[word::ANSWERED] == 1 {
-                note(self.memory);
-                carry_out(self.memory, &mut self.machine)
+                // The news comes after the actions: a buffer is refreshed before its owner hears that it is back.
+                let answer = carry_out(self.memory, &mut self.machine);
+                if answer.is_ok() {
+                    note(self.memory);
+                }
+                answer
             } else {
                 Err(Fault::List)
             };

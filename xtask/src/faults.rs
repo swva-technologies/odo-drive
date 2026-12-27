@@ -444,6 +444,14 @@ const FAULTS: &[Fault] = &[
         "news of a request that is not open",
     ),
     replaced(
+        "a frame given back before its buffer is refreshed",
+        NET_DRIVER,
+        "let answer = carry_out(self.memory, &mut self.machine);\n                if answer.is_ok() {\n                    note(self.memory);\n                }",
+        "note(self.memory);\n                let answer = carry_out(self.memory, &mut self.machine);",
+        Gate::Host,
+        "a frame came back before its buffer was refreshed",
+    ),
+    replaced(
         "a register of a network controller that is missing",
         "crates/odo-drive-net/src/registers.rs",
         "0x440..=0x458 | 0x480..=0x498 |",

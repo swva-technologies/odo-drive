@@ -619,6 +619,8 @@ struct Open {
     sends: Option<u64>,
     since: u64,
     finished: bool,
+    /// A frame came in.
+    came: bool,
 }
 
 /// The caller's own account.
@@ -657,6 +659,7 @@ impl Caller<'_> {
             }
             self.ends[usize::from(end.is_err())] += 1;
             if let Ok(length) = end {
+                open.came = open.sends.is_none();
                 let right = match open.sends {
                     Some(sent) => length == sent,
                     None => (14..=controller.settings.buffer.into()).contains(&length),
@@ -677,6 +680,14 @@ impl Caller<'_> {
         let share = open.share;
         let size = u64::from(controller.settings.buffer);
         let address = controller.data + size * share as u64;
+        // The caller may look at a frame at once, so the cache has to be refreshed before.
+        let whole = Buffer {
+            address,
+            length: size,
+        };
+        if open.came && controller.refreshed.take() != Some(whole) {
+            self.wrong = Some("a frame came back before its buffer was refreshed");
+        }
         let receives = usize::from(controller.settings.receives);
         let all = receives + usize::from(controller.settings.sends);
         let still = controller.halt != 3
@@ -823,6 +834,7 @@ impl Port<'_> {
                     },
                     since: now,
                     finished: false,
+                    came: false,
                 };
                 let free = self.caller.open.iter_mut().find(|open| open.is_none());
                 *free.ok_or("more requests than buffers")? = Some(open);

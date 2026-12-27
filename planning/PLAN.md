@@ -214,8 +214,8 @@ No offloads. Another Ethernet controller would keep the small interface to the c
 
 | The whole driver, for a frame that comes in | Instructions | The bare accesses, with their addresses checked |
 |---|---|---|
-| One at a time | 1,997 | 189 |
-| Four at once | 1,533 for each | 130 for each |
+| One at a time | 2,007 | 189 |
+| Four at once | 1,539 for each | 130 for each |
 
 The test fails if the core takes more than half as many again as the Rust version.
 
