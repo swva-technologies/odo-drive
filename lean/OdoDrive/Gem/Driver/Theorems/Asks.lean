@@ -125,7 +125,7 @@ theorem Good.takes (z : c.Sizes) (g : Good c s t time loans) (hp : s.phase = run
 
 /-- **A buffer comes back as soon as the controller has marked its descriptor.** -/
 theorem Good.gives (g : Good c s t time loans) (hp : s.phase = running) {key : Nat} (hk : Open c s key) {y : Loan Job}
-    (hy : loans key = some y) (free : y.Free driver t) {moved : Option Nat}
+    (hy : loans key = some y) (free : y.Free driver c t) {moved : Option Nat}
     (fits : ∀ m, moved = some m → m ≤ ((driver.buffers y.request).map (·.length)).sum)
     (opens : ∀ k, Open c s' k ↔ k ≠ key ∧ Open c s k)
     (hs : s' = { s.mark (s.slots key).share 0 with receive := s'.receive, receiving := s'.receiving, send := s'.send, sending := s'.sending })
@@ -270,7 +270,7 @@ theorem share_high (z : c.Sizes) {k : Nat} (hk : k < c.shares) :
 
 /-- The controller marked the descriptor of a request to receive. -/
 theorem Lent.received (z : c.Sizes) (aim : Aimed c t) {key : Nat} (hk : key < 256) {y : Loan Job} (l : Lent c t s key y) {a b : Nat}
-    (ha : bit a 0) : y.Free driver (.load (c.place key) [a, b] 0 :: t) := by
+    (ha : bit a 0) : y.Free driver c (.load (c.place key) [a, b] 0 :: t) := by
   have h := l.asked
   unfold Asked at h
   rw [ite_eq_left hk] at h
@@ -288,7 +288,7 @@ theorem Lent.received (z : c.Sizes) (aim : Aimed c t) {key : Nat} (hk : key < 25
 
 /-- The controller marked the descriptor of a frame that it sent. -/
 theorem Lent.sent (z : c.Sizes) (aim : Aimed c t) {i : Nat} {y : Loan Job} (l : Lent c t s (256 + i) y) {a b : Nat}
-    (hb : bit b 31) : y.Free driver (.load (c.place (c.receives + i)) [a, b] 1 :: t) := by
+    (hb : bit b 31) : y.Free driver c (.load (c.place (c.receives + i)) [a, b] 1 :: t) := by
   have h := l.asked
   unfold Asked at h
   rw [ite_eq_right (by omega)] at h

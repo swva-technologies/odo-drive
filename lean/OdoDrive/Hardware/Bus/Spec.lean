@@ -50,6 +50,10 @@ def Span.Within (s t : Span) : Prop :=
 def Span.Apart (s t : Span) : Prop :=
   s.length = 0 ∨ t.length = 0 ∨ s.start + s.length ≤ t.start ∨ t.start + t.length ≤ s.start
 
+/-- Some of the range lies where addresses need more than `reach` bits. A controller that can use only so many does not come
+there, whatever it says of itself, and where it goes instead is not known. -/
+def Span.Past (reach : Nat) (s : Span) : Prop := s.length ≠ 0 ∧ 2 ^ reach < s.start + s.length
+
 instance (s t : Span) : Decidable (s.Within t) := inferInstanceAs (Decidable (_ ∨ _))
 instance (s t : Span) : Decidable (s.Apart t) := inferInstanceAs (Decidable (_ ∨ _))
 

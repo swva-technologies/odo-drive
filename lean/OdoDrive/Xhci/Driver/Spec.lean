@@ -647,6 +647,7 @@ that the theorem about the core is about every content that they can have.
 | 8 to 22 | what is known of the controller and its memory: `configOf` |
 | 23 | where the driver's own part of the memory begins |
 | 24 to 52 | the fields of `State`, in their order, without the lanes |
+| 53, 54 | how many bits of an address the chip can use, and whether it keeps upper halves (0 no) |
 | 56 | the answer: 1 if there is one |
 | 57 to 68 | the news: up to four, each with its kind, its ticket and how many bytes |
 | 72 to 84 | the call: what it is, and its numbers |
@@ -658,6 +659,9 @@ that the theorem about the core is about every content that they can have.
 /-- How many words there are. -/
 abbrev room : Nat := 880
 
+/-- The chip in some words. -/
+def chipOf (words : Nat → UInt64) : Chip := ⟨(words 53).toNat, words 54 ≠ 0⟩
+
 /-- The configuration in some words. -/
 def configOf (words : Nat → UInt64) : Config where
   memory :=
@@ -666,6 +670,7 @@ def configOf (words : Nat → UInt64) : Config where
       addressBits := (words 12).toNat
       rings := sharingOf (words 10).toNat
       buffers := sharingOf (words 11).toNat }
+  chip := chipOf words
   wide := words 13 = 1
   slots := (words 14).toNat
   ports := (List.range (words 15).toNat).map fun i => (words (96 + i)).toNat % 256

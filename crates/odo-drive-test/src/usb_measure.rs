@@ -9,7 +9,7 @@ use core::cell::{Cell, RefCell};
 use core::fmt::Write;
 
 use odo_drive_core::{Buffer, Fault, Lines, Machine};
-use odo_drive_usb::{Driver, Event, Memory};
+use odo_drive_usb::{Chip, Driver, Event, Memory};
 
 use crate::usb_hostile::{Controller, Watched, LIMITS};
 use crate::vectors::{ensure, Failure};
@@ -162,7 +162,18 @@ pub(crate) fn measure(out: &mut impl Write, retired: fn() -> u64) -> Result<(), 
         aside: &aside,
         retired,
     };
-    let driver = Driver::new(&mut memory, machine, &[1, 2, 3], 4, 40, LIMITS).map_err(|_| no)?;
+    let before = retired();
+    let driver = Driver::new(
+        &mut memory,
+        machine,
+        Chip::STANDARD,
+        &[1, 2, 3],
+        4,
+        40,
+        LIMITS,
+    )
+    .map_err(|_| no)?;
+    let judged = retired() - before;
     let mut bench = Bench {
         driver,
         controller: &controller,
@@ -187,6 +198,10 @@ pub(crate) fn measure(out: &mut impl Write, retired: fn() -> u64) -> Result<(), 
     let _ = writeln!(
         out,
         "instructions of the USB driver, without the accesses that it makes"
+    );
+    let _ = writeln!(
+        out,
+        "to judge the USB controller, with its accesses: {judged}"
     );
     for (what, sum, times) in [
         ("to start and set up a keyboard", start, 1),

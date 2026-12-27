@@ -165,7 +165,7 @@ structure Ready (m : M) (slots page pads size : UInt64) : Prop where
 theorem accept_does {slots page pads size : UInt64} (r : Ready m slots page pads size) :
     (accept m slots page pads size).words 57 = 0 ∧ Shaped (accept m slots page pads size).words ∧
       configOf (accept m slots page pads size).words =
-        { memory := OdoDrive.Xhci.memoryOf m.words, wide := decide (32 < (m.words 12).toNat), slots := slots.toNat,
+        { memory := OdoDrive.Xhci.memoryOf m.words, chip := OdoDrive.Xhci.chipOf m.words, wide := decide (32 < (m.words 12).toNat), slots := slots.toNat,
           ports := portsOf m.words, perPort := (m.words 16).toNat, context := size.toNat, page := page.toNat,
           scratchpads := pads.toNat, limit := (m.words 20).toNat } ∧
       stateOf (accept m slots page pads size).words = OdoDrive.Xhci.start (configOf (accept m slots page pads size).words) ∧
@@ -188,15 +188,16 @@ theorem accept_does {slots page pads size : UInt64} (r : Ready m slots page pads
     simp only [prepared, shapeless, Mem.words_set, UInt64.reduceToNat]
     repeat rw [ite_eq_right (by omega)]
   have cf : configOf ((clean b).set 57 0 (by decide)).words =
-        { memory := OdoDrive.Xhci.memoryOf m.words, wide := decide (32 < (m.words 12).toNat), slots := slots.toNat,
+        { memory := OdoDrive.Xhci.memoryOf m.words, chip := OdoDrive.Xhci.chipOf m.words, wide := decide (32 < (m.words 12).toNat), slots := slots.toNat,
           ports := portsOf m.words, perPort := (m.words 16).toNat, context := size.toNat, page := page.toNat,
           scratchpads := pads.toNat, limit := (m.words 20).toNat } := by
-    unfold configOf OdoDrive.Xhci.memoryOf
+    unfold configOf OdoDrive.Xhci.memoryOf OdoDrive.Xhci.chipOf
     rw [low 23 (by decide) (by decide), low 18 (by decide) (by decide), low 19 (by decide) (by decide), low 9 (by decide) (by decide),
       low 21 (by decide) (by decide), low 22 (by decide) (by decide), low 12 (by decide) (by decide), low 10 (by decide) (by decide),
       low 11 (by decide) (by decide), low 13 (by decide) (by decide), low 14 (by decide) (by decide), low 15 (by decide) (by decide),
       low 16 (by decide) (by decide), low 17 (by decide) (by decide), low 20 (by decide) (by decide), keep 9 (by omega), keep 21 (by omega),
-      keep 22 (by omega), keep 12 (by omega), keep 10 (by omega), keep 11 (by omega), keep 15 (by omega), keep 16 (by omega), keep 20 (by omega)]
+      keep 22 (by omega), keep 12 (by omega), keep 10 (by omega), keep 11 (by omega), keep 15 (by omega), keep 16 (by omega), keep 20 (by omega),
+      low 53 (by decide) (by decide), low 54 (by decide) (by decide), keep 53 (by omega), keep 54 (by omega)]
     have w23 : b.words 23 = m.words 8 + page * pads := by rw [hb]; rfl
     have w18 : b.words 18 = page := by rw [hb]; rfl
     have w19 : b.words 19 = pads := by rw [hb]; rfl
@@ -335,12 +336,19 @@ theorem judge_does (m : M) : Leaves (judge m) (judged m.words) ∧ (judge m).rou
   have b0 : set (m.get 74 (by decide)) 1 = bit (m.words 74).toNat 0 := set_eq 0 rfl
   have b2 : set (m.get 74 (by decide)) 4 = bit (m.words 74).toNat 2 := set_eq 2 rfl
   have ab : (OdoDrive.Xhci.memoryOf m.words).addressBits = (m.words 12).toNat := rfl
-  rw [w12, b0, b2, ab]
+  have w53 : m1.get 53 (by decide) = m.words 53 := g2 53 (by decide)
+  have w54 : m1.get 54 (by decide) = m.words 54 := g2 54 (by decide)
+  have ch : (OdoDrive.Xhci.wishesOf m.words).chip = ⟨(m.words 53).toNat, m.words 54 ≠ 0⟩ := rfl
+  rw [w12, w53, w54, b0, b2, ab, ch]
   have gt : 32 < m.words 12 ↔ 32 < (m.words 12).toNat := UInt64.lt_iff_toNat_lt
-  by_cases c4 : 32 < (m.words 12).toNat ∧ ¬ bit (m.words 74).toNat 0 = true
-  · rw [ite_eq_left ⟨gt.mpr c4.1, by simpa using c4.2⟩, ite_eq_left c4]
+  have rc : (m.words 53 < m.words 12 ∨ 32 < m.words 12 ∧ (m.words 54 ≠ 0 ∨ bit (m.words 74).toNat 0 = false)) ↔
+      ((m.words 53).toNat < (m.words 12).toNat ∨ 32 < (m.words 12).toNat ∧ (decide (m.words 54 ≠ 0) = true ∨ ¬ bit (m.words 74).toNat 0 = true)) := by
+    rw [UInt64.lt_iff_toNat_lt, gt, decide_eq_true_iff, Bool.not_eq_true]
+  dsimp only
+  by_cases c4 : (m.words 53).toNat < (m.words 12).toNat ∨ 32 < (m.words 12).toNat ∧ (decide (m.words 54 ≠ 0) = true ∨ ¬ bit (m.words 74).toNat 0 = true)
+  · rw [ite_eq_left (rc.mpr c4), ite_eq_left c4]
     exact ⟨because_leaves _ .reach rfl, rd _⟩
-  rw [ite_eq_right (fun x => c4 ⟨gt.mp x.1, by simpa using x.2⟩), ite_eq_right (show ¬ (32 < _ ∧ _) from c4)]
+  rw [ite_eq_right (mt rc.mp c4), ite_eq_right c4]
   -- The scratchpads.
   have pd : (32 * (m.get 73 (by decide) / 2097152 % 32) + m.get 73 (by decide) / 134217728 % 32).toNat =
       32 * bits (m.words 73).toNat 21 5 + bits (m.words 73).toNat 27 5 := by
@@ -429,7 +437,9 @@ theorem judge_does (m : M) : Leaves (judge m) (judged m.words) ∧ (judge m).rou
       unfold portsOf
       rw [g2 15 (by decide)]
       exact List.map_congr_left fun i hi => by rw [g2 _ (by omega)]
-    rw [pt]; rfl
+    have cw : OdoDrive.Xhci.chipOf m1.words = OdoDrive.Xhci.chipOf m.words := by
+      unfold OdoDrive.Xhci.chipOf; rw [g2 53 (by decide), g2 54 (by decide)]
+    rw [pt, cw]; rfl
   · rw [a4]; rfl
 
 /-- What the memory says after the judge. -/

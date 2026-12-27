@@ -48,7 +48,7 @@ theorem acts_quiet (g : Good c s t time loans) (hr : s.phase = running) : Acts c
 theorem free_transfer {y : Loan Work} {slot lane : Nat} {l : Lane} {at_ a b d e : Nat} (h : Lent c t slot lane l y)
     (new : New t at_ [a, b, d, e]) (he : wide a b = c.base + 16 * (cellOf slot lane + if lane = 0 then 1 else 0))
     (h1 : kind e = 32) (h2 : bit e 2 = false) (h3 : bits d 24 8 ∉ [14, 15, 26, 27, 28]) :
-    y.Free driver (.load at_ [a, b, d, e] 3 :: t) := by
+    y.Free driver c (.load at_ [a, b, d, e] 3 :: t) := by
   refine free_now h.before fun s hs => .inl ⟨at_, _, _, rfl, new, rfl, .inl ⟨h1, by simp [h2], h3, ?_⟩⟩
   obtain ⟨setup, data, h4, -, h5⟩ := h.request
   rw [h4] at hs
@@ -71,16 +71,17 @@ theorem free_transfer {y : Loan Work} {slot lane : Nat} {l : Lane} {at_ a b d e 
         simp only [bits]; omega
 
 /-- The rules hold for what the controller follows, too. -/
-theorem follows_prepared (z : c.Sizes) (k : t.Kept (Allows c)) {p : Place} (h : walk.Follows t p) : Prepared c t p := by
-  let r : walk.Rules c.memory.grant :=
-    ⟨(rules z).Allows, (rules z).Prepared, (rules z).begins, (rules z).moves, (rules z).stays, (rules z).touches, (rules z).stores⟩
+theorem follows_prepared (z : c.Sizes) (k : t.Kept (Allows c)) {p : Place} (h : (walk c.chip).Follows t p) : Prepared c t p := by
+  let r : (walk c.chip).Rules c.memory.grant :=
+    { Allows := Allows c, Prepared := Prepared c, begins := fun k h => begins z k h, moves := fun k h m => moves z k h m
+      stays := fun ha _ => stays ha, touches := fun _ h m => touches_walk z h m, stores := stores_rings z }
   exact r.follows h k
 
 /-- **A device is disabled.** Then nothing leads to its buffers any more. -/
 theorem free_disabled (z : c.Sizes) (k : t.Kept (Allows c)) {y : Loan Work} {slot lane cycle : Nat} {l : Lane}
     {at_ a b d e x1 x2 x3 : Nat} (h : Lent c t slot lane l y) (new : New t at_ [a, b, d, e]) (he : wide a b = c.base + 2048)
     (h1 : kind e = 33) (h2 : bits d 24 8 = 1) (hc : cycle ≤ 1)
-    (hh : Holds c t 128 [x1, x2, x3, last 10 0 cycle + 2 ^ 24 * slot]) : y.Free driver (.load at_ [a, b, d, e] 3 :: t) := by
+    (hh : Holds c t 128 [x1, x2, x3, last 10 0 cycle + 2 ^ 24 * slot]) : y.Free driver c (.load at_ [a, b, d, e] 3 :: t) := by
   have hz := z.slots
   have hs := h.place
   have kl := kind_last (type := 10) (flags := 0) (cycle := cycle) (slot := slot) (by decide) (by omega) (by omega)
@@ -139,7 +140,7 @@ theorem Good.transfers (g : Good c s t time loans) (hr : s.phase = running) {slo
     obtain ⟨y', l1', -, l4⟩ := (has_busy m2).mp (g'.lanes _ key)
     rw [l1] at l1'; cases l1'
     rw [q.1, q.2] at l3 l4
-    have says : ∀ moved, y.Free driver (.load at_ [a, b, d, e] 3 :: t) → (∀ m, moved = some m → m ≤ (y.request.buffers.map (·.length)).sum) →
+    have says : ∀ moved, y.Free driver c (.load at_ [a, b, d, e] 3 :: t) → (∀ m, moved = some m → m ≤ (y.request.buffers.map (·.length)).sum) →
         Says c (.load at_ [a, b, d, e] 3 :: t) time n loans (closed (s.lanes (4 * slot + lane)).ticket moved) n
           (loans.set (4 * slot + lane) none) := by
       intro moved free hm; rw [l3.ticket]; exact says_closed l1 l2 free hm
@@ -157,7 +158,7 @@ theorem Good.transfers (g : Good c s t time loans) (hr : s.phase = running) {slo
         rw [ite_eq_right h0]
     -- The buffer is free, and the lane goes to a mode without a request.
     have over : ∀ (moved : Option Nat) (mode : Nat) (l : List Action), mode ≠ 2 → mode ≠ 3 → mode ≠ 5 → (∀ a ∈ l, Fine c (fun _ => False) a) →
-        y.Free driver (.load at_ [a, b, d, e] 3 :: t) → (∀ m, moved = some m → m ≤ (y.request.buffers.map (·.length)).sum) →
+        y.Free driver c (.load at_ [a, b, d, e] 3 :: t) → (∀ m, moved = some m → m ≤ (y.request.buffers.map (·.length)).sum) →
         Acts c (.load at_ [a, b, d, e] 3 :: t) time n loans s
           ({ s with work := if lane = 0 then 0 else s.work }.set (4 * slot + lane) { s.lanes (4 * slot + lane) with mode }, l,
             closed (s.lanes (4 * slot + lane)).ticket moved) := by
@@ -170,7 +171,7 @@ theorem Good.transfers (g : Good c s t time loans) (hr : s.phase = running) {slo
     obtain ⟨setup, data, r1, r2, r3⟩ := l3.request
     by_cases h0 : (s.lanes (4 * slot + lane)).length ≠ 0 ∧ entry = if lane = 0 then 1 else 0
     · rw [ite_eq_left h0]
-      have free : y.Free driver (.load at_ [a, b, d, e] 3 :: t) :=
+      have free : y.Free driver c (.load at_ [a, b, d, e] 3 :: t) :=
         free_transfer l3 new (by rw [he, h0.2]) h1 h2 h3
       obtain ⟨x, rfl⟩ : ∃ x, data = some x := by
         cases data with
@@ -281,7 +282,7 @@ theorem Good.completes (z : c.Sizes) (g : Good c s t time loans) (hr : s.phase =
     rw [h10] at hh
     have hs := k4 h9
     have free : ∀ e' y, e' < 3 → loans (4 * s.slot + e') = some y → Lent c t s.slot e' (s.lanes (4 * s.slot + e')) y →
-        y.Free driver (.load at_ [a, b, d, e] 3 :: t) := fun e' y _ _ h => free_disabled z g.kept h new he h1 hc hcy hh
+        y.Free driver c (.load at_ [a, b, d, e] 3 :: t) := fun e' y _ _ h => free_disabled z g.kept h new he h1 hc hcy hh
     have one : ∀ e', e' < 3 → ∀ l' : Loans Work, l' (4 * s.slot + e') = loans (4 * s.slot + e') →
         Says c (.load at_ [a, b, d, e] 3 :: t) time n l' (freed (s.lanes (4 * s.slot + e'))) n (l'.set (4 * s.slot + e') none) := by
       intro e' he' l' hl'

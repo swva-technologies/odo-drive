@@ -11,6 +11,43 @@ pub struct Board {
     pub devices: u8,
 }
 
+/// What the caller has to know of a controller's chip, because the controller does not say it, or says it wrongly.
+/// The judge refuses memory that such a chip cannot be trusted with. Its device or vendor number tells the caller
+/// which chip it is: this driver reads neither.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Chip {
+    /// How many bits of an address it can really use: at most 64. The judge refuses addresses with more.
+    pub reach: u64,
+    /// It may keep the upper halves of old addresses over a reset, and put them before new lower halves. Then the
+    /// judge refuses addresses of more than 32 bits, and the caller owes duty C12 of `docs/CALLER.md`: since the
+    /// chip last had no power, nobody gave it an address of 4 GiB or above.
+    pub keeps: bool,
+}
+
+impl Chip {
+    /// One that does what it says of itself.
+    pub const STANDARD: Self = Self {
+        reach: 64,
+        keeps: false,
+    };
+    /// One that says that it takes long addresses, and loses their upper halves. ASMedia's ASM1042A, ASM1142,
+    /// ASM2142 and ASM3242 are such, and those in Renesas' R-Car.
+    pub const SHORT: Self = Self {
+        reach: 32,
+        keeps: false,
+    };
+    /// VIA's VL805, as on the Raspberry Pi 4.
+    pub const VL805: Self = Self {
+        reach: 36,
+        keeps: false,
+    };
+    /// Renesas' uPD720201 and uPD720202. Read duty C12 first.
+    pub const UPD72020X: Self = Self {
+        reach: 64,
+        keeps: true,
+    };
+}
+
 /// The DWC3 of Synopsys, which has an xHCI controller and a device side, and registers of its own beside those
 /// of the standard.
 pub mod dwc3 {

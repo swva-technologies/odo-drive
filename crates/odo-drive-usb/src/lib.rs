@@ -24,7 +24,7 @@ pub mod cores;
 mod driver;
 mod registers;
 
-pub use board::{dwc3, Board};
+pub use board::{dwc3, Board, Chip};
 pub use cores::Memory;
 pub use driver::{
     data_length, rings_length, Act, Button, Driver, Event, Limits, Refusal, Refused, CALLS,

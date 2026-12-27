@@ -10,6 +10,7 @@ with sources that this project did not write.
 | Source | Used for |
 |---|---|
 | Linux 6.18: `sdhci.h`, `sdhci.c`, `sd.c`, `mmc.h`, `sd.h`, the drivers `sdhci-of-*`; `macb.h`, `macb_main.c`; `xhci*.h`, `xhci*.c`, `core.h` of `dwc3`; `ch9.h`, `ch11.h`, `hid.h` | all three controllers, the card's commands and USB's requests |
+| Linux 7.4: `xhci*.c`, `xhci*.h`, `sdhci*.c`, `sdhci*.h` | the list of controllers at the end |
 | Raspberry Pi's Linux, branch `rpi-6.18.y`: `sdhci-brcmstb.c`, `rp1.dtsi` and what they use | the board parts |
 | QEMU at the commit that `rpi5_machine` pins: `sdhci.c`, `sd.c`, `cadence_gem.c`, `hcd-xhci.c`, `dev-hub.c`, `dev-hid.c` | in what order a controller reads, and what it writes back |
 | AMD's list of registers for the Zynq UltraScale+ | the design register of the GEM |
@@ -29,17 +30,23 @@ was not taken as a source. Neither the xHCI standard nor a full manual of the GE
 
 ## Controllers that do not follow their standard
 
-The main theorem holds for a controller that does what `lean/OdoDrive/Hardware/` says (assumption A1). Linux has special cases for some that do
-not. **None is on a board that has a board part here,** and none was tested. A driver cannot tell them apart by their registers, so
-whoever adds a board has to look. This list is what was found in Linux 6.18, and it is not complete.
+Linux has special cases for some controllers. For those that concern memory, `lean/OdoDrive/Hardware/` says what they do, and the main
+theorem holds for them with the right setting (decisions D65 to D67). **None is on a board that has a board part here,** and none was tested on
+real hardware: only stand-ins that do the same. The drivers cannot tell them apart by their registers, so whoever adds a board has to
+look. This list is what was found in Linux 6.18 and 7.4, and it is not complete.
 
 | Controller | What it does | What a caller has to do |
 |---|---|---|
 | SDHCI by Synopsys: Rockchip, Sophgo, T-Head, Nuvoton MA35D1, Microchip Sparx5, the two in RP1 that do not serve the card slot of the Raspberry Pi 5 | does not go across a multiple of 128 MiB with one entry | nothing beside cutting such buffers: the driver refuses them |
-| SDHCI: some by Arasan, SpacemiT K1, Qualcomm MSM8916, Marvell Xenon AC5, some on PCI | says that it has long addresses, and Linux does not use them | hand over memory below 4 GiB only. Xenon AC5 has main memory from 8 GiB on, so it cannot be served |
-| xHCI: ASMedia 1042A, 1142, 2142 and 3242, Renesas R-Car | the same | the same |
-| xHCI: Renesas uPD720201 and uPD720202 (PCI devices 0014 and 0015) | keeps the upper halves of addresses that firmware wrote, over a reset, and mixes them with new ones | make sure that firmware never gave it an address above 4 GiB, or do not use it |
-| xHCI: VIA VL805, as on the Raspberry Pi 4, and Zhaoxin 9202 and 9203 | reads ahead, past the end of a ring | not looked at closely. Behind each ring lies more of the memory for rings, but no theorem speaks of such a read |
+| SDHCI: some by Arasan, SpacemiT K1, Qualcomm MSM8916, Marvell Xenon AC5, AMD's for eMMC, Realtek's on PCI | says that it has long addresses, and Linux does not use them | say `reach: 32` in the `Board`. The driver then takes only memory below 4 GiB. Xenon AC5 has main memory from 8 GiB on, so it cannot be served |
+| xHCI: ASMedia 1042A, 1142, 2142 and 3242, Renesas R-Car | the same | say `Chip::SHORT`. The rest is the same |
+| xHCI: VIA VL805, as on the Raspberry Pi 4 | uses 36 bits of an address, and says that it takes 64 (Linux 7.4; 6.18 does not have it) | say `Chip::VL805`. The driver then takes only memory below 64 GiB |
+| xHCI: Renesas uPD720201 and uPD720202 (PCI devices 0014 and 0015) | keeps the upper halves of addresses over a reset, and mixes them with new ones | say `Chip::UPD72020X`, and keep duty C12 of [`CALLER.md`](CALLER.md): nobody gave it an address of 4 GiB or above since it last had no power |
+| xHCI: the VL805 again, and Zhaoxin 9202 and 9203 | reads up to 4 entries ahead, past the end of a ring | nothing. Every controller may do that in the model, up to 256 entries |
 | SDHCI: NXP eSDHC on i.MX, Samsung S3C, TI OMAP, Nvidia Tegra | some take the length zero for nothing, where the standard has 65,536 bytes | use buffers shorter than 64 KiB, or requests fail |
 
-If such a controller is to be served, its rule goes into the model first, and then into the driver and the proof, as in decision D62.
+**What the settings do not cover.** Linux notes that the uPD72020x can make further accesses when its registers are changed while it
+stands still, and does not say where they go. The model has no such accesses. Below 4 GiB with duty C12 they should reach nothing that
+the chip was not given, but that is a guess and not proved.
+
+If another such controller is to be served, its rule goes into the model first, and then into the driver and the proof, as in decision D62.

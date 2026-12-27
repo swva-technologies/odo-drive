@@ -95,7 +95,7 @@ end Hardware
 /-- **A driver whose every step keeps the rules keeps its first two promises.** `Good` is what it knows of
 its own state. -/
 theorem Driver.confined_of_rules (d : Driver)
-    (rules : ∀ c, d.Valid c → d.hardware.Rules (d.memory c).grant)
+    (rules : ∀ c, d.Valid c → (d.hardware c).Rules (d.memory c).grant)
     (Good : d.Config → d.State → Trace → Prop)
     (start : ∀ c (v : d.Valid c) registers, d.Agrees c registers →
       let t : Trace := d.capabilities.map fun r => .read r (registers r)
@@ -104,7 +104,7 @@ theorem Driver.confined_of_rules (d : Driver)
       Good c h.state h.trace →
       (h.next c i).trace.Kept (rules c v).Allows ∧ Good c (h.next c i).state (h.next c i).trace) :
     ∀ c h, d.Valid c → d.Happens c h →
-      (∀ t, t <:+ h.trace → d.hardware.Confined (d.memory c).grant t) ∧
+      (∀ t, t <:+ h.trace → (d.hardware c).Confined (d.memory c).grant t) ∧
       ∀ a words last, .store a words last ∈ h.trace →
         Span.Within ⟨a, 4 * words.length⟩ (d.memory c).grant.rings := by
   intro c h v happens

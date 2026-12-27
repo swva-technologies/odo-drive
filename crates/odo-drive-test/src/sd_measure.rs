@@ -40,6 +40,7 @@ fn ready(line: u64) -> Memory {
         (14, 1_000_000),
         (48, 0x1129_64b2),
         (49, 2),
+        (54, 64),
         (64, 0x1000),
         (65, 1536),
         (66, 0x10_0000),
@@ -177,8 +178,14 @@ fn whole(out: &mut impl Write, retired: fn() -> u64) -> Result<(), Failure> {
     let mut memory = [0; ROOM];
     // SAFETY: as above.
     let machine = unsafe { constant(start, &one, [Sdhci; 2], &ANSWERS) }.ok_or(no)?;
+    let before = retired();
     let mut driver =
         Driver::new(&mut memory, machine, &PLAIN, 40, 1_000_000, Slot::Fixed).map_err(|_| no)?;
+    let judged = retired() - before;
+    let _ = writeln!(
+        out,
+        "to judge the SD controller, with its accesses: {judged}"
+    );
     let mut now = 0;
     while driver.card().is_none() {
         let heard = driver.poll(now).map_err(|_| no)?;

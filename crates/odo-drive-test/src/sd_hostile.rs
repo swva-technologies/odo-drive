@@ -10,7 +10,7 @@ use core::cell::RefCell;
 
 use odo_drive_core::{Buffer, Fault, Layout, Lines, Machine, Width};
 use odo_drive_sd::{
-    Driver, Heard, Job, Memory, Refusal, Refused, Sdhci, Slot, Submitted, Supply, Ticket,
+    Board, Driver, Heard, Job, Memory, Refusal, Refused, Sdhci, Slot, Submitted, Supply, Ticket,
     MOST_BUFFERS, PLAIN, ROOM,
 };
 
@@ -34,6 +34,8 @@ enum Manner {
 
 /// How many bytes the memory for descriptors has: enough for 128 long ones.
 const TABLE: u64 = 12 * MOST_BUFFERS as u64;
+/// What is wrong if the controller finds a table or a buffer elsewhere.
+const ASTRAY: &str = "the controller was sent to other memory";
 /// How many blocks the card has.
 const BLOCKS: u64 = 4096 * 1024;
 
@@ -60,6 +62,8 @@ struct Controller {
     /// After so many reads it changes its manner.
     until: u64,
     long: bool,
+    /// How many bits of an address it uses. It says that it takes all 64.
+    reach: u32,
     line: u64,
     /// Where all its memory begins.
     base: u64,
@@ -122,6 +126,11 @@ impl Controller {
             manner: Manner::Good,
             until: dice.one_of([10, 100, 300, 1000, 100_000]),
             long,
+            reach: match (seed % 2, long) {
+                (0, _) => 64,
+                (_, true) => 37,
+                (_, false) => 32,
+            },
             line: dice.one_of([0, 64]),
             base,
             table: [0; TABLE as usize / 4],
@@ -198,6 +207,11 @@ impl Controller {
         self.blame(within && clock & 5 == 5, "a clock that is off or too fast");
     }
 
+    /// Where the controller goes with an address: it loses the bits that it cannot use.
+    fn reached(&self, address: u64) -> u64 {
+        address & (u64::MAX >> (64 - self.reach))
+    }
+
     /// The word of the table at an address, if it is in the memory for descriptors.
     fn word(&self, address: u64) -> Option<u32> {
         let offset = address.checked_sub(self.rings().address)?;
@@ -217,9 +231,11 @@ impl Controller {
         if long {
             entry |= u64::from(self.register(0x5c)) << 32;
         }
-        if kind < 2 {
+        // One that has only short addresses takes long entries for others.
+        if kind < 2 || long && self.reach <= 32 {
             return None;
         }
+        entry = self.reached(entry);
         let mut bytes = 0;
         loop {
             let word = self.word(entry)?;
@@ -227,6 +243,7 @@ impl Controller {
             if long {
                 address |= u64::from(self.word(entry + 8)?) << 32;
             }
+            address = self.reached(address);
             let length = u64::from(match word >> 16 {
                 0 => 0x1_0000,
                 length => length,
@@ -253,7 +270,7 @@ impl Controller {
     fn transfer(&mut self) {
         let bytes = self.walk();
         let blocks = u64::from(self.register(0x06));
-        self.blame(bytes.is_some(), "the controller was sent to other memory");
+        self.blame(bytes.is_some(), ASTRAY);
         self.blame(
             bytes == Some(512 * blocks),
             "the table and the count differ",
@@ -651,18 +668,32 @@ fn request(dice: &mut Dice, ranges: [Buffer; 2], line: u64) -> (Asked, bool) {
     (asked, bad)
 }
 
-/// One life of a driver, with a caller that keeps its duties.
-fn life(seed: u64, memory: &mut Memory, seen: &mut Seen) -> Result<(), Failure> {
+/// One life of a driver, with a caller that keeps its duties. `told` is what the driver hears of the controller's
+/// reach, if that is not the truth.
+fn life(seed: u64, told: Option<u64>, memory: &mut Memory, seen: &mut Seen) -> Result<(), Failure> {
     let at = seed as usize;
     let mut dice = Dice(!seed);
     let limit = dice.one_of(LIMITS);
     let controller = RefCell::new(Controller::new(seed));
-    let (bits, line, ranges, slot) = {
+    if told.is_some() {
+        controller.borrow_mut().reach = [32, 36][seed as usize % 2];
+    }
+    let (bits, line, ranges, slot, reach) = {
         let it = controller.borrow();
         let bits = if it.long { 37 } else { 32 };
-        (bits, it.line, [it.range(0), it.range(1)], it.slot)
+        (
+            bits,
+            it.line,
+            [it.range(0), it.range(1)],
+            it.slot,
+            u64::from(it.reach),
+        )
     };
-    let mut driver = Driver::new(memory, Watched(&controller), &PLAIN, bits, limit, slot)
+    let board = Board {
+        reach: told.unwrap_or(reach),
+        ..PLAIN
+    };
+    let mut driver = Driver::new(memory, Watched(&controller), &board, bits, limit, slot)
         .map_err(|_| Failure("a controller was refused", at))?;
     controller.borrow_mut().supply = driver.supply();
     let mut now = 0;
@@ -882,37 +913,61 @@ fn judges(memory: &mut Memory) -> Result<(), Failure> {
     let table = |address, length| Buffer { address, length };
     let good = table(0x1000, 1536);
     let cases = [
-        (0x112964b2, 2, good, 40, None),
-        (0x112964b2, 1, good, 40, Some(Refusal::Version)),
-        (0x112164b2, 2, good, 40, Some(Refusal::Descriptors)),
-        (0x102964b2, 2, good, 40, Some(Refusal::Voltage)),
-        (0x112900b2, 2, good, 40, Some(Refusal::Clock)),
-        (0x012964b2, 2, good, 40, Some(Refusal::Reach)),
-        (0x012964b2, 2, good, 32, None),
-        (0x112964b2, 2, good, 65, Some(Refusal::Memory)),
+        (0x112964b2, 2, good, 40, 64, None),
+        (0x112964b2, 1, good, 40, 64, Some(Refusal::Version)),
+        (0x112164b2, 2, good, 40, 64, Some(Refusal::Descriptors)),
+        (0x102964b2, 2, good, 40, 64, Some(Refusal::Voltage)),
+        (0x112900b2, 2, good, 40, 64, Some(Refusal::Clock)),
+        (0x012964b2, 2, good, 40, 64, Some(Refusal::Reach)),
+        (0x012964b2, 2, good, 32, 64, None),
+        // It says that it takes long addresses, and the board knows better.
+        (0x112964b2, 2, good, 40, 39, Some(Refusal::Reach)),
+        (0x112964b2, 2, good, 40, 32, Some(Refusal::Reach)),
+        (0x112964b2, 2, good, 33, 32, Some(Refusal::Reach)),
+        (0x112964b2, 2, good, 32, 32, None),
+        (0x112964b2, 2, good, 32, 31, Some(Refusal::Reach)),
+        (0x112964b2, 2, good, 40, 40, None),
+        (0x112964b2, 2, good, 65, 64, Some(Refusal::Reach)),
+        (0x112964b2, 2, good, 65, 100, Some(Refusal::Memory)),
         (
             0x112964b2,
             2,
             table(1 << 40, 1536),
             40,
+            64,
             Some(Refusal::Memory),
         ),
-        (0x112964b2, 2, table(0x1000, 11), 40, Some(Refusal::Table)),
-        (0x112964b2, 2, table(0x1004, 1536), 40, Some(Refusal::Table)),
-        (0, 0, table(0, 0), 0, Some(Refusal::Version)),
+        (
+            0x112964b2,
+            2,
+            table(0x1000, 11),
+            40,
+            64,
+            Some(Refusal::Table),
+        ),
+        (
+            0x112964b2,
+            2,
+            table(0x1004, 1536),
+            40,
+            64,
+            Some(Refusal::Table),
+        ),
+        (0, 0, table(0, 0), 0, 64, Some(Refusal::Version)),
         (
             u32::MAX,
             u32::MAX,
             table(u64::MAX, u64::MAX),
             64,
+            64,
             Some(Refusal::Memory),
         ),
     ];
-    for (i, (says, version, rings, bits, refusal)) in cases.into_iter().enumerate() {
+    for (i, (says, version, rings, bits, reach, refusal)) in cases.into_iter().enumerate() {
         let answer = Driver::new(
             memory,
             Says(says, version, rings),
-            &PLAIN,
+            &Board { reach, ..PLAIN },
             bits,
             LIMITS[3],
             Slot::Fixed,
@@ -933,8 +988,19 @@ pub(crate) fn check() -> Result<(), Failure> {
     judges(&mut memory)?;
     let mut seen = Seen::default();
     for seed in 0..700 {
-        life(seed, &mut memory, &mut seen)?;
+        life(seed, None, &mut memory, &mut seen)?;
     }
+    // The stand-in tells apart a driver that does not know how far its controller reaches.
+    let mut found = 0;
+    for seed in 0..40 {
+        let answer = life(seed, Some(64), &mut memory, &mut Seen::default());
+        found += usize::from(matches!(answer, Err(Failure(what, _)) if what == ASTRAY));
+    }
+    ensure(
+        found >= 5,
+        "a chip with false claims was not noticed",
+        found,
+    )?;
     let enough = seen.good >= 1000
         && seen.failed >= 400
         && seen.refused >= 400

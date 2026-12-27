@@ -40,7 +40,7 @@ commands than an SD card; Wi-Fi; NVMe on PCIe; and the Pi 5's own USB-C port.
 | It says version 3.00, ADMA2, addresses of 32 bits, 100 MHz, SDR50 and DDR50, but not SDR104 | Capabilities `0x45ee6432` and `0x0000a525`, from the log of a user's Pi 4 | The judge accepts it. The driver now tries 1.8 volts only where there is SDR104 (decision D50), so it would stay at 50 MHz |
 | On some revisions it reaches only the first 1 GiB of memory, at the bus addresses from `0xc0000000` on | `bcm2711.dtsi` | The caller's to keep (duty C2). The firmware writes the true range into the device tree |
 | What is behind the Pi 4's PCIe reaches only the first 3 GiB | the same | The same |
-| The VL805 reads up to four entries past the end of a ring, and cannot use addresses from 64 GiB on although it says that it can | `xhci-pci.c`. The second is newer than Linux 6.18, so [`SOURCES.md`](../docs/SOURCES.md) does not have it | Both are settings of step 10. The Pi 4 has at most 8 GiB, so the second matters on other boards |
+| The VL805 reads up to four entries past the end of a ring, and cannot use addresses from 64 GiB on although it says that it can | `xhci-pci.c`, the second since after Linux 6.18 | Step 10 settled both: every xHCI may read ahead in the model, and `Chip::VL805` says how far it reaches. The Pi 4 has at most 8 GiB, so the second matters on other boards |
 | After a reset of PCIe, the VL805 may need its firmware loaded, which the Pi's own firmware does when asked | `reset-raspberrypi.c` | The caller's, before the driver starts |
 | GENET has its descriptors in its own registers, 256 for each direction, and not in main memory | `bcmgenet.h` | No ring in shared memory, so no cache care for one, and no descriptor that changes under the driver. Each descriptor costs accesses to registers |
 | The SDHCI of the Pi 3 and older has no DMA, and its Capabilities register reads as zero | `sdhci-iproc.c`, and the notes of the UEFI firmware for the Pi | The processor moves each word. The device gets no address at all, so nothing can go astray. The board part has to say what the controller can do |
@@ -70,8 +70,8 @@ The changes to `raspi4b` and `raspi3b` go into `rpi5_machine`, each as a pull re
 
 ## Step 10 comes first
 
-It is not part of this plan: the chips of [`SOURCES.md`](../docs/SOURCES.md) as proved settings. Step 12 needs two of them, for the VL805:
-how far a controller reads past the end of a ring, and how many bits of an address it can use whatever it says.
+It is not part of this plan: the chips of [`SOURCES.md`](../docs/SOURCES.md) as proved settings. Step 12 needs what it says of the VL805:
+how many bits of an address it can use, which is `Chip::VL805`, and that it reads past the end of a ring, which now every xHCI may do.
 
 ## Step 11: SD card on the Pi 4
 
@@ -87,11 +87,11 @@ how far a controller reads past the end of a ring, and how many bits of an addre
 
 ## Step 12: USB on the Pi 4
 
-No new driver. The one for xHCI serves the VL805 with the settings of step 10.
+No new driver. The one for xHCI serves the VL805 with the setting of step 10.
 
 | Row | Work | Needs |
 |---|---|---|
-| 12.1 | The board part for the VL805, with the settings of step 10 | step 10 |
+| 12.1 | The board part for the VL805, with `Chip::VL805` of step 10 | step 10 |
 | 12.2 | A start for the test program on `raspi4b`: the PCIe window, and an interrupt by a wire | |
 | 12.3 | Tests there: keyboard, mouse, hub, plugging in and out | 12.1, 12.2 |
 | 12.4 | In `docs/CALLER.md`: the firmware of the VL805, the first 3 GiB, and what is assumed of the PCIe link | |

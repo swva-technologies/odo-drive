@@ -82,7 +82,8 @@ def judge (m : M) : M :=
     if m.get 56 (by decide) = 0 then because m 1
     else if per = 0 ∨ 32 < per ∨ 32 < slots ∨ says % 256 < slots then because m 2
     else if one unit = false then because m 3
-    else if 32 < m.get 12 (by decide) ∧ set can 1 = false then because m 4
+    else if m.get 53 (by decide) < m.get 12 (by decide) ∨
+        32 < m.get 12 (by decide) ∧ (m.get 54 (by decide) ≠ 0 ∨ set can 1 = false) then because m 4
     else if 128 < pads then because m 5
     else if sound m = false then because m 6
     else

@@ -171,7 +171,7 @@ theorem Fits.over (f : Fits c J s) (gone : Prop) [Decidable gone] (hw : s'.work 
 
 /-- A step of a controller that runs: its stores are careful, and another plan holds, unless the controller failed. -/
 def Works (c : Config) (t : Trace) (a : Answer) : Prop :=
-  (added a.2.1 ++ t).Kept (Allows c) → (t.Kept hardware.Careful → (added a.2.1 ++ t).Kept hardware.Careful) ∧
+  (added a.2.1 ++ t).Kept (Allows c) → (t.Kept (hardware c.chip).Careful → (added a.2.1 ++ t).Kept (hardware c.chip).Careful) ∧
     (a.1.phase = starting ∨ a.1.phase = running → ∃ J, Live c J (added a.2.1 ++ t) ∧ Fits c J a.1)
 
 theorem Does.works {l : List Action} {news : List (News Work)} {J' : Plan} (h : Live c J t) (d : Does c J J' t l) (f : Fits c J' s') :

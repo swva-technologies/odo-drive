@@ -32,7 +32,7 @@ Each is a named assumption and a part of the statements' meaning. None is an axi
 
 | | Assumption | What would show it false |
 |---|---|---|
-| A1 | The controller touches only what `lean/OdoDrive/Hardware/` says for its kind, in the sizes that its own registers state. The registers listed there as `Known` do no more to memory than it says | a controller that follows a pointer the file does not name. [`SOURCES.md`](SOURCES.md) says what the files were compared with |
+| A1 | The controller touches only what `lean/OdoDrive/Hardware/` says for its kind, in the sizes that its own registers state. The registers listed there as `Known` do no more to memory than it says | a controller that follows a pointer the file does not name. [`SOURCES.md`](SOURCES.md) says what the files were compared with. For a chip that does otherwise than it says, this holds with the setting for that chip (duties C12 and C13 of [`CALLER.md`](CALLER.md)) |
 | A2 | It follows addresses as the driver wrote them. It does not follow one that it wrote into shared memory itself | the same |
 | A3 | When it says that it finished with a buffer or has stopped, it no longer touches that memory. A write that was on its way has arrived before the word that reports it | a late write, for which `docs/BOARD_TEST.md` has a test |
 | A4 | A board's own registers do not change what the controller follows | a board part that writes such a register |
@@ -82,6 +82,8 @@ for the end of receiving. The driver waits for that, and then for the bit that s
 - **The controller says where its registers are.** Rust reads three such words once, when the driver is made. An access
   outside of the registers that the caller handed over is a `Fault`. A controller that lies about them could make the
   driver write to another register of its own, which no theorem covers. That it says the truth here is part of A1.
+- **The controller may read ahead.** Some read a few entries past the end of a ring. The model lets every one read a page more, and all of that is
+  memory for rings (decision D67).
 - **The controller's memory for a device** stays untouched until the controller said that it gave up the slot, also when the
   device got no address. A ring serves one endpoint, so an event about an entry says that all entries before it are done.
 - **One event is trusted to end a transfer** (A3). A controller that lies there writes to a buffer that the driver is

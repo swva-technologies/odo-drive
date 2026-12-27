@@ -69,8 +69,8 @@ theorem rung_over (hn : 1 ≤ n) (h : Rung t r n .full z) : Rung t r n .idle z �
 
 /-- The same plan, with other stages. Loads change no memory. -/
 theorem Live.hears (zs : c.Sizes) (h : Live c J t) {at_ first : Nat} {words : List Nat} (k : Trace.Kept (Allows c) (.load at_ words first :: t))
-    {J' : Plan} (now : J'.Shows c t) (in_ : ∀ p, hardware.At t p → ¬ hardware.Leaves (.load at_ words first) t p → J.In c t p → J'.In c t p) :
-    hardware.Careful (.load at_ words first) t ∧ Live c J' (.load at_ words first :: t) :=
+    {J' : Plan} (now : J'.Shows c t) (in_ : ∀ p, (hardware c.chip).At t p → ¬ (hardware c.chip).Leaves (.load at_ words first) t p → J.In c t p → J'.In c t p) :
+    (hardware c.chip).Careful (.load at_ words first) t ∧ Live c J' (.load at_ words first :: t) :=
   ⟨trivial, live_next zs k (now.same (t := t) (t' := _ :: t) fun _ _ => .rfl) (fun a y => by rintro ⟨-, -, -, _, _, _, e, _⟩; cases e) fun p f l =>
     (in_ p f l (h.at_ p f)).same (t := t) (t' := _ :: t) fun _ _ => .rfl⟩
 
@@ -78,7 +78,7 @@ theorem Live.hears (zs : c.Sizes) (h : Live c J t) {at_ first : Nat} {words : Li
 theorem Live.transfer_over (zs : c.Sizes) (h : Live c J t) {at_ : Nat} {words : List Nat} (k : Trace.Kept (Allows c) (.load at_ words 3 :: t))
     (new : New t at_ words) (h1 : kind (words.getD 3 0) = 32) (h2 : bit (words.getD 3 0) 2 = false) (h3 : code words ∈ [1, 13])
     {n l : Nat} (hn : 1 ≤ n ∧ n ≤ c.slots) (hl : l < 3) (he : about words = c.ring n l + 16 * (links l - 1)) (full : J.ring n l = .full) :
-    hardware.Careful (.load at_ words 3) t ∧ Live c (J.put n l .idle (J.turn n l)) (.load at_ words 3 :: t) := by
+    (hardware c.chip).Careful (.load at_ words 3) t ∧ Live c (J.put n l .idle (J.turn n l)) (.load at_ words 3 :: t) := by
   have ls := links_pos l
   have rung := h.shows.lanes n l hn.1 hn.2 hl
   rw [full] at rung
@@ -128,14 +128,14 @@ def Plan.done (J : Plan) (gone : Prop) [Decidable gone] : Plan :=
 theorem Live.command_over (zs : c.Sizes) (h : Live c J t) {at_ : Nat} {words : List Nat} (k : Trace.Kept (Allows c) (.load at_ words 3 :: t))
     (new : New t at_ words) (h1 : kind (words.getD 3 0) = 33) (h2 : code words ≠ 24) (he : about words = c.base + 2048) (full : J.stage = .full)
     (gone : Prop) [Decidable gone] (hg : gone → code words = 1 ∧ J.kind = 10) (some_ : ∀ n l, n ≤ c.slots → l < 3 → J.ring n l ≠ .linked) :
-    hardware.Careful (.load at_ words 3) t ∧ Live c (J.done gone) (.load at_ words 3 :: t) := by
+    (hardware c.chip).Careful (.load at_ words 3) t ∧ Live c (J.done gone) (.load at_ words 3 :: t) := by
   have rung := h.shows.command
   rw [full] at rung
   have over := rung_over (Nat.le_refl _) rung
   obtain ⟨last, hr⟩ := (leads_step (rung.1 0 (by decide))).1
   rw [Nat.mul_zero, Nat.add_zero] at hr
   -- No other command comes after it.
-  have noMore : ∀ q r, Beyond t (.command (about words) (!J.cycle)) q → ¬ walk.Moves t q r := by
+  have noMore : ∀ q r, Beyond t (.command (about words) (!J.cycle)) q → ¬ (walk c.chip).Moves t q r := by
     rintro q r ⟨q1, s1, s2⟩ m
     obtain ⟨b, y, rfl, m1⟩ := command_back _ _ _ s1
     rw [he] at m1
@@ -154,11 +154,11 @@ theorem Live.command_over (zs : c.Sizes) (h : Live c J t) {at_ : Nat} {words : L
       exact stop _ hr
   have leaves : ∀ p, (match p with
       | .command _ _ => ¬ Beyond t (.command (about words) (!J.cycle)) p
-      | .input _ _ => ∀ q r, Beyond t (.command (about words) (!J.cycle)) q → ¬ walk.Moves t q r
+      | .input _ _ => ∀ q r, Beyond t (.command (about words) (!J.cycle)) q → ¬ (walk c.chip).Moves t q r
       | .transfer slot _ _ | .context slot _ => code words = 1 ∧ kind last = 10 ∧ slot = bits last 24 8 ∧
-          ∀ q r, Beyond t (.command (about words) (!J.cycle)) q → ¬ walk.Moves t q r
-      | _ => False) → hardware.Leaves (.load at_ words 3) t p := fun p hp =>
-    .inr (.inl ⟨words, ⟨at_, rfl, new⟩, .inr ⟨h1, h2, !J.cycle, last, by rw [he]; exact hr, hp⟩⟩)
+          ∀ q r, Beyond t (.command (about words) (!J.cycle)) q → ¬ (walk c.chip).Moves t q r
+      | _ => False) → (hardware c.chip).Leaves (.load at_ words 3) t p := fun p hp =>
+    .inr (.inl ⟨words, ⟨at_, rfl, new⟩, .inr ⟨h1, h2, !J.cycle, last, by rw [he]; exact hr, by cases p <;> exact hp⟩⟩)
   obtain ⟨_, _, _, o1, o2⟩ := (h.shows.order full).last hr.1
   refine h.hears zs k ⟨over.1, nofun, fun m l h1 h2 h3 => ?_, fun g => (by cases g.1), fun g => (by cases g.1)⟩ fun p f lv i => ?_
   · have hm := h.shows.lanes m l h1 h2 h3
@@ -191,20 +191,21 @@ theorem Live.command_over (zs : c.Sizes) (h : Live c J t) {at_ : Nat} {words : L
 /-! ## Registers that the controller notices -/
 
 /-- The address of the command ring and its cycle bit, from the registers. -/
-theorem begins_command (zs : c.Sizes) (k : t.Kept (Allows c)) {a : Nat} {y : Bool} (b : walk.Begins t (.command a y)) :
+theorem begins_command (zs : c.Sizes) (k : t.Kept (Allows c)) {a : Nat} {y : Bool} (b : (walk c.chip).Begins t (.command a y)) :
     a = c.base + 2048 ∧ ∃ v, Register t commandLow v ∧ bit v 0 = y := by
   obtain ⟨r, ⟨x, w, hx, hw, rfl⟩, hy, -⟩ := b
   obtain ⟨-, -, aim⟩ := runs_ready k r
   obtain ⟨m, hm, e⟩ := (aim _ _ (by decide) hx).2.2.2.1 rfl
   refine ⟨?_, hy⟩
   have := zs.aligned.2.2
-  rw [e, (aim _ _ (by decide) hw).2.2.2.2.1 rfl]
+  rw [e, upper_same zs k hw (by decide) (Nat.add_le_add_left (by decide) _) (fun _ h => h.2.2.2.2.1 rfl)
+    (fun _ h => (aim _ _ (by decide) h).2.2.2.2.1 rfl)]
   unfold wide low high; omega
 
 /-- A register is written that the controller may notice. If it takes the address of the command ring then, it is where the plan has it. -/
 theorem Live.writes (zs : c.Sizes) (h : Live c J t) {r' v : Nat} (known : Known r') (k : Trace.Kept (Allows c) (.write r' v :: t))
     (reg : Runs (.write r' v :: t) → ∀ w, Register (.write r' v :: t) commandLow w → bit w 0 = if J.stage = .full then !J.cycle else J.cycle) :
-    hardware.Careful (.write r' v) t ∧ Live c J (.write r' v :: t) := by
+    (hardware c.chip).Careful (.write r' v) t ∧ Live c J (.write r' v :: t) := by
   refine ⟨known, live_next zs k (h.shows.same (t := t) (t' := _ :: t) fun _ _ => .rfl) (fun a y b => ?_) fun p f _ =>
     (h.at_ p f).same (t := t) (t' := _ :: t) fun _ _ => .rfl⟩
   have run := b.1
@@ -225,7 +226,7 @@ theorem zero_last {a last : Nat} {y : Bool} (h : Cell t a fun _ _ _ e => e = 0) 
 /-- **The driver takes the command out of a ring that stands still,** and names the ring once more. -/
 theorem Live.clears (zs : c.Sizes) (l1 : Live c J t) (hs : 1 ≤ J.slot) (stopped : Stopped t) {v w : Nat} (hv : bit v 0 = true)
     (k : Trace.Kept (Allows c) (.write commandHigh w :: .write commandLow v :: .store (c.base + 2048) [0, 0, 0, 0] 3 :: t)) :
-    (t.Kept hardware.Careful → Trace.Kept hardware.Careful
+    (t.Kept (hardware c.chip).Careful → Trace.Kept (hardware c.chip).Careful
       (.write commandHigh w :: .write commandLow v :: .store (c.base + 2048) [0, 0, 0, 0] 3 :: t)) ∧
       Live c J.stopped (.write commandHigh w :: .write commandLow v :: .store (c.base + 2048) [0, 0, 0, 0] 3 :: t) := by
   obtain ⟨k4, k3, k2, k1⟩ := k
@@ -236,7 +237,7 @@ theorem Live.clears (zs : c.Sizes) (l1 : Live c J t) (hs : 1 ≤ J.slot) (stoppe
       | head => exact ⟨nofun, nofun⟩
       | tail _ hx => exact h3 x hx v⟩
   -- The command is taken out.
-  have c2 : hardware.Careful (.store (c.base + 2048) [0, 0, 0, 0] 3) t := by
+  have c2 : (hardware c.chip).Careful (.store (c.base + 2048) [0, 0, 0, 0] 3) t := by
     rw [show c.base + 2048 = c.base + 16 * 128 by omega]
     refine careful_cell zs k1 (.inl rfl) (fun _ _ _ _ => stopped) (fun m y last f => ?_) (fun m h1 h2 _ => by omega) (fun m h1 h2 _ => by omega)
     obtain ⟨⟨m1, m2⟩, lane, j, h3, h4, e⟩ := (at_prepared zs k1 f).1
@@ -245,7 +246,7 @@ theorem Live.clears (zs : c.Sizes) (l1 : Live c J t) (hs : 1 ≤ J.slot) (stoppe
   have lanes : ∀ slot lane, 1 ≤ slot → slot ≤ c.slots → lane < 3 → Rung (.store (c.base + 2048) [0, 0, 0, 0] 3 :: t)
       (c.ring slot lane) (links lane) (J.ring slot lane) (J.turn slot lane) := fun m l h1 h2 h3 =>
     (l1.shows.lanes m l h1 h2 h3).other (by unfold Config.ring; omega)
-  have in1 : ∀ p, hardware.At t p → (∀ a y, p ≠ .command a y) → J.In c (.store (c.base + 2048) [0, 0, 0, 0] 3 :: t) p := fun p f hp => by
+  have in1 : ∀ p, (hardware c.chip).At t p → (∀ a y, p ≠ .command a y) → J.In c (.store (c.base + 2048) [0, 0, 0, 0] 3 :: t) p := fun p f hp => by
     have i := l1.at_ p f
     cases p with
     | command a y => exact absurd rfl (hp a y)
@@ -264,7 +265,7 @@ theorem Live.clears (zs : c.Sizes) (l1 : Live c J t) (hs : 1 ≤ J.slot) (stoppe
   have k2' : Trace.Kept (Allows c) (.store (c.base + 2048) [0, 0, 0, 0] 3 :: t) := ⟨k2, k1⟩
   have k3' : Trace.Kept (Allows c) (.write commandLow v :: .store (c.base + 2048) [0, 0, 0, 0] 3 :: t) := ⟨k3, k2'⟩
   have k4' : Trace.Kept (Allows c) (.write commandHigh w :: .write commandLow v :: .store (c.base + 2048) [0, 0, 0, 0] 3 :: t) := ⟨k4, k3'⟩
-  have in2 : ∀ p, hardware.At (.store (c.base + 2048) [0, 0, 0, 0] 3 :: t) p → (∀ a y, p ≠ .command a y) →
+  have in2 : ∀ p, (hardware c.chip).At (.store (c.base + 2048) [0, 0, 0, 0] 3 :: t) p → (∀ a y, p ≠ .command a y) →
       J.In c (.store (c.base + 2048) [0, 0, 0, 0] 3 :: t) p := by
     refine Hardware.at_next (fun p hb hp => ?_) (fun p f _ => in1 p f) fun p q f i m =>
       J.moves_from zs k2' lanes free input (command := fun _ _ => True) (fun _ _ _ _ _ _ => trivial) (fun y last _ hr hk => ?_)

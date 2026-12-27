@@ -71,7 +71,7 @@ theorem step_does (h : Shows m s) {what a b count now : UInt64} {x : OdoDrive.Sd
     rw [w1 8 (by decide) (by decide), w1 9 (by decide) (by decide), w1 10 (by decide) (by decide),
       w1 11 (by decide) (by decide), w1 12 (by decide) (by decide), w1 13 (by decide) (by decide),
       w1 14 (by decide) (by decide), w1 15 (by decide) (by decide), w1 16 (by decide) (by decide),
-      w1 17 (by decide) (by decide), w1 47 (by decide) (by decide), w1 64 (by decide) (by decide), w1 65 (by decide) (by decide),
+      w1 17 (by decide) (by decide), w1 47 (by decide) (by decide), w1 54 (by decide) (by decide), w1 64 (by decide) (by decide), w1 65 (by decide) (by decide),
       spans_congr (w := m.words) fun j _ _ => w1 j (by omega) (by omega)]
     congr 1
     refine List.map_congr_left fun i hi => ?_

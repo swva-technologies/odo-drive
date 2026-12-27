@@ -198,12 +198,12 @@ theorem goes_same {s' : State} (l : List Action) (h : added l = [])
 
 /-- **A controller that stands still is done with every buffer.** -/
 theorem done_still {v : Nat} {b : Span} (h : ∀ v, Register t usbCommand v → v = 0) (hv : bit v 0 = true) :
-    hardware.Done (.read usbStatus v) t b :=
+    (hardware c.chip).Done (.read usbStatus v) t b :=
   .inr ⟨v, rfl, hv, fun ⟨w, h1, h2⟩ => by rw [h w h1] at h2; cases h2⟩
 
 /-- A lane is closed, and its buffer comes back. -/
 theorem says_freed {k : Nat} {e : Event} (hl : (s.lanes k).Has c t k (loans k))
-    (d : ∀ x, loans k = some x → Lent c t (k / 4) (k % 4) (s.lanes k) x → x.Free driver (e :: t)) :
+    (d : ∀ x, loans k = some x → Lent c t (k / 4) (k % 4) (s.lanes k) x → x.Free driver c (e :: t)) :
     Says c (e :: t) time n loans (freed (s.lanes k)) n (loans.set k none) := by
   unfold freed
   by_cases h2 : (s.lanes k).mode = 2

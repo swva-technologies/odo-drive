@@ -33,15 +33,17 @@ theorem judge_keeps : Judge.Promise Config.Valid Config.memory Config.Agrees jud
     obtain ⟨h7, h⟩ := pass h
     cases h
     have valid := sound_valid (Decidable.not_not.mp h6)
-    refine ⟨⟨⟨valid, fun hw => ?_, ⟨?_, ?_, ?_⟩, Decidable.not_not.mp h4⟩, rfl⟩, Decidable.not_not.mp h2,
+    have w1 : m.addressBits ≤ w.reach := Nat.le_of_not_lt fun e => h5 (.inl e)
+    refine ⟨⟨⟨valid, fun hw => ?_, ⟨w1, fun hw => ?_⟩, ⟨?_, ?_, ?_⟩, Decidable.not_not.mp h4⟩, rfl⟩, Decidable.not_not.mp h2,
       fun hw => ?_, Decidable.not_not.mp h3, id,
       fun hl => (Bool.and_eq_true_iff.mp hl).2, Nat.le_of_not_lt h1⟩
     · have := valid.bits; simp at hw; exact Nat.le_antisymm hw this.1
+    · exact Nat.lt_of_lt_of_le (of_decide_eq_true hw) w1
     · exact Nat.pos_of_ne_zero fun e => h7 (.inl e)
     · refine Nat.le_trans (Nat.mul_le_mul_right _ (Nat.min_le_left _ _)) ?_
       exact Nat.div_mul_le_self _ _
     · exact Decidable.not_not.mp fun e => h7 (.inr e)
-    · exact Decidable.not_not.mp fun e => h5 ⟨hw, e⟩
+    · exact Decidable.not_not.mp fun e => h5 (.inr ⟨hw, e⟩)
   exact ⟨fun w m r c h => (all w m r c h).1, fun w m r c h => (all w m r c h).2⟩
 
 end OdoDrive.Sdhci

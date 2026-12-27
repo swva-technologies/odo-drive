@@ -222,7 +222,7 @@ theorem says_over (f : Nat → Nat) : ∀ (ks : List Nat) (loans : Loans Job), k
 
 /-- The buffers of every request in a list come back. -/
 theorem says_back (f : Nat → Nat) : ∀ (ks : List Nat) (loans : Loans Job), ks.Nodup →
-    (∀ k ∈ ks, ∃ y, loans k = some y ∧ y.over = true ∧ f k = y.ticket ∧ y.Free driver t) →
+    (∀ k ∈ ks, ∃ y, loans k = some y ∧ y.over = true ∧ f k = y.ticket ∧ y.Free driver c t) →
     Says c t time n loans (ks.map fun k => .returned (f k)) n (cleared ks loans)
   | [], loans, _, _ => by unfold cleared; simp only [List.not_mem_nil, ite_false, List.map_nil]; exact .nil
   | k :: ks, loans, nd, h => by
@@ -243,7 +243,7 @@ theorem says_back (f : Nat → Nat) : ∀ (ks : List Nat) (loans : Loans Job), k
 
 /-- The controller has shown right now that it is done with these buffers. -/
 theorem free_now {x : Loan Job} {e : Event} {t : Trace} (h : x.trace <:+ t)
-    (d : ∀ s ∈ driver.buffers x.request, hardware.Done e t s) : x.Free driver (e :: t) :=
+    (d : ∀ s ∈ driver.buffers x.request, hardware.Done e t s) : x.Free driver c (e :: t) :=
   fun s hs => ⟨[], e, t, rfl, h, d s hs, nofun⟩
 
 /-! ## What does not disturb -/

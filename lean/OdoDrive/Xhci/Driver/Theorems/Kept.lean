@@ -87,9 +87,9 @@ theorem always_kempt {h : History driver} (v : c.Valid) (happens : driver.Happen
 /-- **The main theorem for the xHCI driver.** At every moment, whatever the controller, its ports and its devices say, all
 memory that the controller may touch is memory that the driver was given for it. -/
 theorem transferAddresses_in_driverRegion {h : History driver} (v : c.Valid) (happens : driver.Happens c h) :
-    ∀ t, t <:+ h.trace → hardware.Confined c.memory.grant t := by
+    ∀ t, t <:+ h.trace → (hardware c.chip).Confined c.memory.grant t := by
   obtain ⟨_, inv⟩ := always v happens
-  exact (rules v.sizes).confined inv.good.kept
+  exact (rules v).confined inv.good.kept
 
 /-! ## What is stored -/
 
@@ -100,11 +100,11 @@ theorem stored {a last : Nat} {words : List Nat} {t : Trace} (k : t.Kept (Allows
   obtain ⟨h1, i, _, _, _, _, h2, h3, rfl, -⟩ := (k.suffix (List.suffix_append later _)).1
   exact ⟨h1, rfl, i, h2, h3⟩
 
-theorem prepared (v : c.Valid) {t : Trace} (k : t.Kept (Allows c)) {p : Place} (f : hardware.Follows t p) : Prepared c t p :=
-  (rules v.sizes).follows f k
+theorem prepared (v : c.Valid) {t : Trace} (k : t.Kept (Allows c)) {p : Place} (f : (hardware c.chip).Follows t p) : Prepared c t p :=
+  (rules v).follows f k
 
 theorem stores_whole (v : c.Valid) {t : Trace} (k : t.Kept (Allows c)) {a last word : Nat} {words : List Nat} {p : Place} {s : Span}
-    (h : .store a words last ∈ t) (f : hardware.Follows t p) (o : hardware.Owner t p s word)
+    (h : .store a words last ∈ t) (f : (hardware c.chip).Follows t p) (o : (hardware c.chip).Owner t p s word)
     (ap : ¬ Span.Apart ⟨a, 4 * words.length⟩ s) : a = s.start ∧ last = word ∧ last < words.length := by
   obtain ⟨rfl, h2, i, -, rfl⟩ := stored k h
   have at_ := (prepared v k f).1
@@ -151,8 +151,8 @@ theorem lines_clean {n a : Nat} {s : Span} (h0 : 256 % n = 0) (h1 : 1 ≤ n) (ha
   omega
 
 theorem lines_apart (v : c.Valid) {t : Trace} (k : t.Kept (Allows c)) {n : Nat} (hl : c.memory.rings = .lines n)
-    {a last : Nat} {words : List Nat} {p : Place} {s : Span} (h : .store a words last ∈ t) (f : hardware.Follows t p)
-    (hw : hardware.Writes p) (ht : hardware.Touches t p s) :
+    {a last : Nat} {words : List Nat} {p : Place} {s : Span} (h : .store a words last ∈ t) (f : (hardware c.chip).Follows t p)
+    (hw : (hardware c.chip).Writes p) (ht : (hardware c.chip).Touches t p s) :
     let lines : Span := ⟨a / n * n, (a + 4 * words.length + n - 1) / n * n - a / n * n⟩
     lines.Apart s ∨ lines.Within s := by
   obtain ⟨rfl, h2, i, -, rfl⟩ := stored k h
@@ -162,6 +162,7 @@ theorem lines_apart (v : c.Valid) {t : Trace} (k : t.Kept (Allows c)) {n : Nat} 
   have h4 : 4 ≤ n := by have := v.memory.whole.1; rw [hl] at this; exact this.1
   rw [h2]
   refine lines_clean (v.lines.1 n hl) (by omega) (by omega) ?_
+  replace ht : (walk c.chip).Touches t p s := ht.elim id fun ⟨_, m, far⟩ => absurd far (never_past v (prepared v k f) m)
   cases p <;> simp only [hardware, walk] at hw ht at_
   case page b =>
     obtain ⟨size, h1, rfl⟩ := ht
@@ -246,7 +247,7 @@ theorem driver_keeps : driver.Promise := by
     obtain ⟨_, inv⟩ := always (c := c) v p; exact inv.good.kept
   exact {
     confined := fun _ _ v p => transferAddresses_in_driverRegion v p
-    stores_inside := fun c h v p _ _ _ hs => (rules (Config.Valid.sizes v)).stores_inside (kept v p) hs
+    stores_inside := fun c h v p _ _ _ hs => (rules v).stores_inside (kept v p) hs
     handed_last := fun c h v p a words last hs q s word f o ap => stores_whole v (kept v p) hs f o ap
     stores_free := fun c h v p a words last q hs => Hardware.stores_free (always_kempt v p).careful hs
     writes_known := fun c h v p r x hs => Hardware.writes_known (always_kempt v p).careful hs

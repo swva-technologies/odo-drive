@@ -62,12 +62,12 @@ def memory : Memory :=
 theorem memory_valid : memory.Valid :=
   ⟨by decide, by decide, by decide, by simp [memory, Sharing.Whole]⟩
 
-example : Sdhci.Config.Valid ⟨memory, true, 128, 1000, 200, true, true, []⟩ :=
-  ⟨memory_valid, by decide, by decide, by decide⟩
+example : Sdhci.Config.Valid ⟨memory, 64, true, 128, 1000, 200, true, true, []⟩ :=
+  ⟨memory_valid, by decide, by decide, by decide, by decide⟩
 
 example : Xhci.Config.Valid
-    ⟨memory, true, 2, [1, 2], 1, 32, 4096, 0, 1000⟩ :=
-  ⟨memory_valid, by decide, by decide, by decide, ⟨⟨0, by decide, by decide⟩, by decide⟩, by decide,
+    ⟨memory, .standard, true, 2, [1, 2], 1, 32, 4096, 0, 1000⟩ :=
+  ⟨memory_valid, by decide, by decide, by decide, by decide, ⟨⟨0, by decide, by decide⟩, by decide⟩, by decide,
     ⟨_, rfl, by decide, by decide⟩, by simp [memory], fun n h => by cases h; decide⟩
 
 example : Gem.Config.Valid ⟨memory, true, 2, 8, true, 2, true, 1, 1, 5, [⟨0x18, 0x7007, 0xffff, 0x8107⟩], 64, 64, 1536, 42, 1000⟩ :=
@@ -92,8 +92,8 @@ def reading (address word : Nat) : Trace :=
     .store 4096 [word, address] 1 ]
 
 /-- The controller begins at the table's one entry, and nowhere else. -/
-theorem reading_begins {address word : Nat} {p : Sdhci.Place}
-    (h : Sdhci.hardware.Begins (reading address word) p) : p = ⟨4096, false⟩ := by
+theorem reading_begins {reach : Nat} {address word : Nat} {p : Sdhci.Place}
+    (h : (Sdhci.hardware reach).Begins (reading address word) p) : p = ⟨4096, false⟩ := by
   obtain ⟨c, mode, control, control2, low, high, rest, h0, -, -, -, h1, h2, h3, -, h4⟩ := h
   obtain ⟨-, rfl⟩ := List.cons.inj h0
   simp [Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.transferMode, Sdhci.tableHigh,
@@ -111,7 +111,7 @@ theorem reading_entry {address word w a : Nat}
 
 /-- No proper part of the trace has a command in it, so the controller has not begun there. -/
 theorem before_reading {address word : Nat} {t : Trace} (ht : t <:+ (reading address word).tail)
-    (p : Sdhci.hardware.Place) : ¬ Sdhci.hardware.Follows t p := by
+    {reach : Nat} (p : (Sdhci.hardware reach).Place) : ¬ (Sdhci.hardware reach).Follows t p := by
   intro h
   induction h with
   | begins h =>
@@ -123,8 +123,8 @@ theorem before_reading {address word : Nat} {t : Trace} (ht : t <:+ (reading add
   | stays e _ ih => exact ih ((List.suffix_cons e _).trans ht)
 
 /-- With the entry marked as the last one, the controller is at that entry and nowhere else. -/
-theorem reading_follows {address : Nat} {p : Sdhci.hardware.Place}
-    (h : Sdhci.hardware.Follows (reading address 0x02000023) p) : p = ⟨4096, false⟩ := by
+theorem reading_follows {reach address : Nat} {p : (Sdhci.hardware reach).Place}
+    (h : (Sdhci.hardware reach).Follows (reading address 0x02000023) p) : p = ⟨4096, false⟩ := by
   generalize ht : reading address 0x02000023 = t at h
   induction h with
   | begins h => subst ht; exact reading_begins h
@@ -139,19 +139,23 @@ theorem reading_follows {address : Nat} {p : Sdhci.hardware.Place}
     rw [ht]; exact List.suffix_refl _
 
 /-- A correct transfer keeps the main theorem: 512 bytes into the buffer. -/
-example : Sdhci.hardware.Confined grant (reading 8192 0x02000023) := by
+example : (Sdhci.hardware 64).Confined grant (reading 8192 0x02000023) := by
   rintro s ⟨p, hp, ht⟩
   obtain rfl := reading_follows hp
-  rcases ht with rfl | ⟨w, a, hr, -, -, hs⟩
-  · decide
-  · obtain ⟨rfl, rfl⟩ := reading_entry hr
-    rcases hs with rfl | hs
-    · decide
-    · exact absurd (by unfold Sdhci.Unbroken; decide) hs
+  have all : ∀ s, Sdhci.Moved (reading 8192 0x02000023) ⟨4096, false⟩ s → s = ⟨4096, 8⟩ ∨ s = ⟨8192, 512⟩ := by
+    rintro s (rfl | ⟨w, a, hr, -, -, hs⟩)
+    · exact .inl rfl
+    · obtain ⟨rfl, rfl⟩ := reading_entry hr
+      rcases hs with rfl | hs
+      · exact .inr (by decide)
+      · exact absurd (by unfold Sdhci.Unbroken; decide) hs
+  rcases ht with ht | ⟨s', ht, -, far⟩
+  · rcases all s ht with rfl | rfl <;> decide
+  · rcases all s' ht with rfl | rfl <;> exact absurd far (by decide)
 
 /-- The controller does begin at the entry, whatever is in it. -/
-theorem reading_starts (address word : Nat) :
-    Sdhci.hardware.Begins (reading address word) ⟨4096, false⟩ :=
+theorem reading_starts {reach : Nat} (address word : Nat) :
+    (Sdhci.hardware reach).Begins (reading address word) ⟨4096, false⟩ :=
   ⟨0x1220, 0x33, 0x10, 0, 4096, 0, _, rfl, by decide,
     by simp [reading, Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.transferMode], by decide,
     by simp [reading, Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.transferMode,
@@ -165,40 +169,57 @@ theorem reading_starts (address word : Nat) :
     by simp [bits, bit]⟩
 
 /-- What the entry names is touched. -/
-theorem reading_touches (address word : Nat) (hv : bit word 0) (ha : bits word 4 2 = 2) :
-    Sdhci.hardware.MayTouch (reading address word) ⟨address, Sdhci.lengthOf word⟩ :=
-  ⟨_, .begins (reading_starts address word), .inr ⟨word, address,
+theorem reading_touches {reach : Nat} (address word : Nat) (hv : bit word 0) (ha : bits word 4 2 = 2) :
+    (Sdhci.hardware reach).MayTouch (reading address word) ⟨address, Sdhci.lengthOf word⟩ :=
+  ⟨_, .begins (reading_starts address word), .inl (.inr ⟨word, address,
     ⟨address, 0, by simp [reading, Trace.Word], by simp [reading, Trace.Word], by simp,
-      by simp [wide]⟩, hv, ha, .inl rfl⟩⟩
+      by simp [wide]⟩, hv, ha, .inl rfl⟩)⟩
 
 /-- What an entry across a multiple of 128 MiB leads to is not known. So it breaks every grant that is not all memory,
 even if the bytes that it names are lent: here the last 256 bytes before the line and the first 256 after it. -/
-example : ¬ Sdhci.hardware.Confined ⟨⟨4096, 4096⟩, [⟨0x7ff0000, 0x20000⟩]⟩ (reading 0x7ffff00 0x02000023) := fun h =>
-  absurd (h ⟨0, 8⟩ ⟨_, .begins (reading_starts 0x7ffff00 0x02000023), .inr ⟨0x02000023, 0x7ffff00,
+example : ¬ (Sdhci.hardware 64).Confined ⟨⟨4096, 4096⟩, [⟨0x7ff0000, 0x20000⟩]⟩ (reading 0x7ffff00 0x02000023) := fun h =>
+  absurd (h ⟨0, 8⟩ ⟨_, .begins (reading_starts 0x7ffff00 0x02000023), .inl (.inr ⟨0x02000023, 0x7ffff00,
     ⟨0x7ffff00, 0, by simp [reading, Trace.Word], by simp [reading, Trace.Word], by simp, by simp [wide]⟩,
-    by decide, by decide, .inr (by unfold Sdhci.Unbroken; decide)⟩⟩) (by decide)
+    by decide, by decide, .inr (by unfold Sdhci.Unbroken; decide)⟩)⟩) (by decide)
+
+/-- An address that is lent breaks it too, if it has more bits than the controller can use. Here that is 13. -/
+example : ¬ (Sdhci.hardware 13).Confined grant (reading 8192 0x02000023) := fun h =>
+  absurd (h ⟨0, 8⟩ ⟨_, .begins (reading_starts 8192 0x02000023), .inr ⟨⟨8192, 512⟩, .inr ⟨0x02000023, 8192,
+    ⟨8192, 0, by simp [reading, Trace.Word], by simp [reading, Trace.Word], by simp, by simp [wide]⟩,
+    by decide, by decide, .inl (by decide)⟩, by decide, by decide⟩⟩) (by decide)
+
+/-- So do long descriptors with a controller that says that it has them and has not, wherever they are. -/
+example : ¬ (Sdhci.hardware 32).Confined grant
+    [.write Sdhci.command 0x1220, .write Sdhci.hostControl 0x18] := fun h =>
+  absurd (h ⟨0, 8⟩ ⟨⟨0, false⟩, .begins ⟨0x1220, 1, 0x18, 0, 0, 0, _, rfl, by decide,
+    by simp [Sdhci.Register, Sdhci.resets, Sdhci.hostControl, Sdhci.command, Sdhci.transferMode], by decide,
+    by simp [Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.hostControl],
+    by simp [Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.hostControl, Sdhci.hostControl2],
+    by simp [Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.hostControl, Sdhci.tableLow],
+    by simp [Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.hostControl, Sdhci.tableHigh],
+    .inr (.inl ⟨by decide, by decide⟩)⟩, .inl (.inl rfl)⟩) (by decide)
 
 /-- An address outside breaks it. -/
-example : ¬ Sdhci.hardware.Confined grant (reading 0 0x02000023) := fun h =>
+example : ¬ (Sdhci.hardware 64).Confined grant (reading 0 0x02000023) := fun h =>
   absurd (h _ (reading_touches 0 0x02000023 (by decide) (by decide))) (by decide)
 
 /-- So does a length of zero, which the controller takes for 65,536. -/
-example : ¬ Sdhci.hardware.Confined grant (reading 8192 0x23) := fun h =>
+example : ¬ (Sdhci.hardware 64).Confined grant (reading 8192 0x23) := fun h =>
   absurd (h _ (reading_touches 8192 0x23 (by decide) (by decide))) (by decide)
 
 /-- A command for data, before anything was set up, may touch anything. -/
-example : ¬ Sdhci.hardware.Confined grant [.write Sdhci.command 0x1220] := fun h =>
+example : ¬ (Sdhci.hardware 64).Confined grant [.write Sdhci.command 0x1220] := fun h =>
   absurd (h ⟨0, 8⟩ ⟨⟨0, false⟩, .begins ⟨0x1220, 1, 0, 0, 0, 0, [], rfl, by decide,
     by simp [Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.transferMode], by decide,
     by simp [Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.hostControl],
     by simp [Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.hostControl2],
     by simp [Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.tableLow],
     by simp [Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.tableHigh],
-    .inl (by decide)⟩, .inl rfl⟩) (by decide)
+    .inl (by decide)⟩, .inl (.inl rfl)⟩) (by decide)
 
 /-- So does a second command for data without a new address of the table: the controller moved that register
 on, and what lies where it stopped is not known. -/
-example : ¬ Sdhci.hardware.Confined grant
+example : ¬ (Sdhci.hardware 64).Confined grant
     (.write Sdhci.command 0x1220 :: reading 8192 0x02000023) := fun h =>
   absurd (h ⟨0, 8⟩ ⟨⟨0, false⟩, .begins ⟨0x1220, 0x33, 0x10, 0, 0, 0, _, rfl, by decide,
     by simp [reading, Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.transferMode, Sdhci.moving,
@@ -211,7 +232,7 @@ example : ¬ Sdhci.hardware.Confined grant
       show bit 0x1220 5 = true by decide],
     by simp [reading, Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.tableHigh, Sdhci.moving,
       show bit 0x1220 5 = true by decide],
-    by simp [bits, bit]⟩, .inl rfl⟩) (by decide)
+    by simp [bits, bit]⟩, .inl (.inl rfl)⟩) (by decide)
 
 /-- A GEM whose second queue was forgotten: both rings of the first are set, and receiving is turned on.
 The controller looks for the second queue's ring wherever its register points. -/
@@ -337,40 +358,73 @@ example : ¬ Gem.hardware.Confined grant (receiving.dropLast) := fun h =>
       by decide⟩, fun v hv => by simp [receiving, Gem.design, Gem.design10] at hv, .inl rfl⟩⟩) (by decide)
 
 /-- An xHCI controller that is started before it is told where its array of contexts is. -/
-example : ¬ Xhci.hardware.Confined grant [.write Xhci.usbCommand 1] := fun h =>
+example : ¬ (Xhci.hardware .standard).Confined grant [.write Xhci.usbCommand 1] := fun h =>
   absurd (h ⟨0, 8⟩ ⟨.array 0, .begins ⟨⟨1, by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, bit]; decide, by decide⟩,
     0, 0, by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.arrayLow],
-    by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.arrayHigh], by decide⟩,
-    0, by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.configure], by decide⟩)
+    .inl (by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.arrayHigh]), by decide⟩,
+    .inl ⟨0, by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.configure], by decide⟩⟩)
     (by decide)
 
 /-- One that is told of a segment before the address of its table is whole. It does not run yet, but a DWC3 reads the table. -/
-example : ¬ Xhci.hardware.Confined grant [.write (Xhci.tableLow 0) 64, .write (Xhci.segments 0) 1] := fun h =>
+example : ¬ (Xhci.hardware .standard).Confined grant [.write (Xhci.tableLow 0) 64, .write (Xhci.segments 0) 1] := fun h =>
   absurd (h ⟨64, 16⟩ ⟨.table 0 64, .begins ⟨.inr ⟨_, _, _, rfl, .inr (.inl rfl)⟩, by decide,
     ⟨1, by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.tableLow, Xhci.segments], by decide⟩,
     64, 0, by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.tableLow, Xhci.segments],
-    by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.tableLow, Xhci.tableHigh, Xhci.segments], by decide⟩,
-    1, by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.tableLow, Xhci.segments], by decide⟩)
+    .inl (by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.tableLow, Xhci.tableHigh, Xhci.segments]), by decide⟩,
+    .inl ⟨1, by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.tableLow, Xhci.segments], by decide⟩⟩)
+    (by decide)
+
+/-- Its memory in the next traces, from 4 GiB and one page on. -/
+def above : Grant := ⟨⟨0x1_0000_1000, 0x10000⟩, []⟩
+
+/-- A chip that keeps upper halves is given an address above 4 GiB. It may put the zero from before in front of the lower half. -/
+example : ¬ (Xhci.hardware ⟨64, true⟩).Confined above
+    [.write Xhci.usbCommand 1, .write Xhci.arrayHigh 1, .write Xhci.arrayLow 4096] := fun h =>
+  absurd (h ⟨4096, 8⟩ ⟨.array 4096, .begins ⟨⟨1, by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, bit]; decide, by decide⟩,
+    4096, 0, by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.arrayHigh, Xhci.arrayLow]; decide,
+    .inr ⟨rfl, .inl rfl⟩, by decide⟩,
+    .inl ⟨0, by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.arrayHigh, Xhci.arrayLow, Xhci.configure], by decide⟩⟩)
+    (by decide)
+
+/-- A chip that can use 32 bits, whatever it says, is given such an address. -/
+example : ¬ (Xhci.hardware ⟨32, false⟩).Confined above
+    [.write Xhci.usbCommand 1, .write Xhci.arrayHigh 1, .write Xhci.arrayLow 4096] := fun h =>
+  absurd (h ⟨0, 8⟩ ⟨.array 0x1_0000_1000, .begins ⟨⟨1, by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, bit]; decide, by decide⟩,
+    4096, 1, by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.arrayHigh, Xhci.arrayLow]; decide,
+    .inl (by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.arrayHigh]; decide), by decide⟩,
+    .inr ⟨⟨0x1_0000_1000, 8⟩, ⟨0, by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.arrayHigh, Xhci.arrayLow, Xhci.configure],
+      by decide⟩, by decide, by decide⟩⟩)
+    (by decide)
+
+/-- A ring at the very end of the memory. Some chips read on behind it. -/
+example : ¬ (Xhci.hardware .standard).Confined grant
+    [.write Xhci.usbCommand 1, .write Xhci.commandHigh 0, .write Xhci.commandLow 8128] := fun h =>
+  absurd (h ⟨8128, 16 * (Xhci.ahead + 1)⟩ ⟨.command 8128 false, .begins
+    ⟨⟨1, by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, bit]; decide, by decide⟩,
+    ⟨8128, 0, by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.commandHigh, Xhci.commandLow]; decide,
+      .inl (by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.commandHigh]), by decide⟩,
+    ⟨8128, by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.commandHigh, Xhci.commandLow]; decide, by decide⟩,
+    _, _, _, rfl, .inl rfl⟩, .inl (.inl rfl)⟩)
     (by decide)
 
 /-- One whose array of contexts has a zero for a device. It takes that for an address like any other. -/
-example : ¬ Xhci.hardware.Confined grant
+example : ¬ (Xhci.hardware .standard).Confined grant
     [.write Xhci.usbCommand 1, .write Xhci.configure 1, .write Xhci.arrayHigh 0, .write Xhci.arrayLow 4096,
       .store 4096 [0, 0, 0, 0] 3] := fun h => by
   generalize ht : ([.write Xhci.usbCommand 1, .write Xhci.configure 1, .write Xhci.arrayHigh 0, .write Xhci.arrayLow 4096,
     .store 4096 [0, 0, 0, 0] 3] : Trace) = t at h
-  have begins : Xhci.hardware.Begins t (.array 4096) := by
+  have begins : (Xhci.hardware .standard).Begins t (.array 4096) := by
     subst ht
     exact ⟨⟨1, by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, bit]; decide, by decide⟩, 4096, 0,
       by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.configure, Xhci.arrayHigh, Xhci.arrayLow]; decide,
-      by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.configure, Xhci.arrayHigh], by decide⟩
-  have moves : Xhci.hardware.Moves t (.array 4096) (.device 0) := by
+      .inl (by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.configure, Xhci.arrayHigh]), by decide⟩
+  have moves : (Xhci.hardware .standard).Moves t (.array 4096) (.device 0) := by
     subst ht
     exact ⟨1, 1, by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.configure]; decide, by decide, by decide,
       0, 0, by simp [Trace.Word], by simp [Trace.Word], by decide⟩
-  have touches : Xhci.hardware.Touches t (.device 0) ⟨0, 1024⟩ := by
+  have touches : (Xhci.hardware .standard).Touches t (.device 0) ⟨0, 1024⟩ := by
     subst ht
-    exact ⟨32, ⟨.inl rfl, by simp⟩, rfl⟩
+    exact .inl ⟨32, ⟨.inl rfl, by simp⟩, rfl⟩
   exact absurd (h _ ⟨_, .moves (.begins begins) moves, touches⟩) (by decide)
 
 /-- A ring of commands stands still after code 24, and not after code 25: that one only says that a command was stopped. -/
@@ -431,7 +485,7 @@ example (d : Driver) (hd : d.Promise) (c : d.Config) (h : History d) (hv : d.Val
 /-- An entry of an xHCI ring that is handed over by its last word alone, before the others are there. -/
 example (host : Xhci.Host) (hd : host.driver.Promise) (c : Xhci.Config) (h : History host.driver)
     (hv : c.Valid) (hh : host.driver.Happens c h) (a slot ready last : Nat) (cycle : Bool)
-    (hf : Xhci.hardware.Follows h.trace (.transfer slot a cycle)) :
+    (hf : (Xhci.hardware c.chip).Follows h.trace (.transfer slot a cycle)) :
     .store (a + 12) [ready] last ∉ h.trace := fun hs => by
   have := (hd.handed_last c h hv hh _ _ _ hs _ ⟨a, 16⟩ 3 hf ⟨rfl, rfl⟩
     (by simp [Span.Apart]; omega)).1

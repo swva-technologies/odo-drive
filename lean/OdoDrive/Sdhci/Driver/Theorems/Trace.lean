@@ -382,16 +382,16 @@ theorem did_succeed {c : Config} {t0 t : Trace} (s : State) (ht : t0 <:+ t) (w :
 /-! ## The controller is done -/
 
 /-- It says that the transfer is complete. -/
-theorem shown_complete {t0 t : Trace} {v : Nat} (hv : bit v 1) (h : Sent t0 t) :
-    Shown t0 (.read status v :: t) := by
+theorem shown_complete {c : Config} {t0 t : Trace} {v : Nat} (hv : bit v 1) (h : Sent t0 t) :
+    Shown c t0 (.read status v :: t) := by
   obtain ⟨since, x, before, rfl, h1, h2, ⟨between, v', older, rfl, h3, h4⟩, h5⟩ := h
   refine fun s => ⟨[], _, _, rfl, ?_, .inl ⟨v, rfl, hv, _, x, since, rfl, h1, h2, older, v', between, rfl, h3, h4⟩,
     fun _ h => nomatch h⟩
   exact h5.trans ((List.suffix_cons _ _).trans (List.suffix_append _ _))
 
 /-- It has reset itself. -/
-theorem shown_reset {t0 t : Trace} {v : Nat} (hv : ¬ bit v 0) (h : ResetSent t0 t) :
-    Shown t0 (.read softwareReset v :: t) := by
+theorem shown_reset {c : Config} {t0 t : Trace} {v : Nat} (hv : ¬ bit v 0) (h : ResetSent t0 t) :
+    Shown c t0 (.read softwareReset v :: t) := by
   obtain ⟨since, before, rfl, h1, h2⟩ := h
   refine fun s => ⟨[], _, _, rfl, ?_, .inr ⟨v, 1, since, before, 0, .inl rfl, rfl, hv, rfl, by decide,
     h1.noCommand⟩, fun _ h => nomatch h⟩
@@ -610,7 +610,7 @@ theorem hear_did {c : Config} {s : State} {t0 t : Trace} (r v : Nat) (h : Traced
       · exact did_fail s ht
       · split
         · next hv =>
-          have shown := shown_complete hv (h.sent rfl)
+          have shown := shown_complete (c := c) hv (h.sent rfl)
           split
           · exact did_nothing (.inr ⟨_, rfl⟩) ⟨ht, fun _ _ => w, by simp, by simp, by simp, fun _ => shown⟩
           · exact did_nothing (.inr ⟨_, rfl⟩) ⟨ht, fun _ _ => w, by simp, by simp, by simp, fun _ => shown⟩

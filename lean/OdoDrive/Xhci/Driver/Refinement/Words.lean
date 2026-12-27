@@ -155,7 +155,7 @@ theorem Draft.store {m : M} {p at_ a b d e : UInt64} {l : List Action} (h : Draf
 /-! ## The state -/
 
 /-- The words that no step changes: the configuration, the call and the ports. -/
-def Fixed (j : Nat) : Prop := 8 ≤ j ∧ j < 24 ∨ 72 ≤ j ∧ j < 128
+def Fixed (j : Nat) : Prop := 8 ≤ j ∧ j < 24 ∨ j = 53 ∨ j = 54 ∨ 72 ≤ j ∧ j < 128
 
 /-- What holds of the state's numbers in words that are a driver's. -/
 structure Bounded (s : State) : Prop where

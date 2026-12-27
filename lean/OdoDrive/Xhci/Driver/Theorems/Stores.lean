@@ -15,12 +15,12 @@ variable {c : Config} {t : Trace} {J J' J'' : Plan}
 
 /-- **What the controller may be using right now.** A store of one cell is careful if the cell is none of it. -/
 theorem careful_cell (z : c.Sizes) (k : t.Kept (Allows c)) {i a b d e last : Nat} (hi : i = 128 ∨ i = 129 ∨ 256 ≤ i)
-    (cmd : ∀ y last, hardware.At t (.command (c.base + 16 * i) y) → Ready t (c.base + 16 * i) y last → Stopped t)
-    (tr : ∀ n y last, hardware.At t (.transfer n (c.base + 16 * i) y) → ¬ Ready t (c.base + 16 * i) y last)
-    (inp : ∀ n, 1 ≤ n → n ≤ c.slots → hardware.At t (.input n (c.input n)) → i < 256 * n ∨ 256 * n + 192 ≤ i)
-    (con : ∀ n, 1 ≤ n → n ≤ c.slots → hardware.At t (.context n (c.device n)) →
+    (cmd : ∀ y last, (hardware c.chip).At t (.command (c.base + 16 * i) y) → Ready t (c.base + 16 * i) y last → Stopped t)
+    (tr : ∀ n y last, (hardware c.chip).At t (.transfer n (c.base + 16 * i) y) → ¬ Ready t (c.base + 16 * i) y last)
+    (inp : ∀ n, 1 ≤ n → n ≤ c.slots → (hardware c.chip).At t (.input n (c.input n)) → i < 256 * n ∨ 256 * n + 192 ≤ i)
+    (con : ∀ n, 1 ≤ n → n ≤ c.slots → (hardware c.chip).At t (.context n (c.device n)) →
       i < (c.slots + 1) * 256 + 128 * n ∨ (c.slots + 1) * 256 + 128 * n + 128 ≤ i) :
-    hardware.Careful (.store (c.base + 16 * i) [a, b, d, e] last) t := by
+    (hardware c.chip).Careful (.store (c.base + 16 * i) [a, b, d, e] last) t := by
   intro p s f u
   obtain ⟨at_, told, fill, held⟩ := at_prepared z k f
   have hb := z.pads.2
@@ -90,7 +90,7 @@ theorem careful_cell (z : c.Sizes) (k : t.Kept (Allows c)) {i a b d e last : Nat
 /-- These actions take the controller from one plan to another, and none of them disturbs it. -/
 def Does (c : Config) (J J' : Plan) (t : Trace) (l : List Action) : Prop :=
   Live c J t → (added l ++ t).Kept (Allows c) →
-    (t.Kept hardware.Careful → (added l ++ t).Kept hardware.Careful) ∧ Live c J' (added l ++ t)
+    (t.Kept (hardware c.chip).Careful → (added l ++ t).Kept (hardware c.chip).Careful) ∧ Live c J' (added l ++ t)
 
 theorem Does.nil : Does c J J t [] := fun h _ => ⟨id, h⟩
 
@@ -140,8 +140,8 @@ theorem Plan.In.same {t' : Trace} (h : ∀ x v, t'.Word x v ↔ t.Word x v) {p :
   | _ => exact s
 
 theorem Live.light {e : Event} (z : c.Sizes) (h : Live c J t) (l : Light e) (k : Trace.Kept (Allows c) (e :: t)) :
-    hardware.Careful e t ∧ Live c J (e :: t) := by
-  have none : ∀ a y, walk.Begins (e :: t) (.command a y) → J.In c (e :: t) (.command a y) := by
+    (hardware c.chip).Careful e t ∧ Live c J (e :: t) := by
+  have none : ∀ a y, (walk c.chip).Begins (e :: t) (.command a y) → J.In c (e :: t) (.command a y) := by
     rintro a y ⟨-, -, -, r, v, before, e', hr⟩
     cases e'
     obtain ⟨l1, l2, l3, -⟩ := l
@@ -178,9 +178,9 @@ theorem Does.slight (z : c.Sizes) {l : List Action} (h : ∀ a ∈ l, Slight a) 
 
 /-- One store. -/
 theorem Live.stores (z : c.Sizes) (h : Live c J t) {x last : Nat} {ws : List Nat} (k : Trace.Kept (Allows c) (.store x ws last :: t))
-    (careful : hardware.Careful (.store x ws last) t) (now : J'.Shows c (.store x ws last :: t))
-    (in_ : ∀ p, hardware.At t p → J.In c t p → J'.In c (.store x ws last :: t) p) :
-    (t.Kept hardware.Careful → (added [.store x ws last] ++ t).Kept hardware.Careful) ∧ Live c J' (added [.store x ws last] ++ t) :=
+    (careful : (hardware c.chip).Careful (.store x ws last) t) (now : J'.Shows c (.store x ws last :: t))
+    (in_ : ∀ p, (hardware c.chip).At t p → J.In c t p → J'.In c (.store x ws last :: t) p) :
+    (t.Kept (hardware c.chip).Careful → (added [.store x ws last] ++ t).Kept (hardware c.chip).Careful) ∧ Live c J' (added [.store x ws last] ++ t) :=
   ⟨fun k => ⟨careful, k⟩, live_next z k now (fun a y => by rintro ⟨-, -, -, _, _, _, e, _⟩; cases e) fun p f _ => in_ p f (h.at_ p f)⟩
 
 /-- The plan with another state of one lane. -/

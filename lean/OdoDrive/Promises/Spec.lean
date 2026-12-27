@@ -168,10 +168,10 @@ def News.answer {Request : Type} : News Request → Option Request
 
 /-- A driver. -/
 structure Driver where
-  /-- The controller it drives. -/
-  hardware : Hardware
   /-- What it is told at the start. -/
   Config : Type
+  /-- The controller it drives. The configuration says what a chip does otherwise than its standard says. -/
+  hardware : Config → Hardware
   /-- The configurations it accepts. -/
   Valid : Config → Prop
   /-- The registers in which the controller describes itself. They were read before the start. -/
@@ -260,29 +260,29 @@ structure Driver.Promise (d : Driver) : Prop where
   /-- **The main theorem.** At every moment, after each single action, all memory that the
   controller may touch is memory that the driver was given for it. -/
   confined : ∀ c h, d.Valid c → d.Happens c h →
-    ∀ t, t <:+ h.trace → d.hardware.Confined (d.memory c).grant t
+    ∀ t, t <:+ h.trace → (d.hardware c).Confined (d.memory c).grant t
   /-- The driver itself writes descriptors only where they belong. -/
   stores_inside : ∀ c h, d.Valid c → d.Happens c h → ∀ a words last,
     .store a words last ∈ h.trace → Span.Within ⟨a, 4 * words.length⟩ (d.memory c).grant.rings
   /-- A descriptor that changes hands is written alone and from its first word on, and the word that
   hands it over is written with it and comes last. So the device never finds half of one. -/
   handed_last : ∀ c h, d.Valid c → d.Happens c h → ∀ a words last,
-    .store a words last ∈ h.trace → ∀ p s word, d.hardware.Follows h.trace p →
-      d.hardware.Owner h.trace p s word → ¬ Span.Apart ⟨a, 4 * words.length⟩ s →
+    .store a words last ∈ h.trace → ∀ p s word, (d.hardware c).Follows h.trace p →
+      (d.hardware c).Owner h.trace p s word → ¬ Span.Apart ⟨a, 4 * words.length⟩ s →
       a = s.start ∧ last = word ∧ last < words.length
   /-- **Nothing is written under the controller's eyes.** A store is several writes to memory, and a controller that reads
   in between finds a mix of old and new words. So the driver stores only where the controller is not at work: it was never
   there, it showed that it left, or a word of the descriptor says that it is the driver's. -/
   stores_free : ∀ c h, d.Valid c → d.Happens c h → ∀ a words last t, (.store a words last :: t) <:+ h.trace →
-    ∀ p s, d.hardware.At t p → d.hardware.Uses t p s → Span.Apart ⟨a, 4 * words.length⟩ s
+    ∀ p s, (d.hardware c).At t p → (d.hardware c).Uses t p s → Span.Apart ⟨a, 4 * words.length⟩ s
   /-- The driver writes only registers of which `Hardware` says what they do to memory. So none of them can lead the
   controller anywhere behind the back of the main theorem. -/
-  writes_known : ∀ c h, d.Valid c → d.Happens c h → ∀ r v, .write r v ∈ h.trace → d.hardware.Known r
+  writes_known : ∀ c h, d.Valid c → d.Happens c h → ∀ r v, .write r v ∈ h.trace → (d.hardware c).Known r
   /-- Where lines of the cache need care, writing one back never undoes what the device wrote. A
   descriptor's lines hold nothing the device writes, or nothing else. -/
   lines_apart : ∀ c h n, d.Valid c → d.Happens c h → (d.memory c).rings = .lines n →
-    ∀ a words last, .store a words last ∈ h.trace → ∀ p s, d.hardware.Follows h.trace p →
-      d.hardware.Writes p → d.hardware.Touches h.trace p s →
+    ∀ a words last, .store a words last ∈ h.trace → ∀ p s, (d.hardware c).Follows h.trace p →
+      (d.hardware c).Writes p → (d.hardware c).Touches h.trace p s →
       let lines : Span := ⟨a / n * n, (a + 4 * words.length + n - 1) / n * n - a / n * n⟩
       lines.Apart s ∨ lines.Within s
   /-- A driver asks for one thing at a time, and at the end of its list. The Rust part gives it the answer
@@ -314,11 +314,11 @@ structure Driver.Promise (d : Driver) : Prop where
   /-- A buffer is handed back only after the controller showed, since it was lent, that it is done
   with it. -/
   returned_when_done : ∀ c h k q t n t' n', d.Valid c → d.Happens c h → h.Accepted k q t n →
-    ⟨t', n', .returned k⟩ ∈ h.said → ∀ s ∈ d.buffers q, d.hardware.Released t t' s
+    ⟨t', n', .returned k⟩ ∈ h.said → ∀ s ∈ d.buffers q, (d.hardware c).Released t t' s
   /-- A request succeeds only after that too, and never with more bytes than its buffers have. -/
   success_is_real : ∀ c h k q t n t' n' moved, d.Valid c → d.Happens c h → h.Accepted k q t n →
     ⟨t', n', .finished k (some moved)⟩ ∈ h.said →
-      moved ≤ ((d.buffers q).map (·.length)).sum ∧ ∀ s ∈ d.buffers q, d.hardware.Released t t' s
+      moved ≤ ((d.buffers q).map (·.length)).sum ∧ ∀ s ∈ d.buffers q, (d.hardware c).Released t t' s
   /-- No request with a limit stays open for ever. Once the driver is told that the time is over, the
   request has ended, whatever the device does or does not do. -/
   ends : ∀ c h k q t n most now, d.Valid c → d.Happens c h → h.Accepted k q t n →
@@ -343,6 +343,8 @@ namespace Sdhci
 structure Config where
   /-- Its memory. -/
   memory : Memory
+  /-- How many bits of an address the controller can use, whatever it says of itself. -/
+  reach : Nat
   /-- Whether its descriptors have addresses of 64 bits. -/
   wide : Bool
   /-- How many descriptors the table has. -/
@@ -365,6 +367,8 @@ structure Config.Valid (c : Config) : Prop where
   memory : c.memory.Valid
   /-- Short addresses reach only the first 4 GiB. -/
   short : c.wide = false → c.memory.addressBits = 32
+  /-- The controller can use every address in the memory, and long descriptors if they are used. -/
+  reach : c.memory.addressBits ≤ c.reach ∧ (c.wide = true → 32 < c.reach)
   /-- The table is there, fits, and is aligned as the standard asks. -/
   table : 1 ≤ c.entries ∧ c.entries * (if c.wide then 12 else 8) ≤ c.memory.grant.rings.length ∧
     c.memory.grant.rings.start % (if c.wide then 8 else 4) = 0
@@ -434,7 +438,7 @@ structure Card where
 
 /-- As one of the drivers of section 3. -/
 def Card.driver (card : Card) : Driver where
-  hardware := hardware
+  hardware c := hardware c.reach
   Config := Config
   Valid := Config.Valid
   capabilities := capabilities
@@ -504,6 +508,8 @@ namespace Xhci
 structure Config where
   /-- Its memory. -/
   memory : Memory
+  /-- What the chip does otherwise than the standard says. -/
+  chip : Chip
   /-- Whether it takes addresses of 64 bits. -/
   wide : Bool
   /-- How many devices it is told to allow. -/
@@ -527,6 +533,8 @@ structure Config.Valid (c : Config) : Prop where
   memory : c.memory.Valid
   /-- Short addresses reach only the first 4 GiB. -/
   short : c.wide = false → c.memory.addressBits = 32
+  /-- The chip can use every address in the memory. One that keeps upper halves gets only addresses whose upper half is zero. -/
+  chip : c.memory.addressBits ≤ c.chip.reach ∧ (c.chip.keeps = true → c.memory.addressBits = 32)
   /-- There is a port, and a slot for every device that the ports may take. -/
   devices : c.ports ≠ [] ∧ c.ports.Nodup ∧ 1 ≤ c.perPort ∧
     c.ports.length * c.perPort ≤ c.slots ∧ c.slots ≤ 32
@@ -609,7 +617,7 @@ structure Host where
 /-- As one of the drivers of section 3. That a keyboard sends nothing for a day is no fault, so a wait
 for its next report has no limit. All other work has one. -/
 abbrev Host.driver (host : Host) : Driver where
-  hardware := hardware
+  hardware c := hardware c.chip
   Config := Config
   Valid := Config.Valid
   capabilities := capabilities
@@ -1006,7 +1014,7 @@ structure Port where
 
 /-- As one of the drivers of section 3. A wait for a frame has no limit. -/
 abbrev Port.driver (port : Port) : Driver where
-  hardware := hardware
+  hardware _ := hardware
   Config := Config
   Valid := Config.Valid
   capabilities := capabilities

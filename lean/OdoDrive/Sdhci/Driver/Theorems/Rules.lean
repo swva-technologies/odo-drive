@@ -178,7 +178,7 @@ theorem entries_stay {c : Config} {e : Event} {t : Trace} {n : Nat} (h : allows 
   | _ => exact ⟨n, Nat.le_refl _, entries_kept (by intro _ _ _ h; cases h) k⟩
 
 /-- **The rules of the driver,** for the general theorem. -/
-def rules (c : Config) (valid : c.Valid) : hardware.Rules c.memory.grant where
+def rules (c : Config) (valid : c.Valid) : (hardware c.reach).Rules c.memory.grant where
   Allows := allows c
   Prepared t p := ∃ n i, i < n ∧ Entries c t n ∧ p = entry c i
   begins := by
@@ -197,7 +197,8 @@ def rules (c : Config) (valid : c.Valid) : hardware.Rules c.memory.grant where
         rw [valid.short hw] at hr
         have ht := valid.table
         simp only [hw, Bool.false_eq_true, ite_false] at e1 ht
-        rcases h8 with h | h | h | ⟨-, h⟩ | ⟨h, -⟩
+        rcases h8 with h | ⟨h, -⟩ | h | h | ⟨-, h⟩ | ⟨h, -⟩
+        · omega
         · omega
         · rw [e2] at h; cases h
         · rw [e2'] at h; cases h
@@ -205,8 +206,9 @@ def rules (c : Config) (valid : c.Valid) : hardware.Rules c.memory.grant where
         · omega
       | true =>
         simp only [hw, ite_true] at e1
-        rcases h8 with h | h | h | ⟨h, -⟩ | ⟨-, h⟩
+        rcases h8 with h | ⟨-, h⟩ | h | h | ⟨h, -⟩ | ⟨-, h⟩
         · omega
+        · have := valid.reach.2 hw; omega
         · rw [e2] at h; cases h
         · rw [e2'] at h; cases h
         · omega
@@ -229,7 +231,14 @@ def rules (c : Config) (valid : c.Valid) : hardware.Rules c.memory.grant where
     obtain ⟨m, hm, k⟩ := entries_stay h hn
     exact ⟨m, i, by omega, k, rfl⟩
   touches := by
-    rintro t p s - ⟨n, i, hi, hn, rfl⟩ (rfl | ⟨w, a, r, -, -, rfl | h⟩)
+    suffices all : ∀ {t p s}, (∃ n i, i < n ∧ Entries c t n ∧ p = entry c i) → Moved t p s → c.memory.grant.Covers s by
+      rintro t p s - h (m | ⟨s', m, h0, h1⟩)
+      · exact all h m
+      · refine absurd h1 (Nat.not_lt.mpr (Nat.le_trans ?_ (Nat.pow_le_pow_right (by decide) valid.reach.1)))
+        rcases all h m with w | ⟨b, hb, w⟩
+        · have := valid.memory.reached _ (.head _); unfold Span.Within at w; omega
+        · have := valid.memory.reached _ (.tail _ hb); unfold Span.Within at w; omega
+    rintro t p s ⟨n, i, hi, hn, rfl⟩ (rfl | ⟨w, a, r, -, -, rfl | h⟩)
     · refine .inl (.inr ?_)
       have ht := valid.table.2.1
       have h2 : (i + 1) * (if c.wide then 12 else 8) ≤ c.entries * (if c.wide then 12 else 8) :=
