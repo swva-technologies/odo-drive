@@ -15,7 +15,7 @@ open OdoDrive.Core.Actions (Listed)
 
 open OdoDrive.Actions (encode Fits)
 
-open OdoDrive.Sdhci (Config State Phase Stage Answer Job stateIn configOf loanOf Shaped spans)
+open OdoDrive.Sdhci (Config State Phase Stage Answer Job stateIn configOf loanOf Shaped spans levelOf)
 
 variable {m : M} {s : State}
 
@@ -182,14 +182,23 @@ theorem setUp_does (h : Shows m s) (h0 : m.words 41 = 0) (job : Job)
     subst hm1
     unfold freed wake phase news OdoDrive.Sdhci.setUp
     simp only [Mem.get_eq, UInt64.reduceToNat]
+    have hv : levelOf (if m.words 47 = 1 ∧ m.words 39 % 4 < 3 then (1 : UInt64) else 0).toNat =
+        if (configOf m.words).low = true ∧ s.strikes < 3 then .asking else .high := by
+      have a : m.words 39 % 4 < 3 ↔ s.strikes < 3 := by
+        rw [← h.strikes, UInt64.lt_iff_toNat_lt, UInt64.toNat_mod]; exact Iff.rfl
+      have b : (configOf m.words).low = true ↔ m.words 47 = 1 := by simp [configOf]
+      simp only [a, b]
+      split <;> rfl
     by_cases hl : m.words 33 = 0
     · have hl' := hk.mp hl
       simp only [hl, hl', ite_true]
-      refine ⟨by same, rfl, by state h; simp [hl', h.loan, loanOf, hl], ?_⟩
+      refine ⟨by same, rfl, by state h; all_goals first
+        | exact hv
+        | simp [hl', h.loan, loanOf, hl], ?_⟩
       simp [OdoDrive.Sdhci.newsOf, h0]
     · have hl' := mt hk.mpr hl
       simp only [hl, ite_false]
-      refine ⟨by same, rfl, by state h, ?_⟩
+      refine ⟨by same, rfl, by state h; all_goals exact hv, ?_⟩
       rw [ite_eq_left (Option.isSome_iff_ne_none.mpr hl')]
       simp [OdoDrive.Sdhci.newsOf, h.next]
   obtain ⟨f1, r1, s1, n1⟩ := a1
@@ -224,15 +233,21 @@ theorem setUp_does (h : Shows m s) (h0 : m.words 41 = 0) (job : Job)
   rw [slow_eq s2] at d d'
   have wd : (divided (slow m2) + 1).toNat = OdoDrive.Sdhci.divided (OdoDrive.Sdhci.slow (configOf m2.words)) + 1 := by
     rw [UInt64.toNat_add, d]; simp; omega
+  have ws : (if m2.words 47 = 1 then (0 : UInt64) else 0x0f).toNat =
+      (if (configOf m.words).low = true then 0 else 0x0f) ∧
+      (if m2.words 47 = 1 then (0 : UInt64) else 0x0f).toNat < 2 ^ 32 := by
+    have b : (configOf m.words).low = true ↔ m2.words 47 = 1 := by rw [← c2]; simp [configOf]
+    simp only [b]
+    split <;> decide
   have d1 := (b3.move b2.symm).w 0x2e 0x0e (e + 3) (by omega) k3 (by decide) (by decide)
-  have d2 := d1.w 0x29 0x0f (e + 6) (by omega) (by omega) (by decide) (by decide)
+  have d2 := d1.w 0x29 (if m2.words 47 = 1 then 0 else 0x0f) (e + 6) (by omega) (by omega) (by decide) ws.2
   have d3 := d2.w 0x28 (control m2) (e + 9) (by omega) (by omega) (by decide) (by omega)
   have d4 := d3.w 0x34 0x23 (e + 12) (by omega) (by omega) (by decide) (by decide)
   have d5 := d4.w 0x36 0x3ff (e + 15) (by omega) (by omega) (by decide) (by decide)
   have d6 := d5.w 0x3a 0x3ff (e + 18) (by omega) (by omega) (by decide) (by decide)
   have d7 := d6.w 0x2c (divided (slow m2) + 1) (e + 21) (by omega) (by omega) (by decide) (by omega)
   have d8 := d7.r 0x2c (e + 24) (by omega) (by omega) (by decide)
-  rw [wc, wd, c2, boardList_congr h.shaped f1, ← spec_board] at d8
+  rw [wc, wd, ws.1, c2, boardList_congr h.shaped f1, ← spec_board] at d8
   refine ⟨f2.trans (by same), s2.through (by same) (by same), lists d8 ?_, ?_, ?_⟩
   · simp only [List.append_assoc]; rfl
   · rw [← n1]

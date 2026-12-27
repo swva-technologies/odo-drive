@@ -57,12 +57,13 @@ def fresh (m : M) : M :=
   let m := (((m.set 22 10000 (by decide)).set 23 0 (by decide)).set 24 0 (by decide)).set 25 0 (by decide)
   let m := (((m.set 26 0 (by decide)).set 27 0 (by decide)).set 28 0 (by decide)).set 29 0 (by decide)
   let m := (((m.set 30 0 (by decide)).set 31 0 (by decide)).set 32 0 (by decide)).set 33 0 (by decide)
-  ((m.set 34 0 (by decide)).set 35 0 (by decide)).set 36 0 (by decide)
+  let m := ((m.set 34 0 (by decide)).set 35 0 (by decide)).set 36 0 (by decide)
+  ((m.set 37 0 (by decide)).set 38 0 (by decide)).set 39 0 (by decide)
 
 /-- The controller can be served, in this way. -/
-def accept (m : M) (wide entries clock fast : UInt64) : M :=
+def accept (m : M) (wide entries clock fast low : UInt64) : M :=
   ((((fresh m).set 12 wide (by decide)).set 13 entries (by decide)).set 15 clock (by decide)).set 16 fast (by decide)
-    |>.set 51 0 (by decide)
+    |>.set 47 low (by decide) |>.set 51 0 (by decide)
 
 /-- Judges a controller and its memory, and leaves the driver as it is at the start. Word 51 has the number of
 the refusal, or 0. -/
@@ -74,6 +75,7 @@ def judge (m : M) : M :=
   let clock := if wish = 0 then says / 256 % 256 else wish
   let reach := m.get 11 (by decide)
   let ranges := m.get 8 (by decide)
+  let low := if m.get 53 (by decide) = 1 ∧ set (m.get 52 (by decide)) 2 then 1 else 0
   if h : 15 < ranges ∨ 8 < m.get 17 (by decide) then m.set 51 1 (by decide)
   else if version % 256 < 2 then m.set 51 2 (by decide)
   else if ¬ set says 0x80000 then m.set 51 3 (by decide)
@@ -90,7 +92,7 @@ def judge (m : M) : M :=
       let entries := m.get 65 (by decide) / (if 32 < reach then 12 else 8)
       let entries := if entries < 128 then entries else 128
       if entries = 0 ∨ m.get 64 (by decide) % (if 32 < reach then 8 else 4) ≠ 0 then m.set 51 8 (by decide)
-      else accept m (if 32 < reach then 1 else 0) entries clock (if set says 0x200000 then 1 else 0)
+      else accept m (if 32 < reach then 1 else 0) entries clock (if set says 0x200000 then 1 else 0) low
     else m.set 51 7 (by decide)
 
 end OdoDrive.Core.Sdhci

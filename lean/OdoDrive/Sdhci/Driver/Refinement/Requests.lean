@@ -604,8 +604,8 @@ theorem move_does (h : Shows m s) {kind first count n : UInt64} (hn : n.toNat â‰
     have w34 : m3.words 34 = first := by rw [k _ (by decide), hm1]; simp [noted, phase, take, news]
     have w35 : m3.words 35 = count := by rw [k _ (by decide), hm1]; simp [noted, phase, take, news]
     have w36 : m3.words 36 = n := by rw [k _ (by decide), hm1]; simp [noted, phase, take, news]
-    refine shows_of h f3 (by rw [w35]; exact h2) (by rw [w36]; exact hn) ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
-    case refine_16 =>
+    refine shows_of h f3 (by rw [w35]; exact h2) (by rw [w36]; exact hn) ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    case refine_19 =>
       unfold loanOf jobOf
       rw [w33, w34, w35, w36]
       rcases hk with e | e <;> subst e <;> simp [lent]
@@ -614,7 +614,7 @@ theorem move_does (h : Shows m s) {kind first count n : UInt64} (hn : n.toNat â‰
       first
         | rfl
         | simp [noted, phase, take, news, h.now, h.rest, h.seen, h.identity, h.number, h.address, h.csdLow, h.csdHigh,
-            h.written, h.fetched, h.quick, next1, configOf]
+            h.written, h.fetched, h.quick, h.speed, h.level, h.strikes, next1, configOf]
   have n3 : OdoDrive.Sdhci.newsOf m3.words job = [.accepted s.next job] := by
     unfold OdoDrive.Sdhci.newsOf
     rw [k3 41 (.inl (by decide)), k3 42 (.inl (by decide)), hm1]
@@ -724,10 +724,10 @@ theorem flush_does (h : Shows m s) (hs : s.next < OdoDrive.Sdhci.never) :
       due := OdoDrive.Sdhci.later s.now (configOf m.words).limit
       wake := OdoDrive.Sdhci.later s.now (configOf m.words).limit } := by
     unfold take news
-    refine shows_of h (by same) ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    refine shows_of h (by same) ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
     all_goals first
       | (simp [h.few, h.lent, h.phase, h.now, h.rest, h.seen, h.identity, h.number, h.address, h.csdLow, h.csdHigh,
-          h.written, h.fetched, h.quick, next1, configOf]; done)
+          h.written, h.fetched, h.quick, h.speed, h.level, h.strikes, next1, configOf]; done)
       | simp [loanOf]
   have d : Draft (take m 3) (640 : UInt64).toNat [] := draft_nil _
   have g := issue_goes (stage := 43) (signal := 1) (argument := address m) (command := 0x0d1a) t d

@@ -158,10 +158,10 @@ theorem Draft.read {m : M} {p r : UInt64} {l : List Action} (h : Draft m p.toNat
 /-! ## The state -/
 
 /-- The words that only the state has. -/
-def Own (j : Nat) : Prop := 18 ≤ j ∧ j ≤ 36 ∨ 128 ≤ j ∧ j < 384
+def Own (j : Nat) : Prop := 18 ≤ j ∧ j ≤ 39 ∨ 128 ≤ j ∧ j < 384
 
 /-- The words that a step leaves alone. -/
-def Fixed (j : Nat) : Prop := 8 ≤ j ∧ j < 18 ∨ j = 40 ∨ 64 ≤ j ∧ j < 128
+def Fixed (j : Nat) : Prop := 8 ≤ j ∧ j < 18 ∨ j = 40 ∨ j = 47 ∨ 64 ≤ j ∧ j < 128
 
 /-- Those of the news. -/
 def Told (j : Nat) : Prop := 41 ≤ j ∧ j ≤ 43
@@ -185,7 +185,7 @@ theorem config_congr {w w' : Nat → UInt64} (hs : Shaped w) (h : ∀ j, Fixed j
   unfold configOf
   rw [h 8 (by simp [Fixed]), h 9 (by simp [Fixed]), h 10 (by simp [Fixed]), h 11 (by simp [Fixed]),
     h 12 (by simp [Fixed]), h 13 (by simp [Fixed]), h 14 (by simp [Fixed]), h 15 (by simp [Fixed]),
-    h 16 (by simp [Fixed]), h 17 (by simp [Fixed]), h 64 (by simp [Fixed]), h 65 (by simp [Fixed]),
+    h 16 (by simp [Fixed]), h 17 (by simp [Fixed]), h 47 (by simp [Fixed]), h 64 (by simp [Fixed]), h 65 (by simp [Fixed]),
     spans_congr (w := w) fun j _ _ => h j (by unfold Fixed; omega)]
   congr 1
   refine List.map_congr_left fun i hi => ?_

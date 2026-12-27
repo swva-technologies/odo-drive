@@ -345,6 +345,9 @@ structure Config where
   clock : Nat
   /-- Whether it can run the card at high speed, which is 50 MHz. -/
   fast : Bool
+  /-- Whether the card may be asked for signals at 1.8 volts, and run at up to 208 MHz: the caller can switch the
+  slot, and the controller has the modes. -/
+  low : Bool
   /-- What the board part wants written to the board's own registers after each reset: which, and what. -/
   board : List (Nat × Nat)
 
@@ -361,14 +364,16 @@ structure Config.Valid (c : Config) : Prop where
   clock : 1 ≤ c.clock ∧ c.clock ≤ 800
 
 /-- What the controller has to say of itself. In the Capabilities register at `0x40`, bit 19 is ADMA2, bit
-21 high speed, bit 24 a supply of 3.3 volts and bit 28 long addresses. The version of the standard is the
-low byte of the register at `0xfe`, and 2 stands for version 3.00. -/
+21 high speed, bit 24 a supply of 3.3 volts and bit 28 long addresses. In its second half at `0x44`, bit 1 is
+SDR104, the fastest mode at 1.8 volts. The version of the standard is the low byte of the register at `0xfe`,
+and 2 stands for version 3.00. -/
 def Config.Agrees (c : Config) (registers : Nat → Nat) : Prop :=
   bit (registers 0x40) 19 ∧ (c.wide = true → bit (registers 0x40) 28) ∧ bit (registers 0x40) 24 ∧
-    (c.fast = true → bit (registers 0x40) 21) ∧ 2 ≤ bits (registers 0xfe) 0 8
+    (c.fast = true → bit (registers 0x40) 21) ∧ (c.low = true → bit (registers 0x44) 1) ∧
+    2 ≤ bits (registers 0xfe) 0 8
 
 /-- The registers that `Config.Agrees` reads. -/
-def capabilities : List Nat := [0x40, 0xfe]
+def capabilities : List Nat := [0x40, 0x44, 0xfe]
 
 /-- What the caller can ask of a card. A block has 512 bytes. -/
 inductive Job where
@@ -391,7 +396,18 @@ def blocks (csd : Nat) : Option Nat :=
 
 /-- The commands that the driver may send. Those that erase, lock or write a card's registers are
 not among them. -/
-def allowed : List Nat := [0, 2, 3, 6, 7, 8, 9, 12, 13, 17, 18, 24, 25, 41, 51, 55]
+def allowed : List Nat := [0, 2, 3, 6, 7, 8, 9, 11, 12, 13, 17, 18, 19, 24, 25, 41, 51, 55]
+
+/-- What the slot has to give the card. The switches for it are outside of the controller, so they are the
+caller's. -/
+inductive Supply where
+  /-- No power, and signals at 3.3 volts. -/
+  | off
+  /-- Power, and signals at 3.3 volts. -/
+  | high
+  /-- Power, and signals at 1.8 volts. -/
+  | low
+  deriving DecidableEq, Repr
 
 /-- The SD card driver. -/
 structure Card where
@@ -405,6 +421,8 @@ structure Card where
   ready : State → Option Nat
   /-- When the caller has to call again, if no interrupt comes before. -/
   wake : State → Nat
+  /-- What the slot has to give the card from now on. -/
+  supply : Config → State → Supply
 
 /-- As one of the drivers of section 3. -/
 def Card.driver (card : Card) : Driver where
@@ -458,6 +476,15 @@ structure Card.Promise (card : Card) : Prop where
   /-- While a request is open, the driver asks to be called no later than at the end of its limit. -/
   wakes_in_time : ∀ (c : Config) (h : History card.driver) k job t n, c.Valid → card.driver.Happens c h →
     h.Accepted k job t n → k ∉ h.finished → card.wake h.state ≤ n + c.limit
+  /-- A slot that cannot be switched never has to be. -/
+  supply_fixed : ∀ (c : Config) (s : card.State), c.low = false → card.supply c s = .high
+  /-- A card whose signals were at 1.8 volts gets others only after its power was cut: it would not follow. -/
+  supply_cut : ∀ (c : Config) (s : card.State) (i : Input Job), card.supply c s = .low →
+    card.supply c (card.step c s i).1 ≠ .high
+  /-- The power comes back only when the driver hears the time. It hears that once in a call, at the begin, so a
+  caller that looks after each call sees every cut. -/
+  supply_seen : ∀ (c : Config) (s : card.State) (i : Input Job), card.supply c s = .off →
+    card.supply c (card.step c s i).1 ≠ .off → ∃ now, i = .time now
 
 end Sdhci
 

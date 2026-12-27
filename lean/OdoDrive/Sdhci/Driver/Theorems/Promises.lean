@@ -342,7 +342,7 @@ theorem hear_gives {c : Config} {s : State} {r v k : Nat} (hp : s.phase = .reset
   by_cases hr : r = softwareReset
   · refine ⟨hr, fun hb => ?_⟩
     simp [hear, hr, hp, hb, again, still] at h
-  · simp only [hear, hr, hp, ite_false] at h
+  · simp only [hear, hearLines, hearLevel, hr, hp, ite_false] at h
     repeat' split at h
     all_goals simp [still] at h
 
@@ -404,9 +404,9 @@ theorem always {c : Config} (valid : c.Valid) {h : History card.driver}
   induction happens with
   | start registers _ =>
     refine ⟨rfl, sane_idle rfl rfl, ⟨List.nil_suffix, fun h => absurd rfl h, ?_, ?_, ?_, ?_⟩,
-      ⟨trivial, trivial, trivial⟩, .nil, ?_, ?_, ?_, ⟨.nil, ?_⟩, ⟨.nil, ?_⟩, ?_, ?_, ?_, ?_⟩
+      ⟨trivial, trivial, trivial, trivial⟩, .nil, ?_, ?_, ?_, ⟨.nil, ?_⟩, ⟨.nil, ?_⟩, ?_, ?_, ?_, ?_⟩
     · intro h; cases h
-    · intro h; rcases h with h | h | h | h <;> cases h
+    · intro h; rcases h with h | h | h | h | h <;> cases h
     · intro h; cases h
     · intro h; rcases h with h | h <;> cases h
     · intro k hk; cases hk
@@ -442,6 +442,9 @@ theorem step_in_time (c : Config) (s : State) (i : Input Job) (h : s.InTime) : (
     unfold tick
     repeat' split
     all_goals first
+      | exact fun e => absurd (show Phase.working .lift = true from e) (by decide)
+      | with_reducible exact failed _
+      | with_reducible exact issued _ _ _
       | exact told _
       | exact failed _
       | exact issued _ _ _
@@ -456,9 +459,10 @@ theorem step_in_time (c : Config) (s : State) (i : Input Job) (h : s.InTime) : (
         unfold arrived
         dsimp only
         split
-        · exact issued _ _ _
         · intro e; cases e
+        · exact issued _ _ _
       | go | app | select | appWires => exact issued _ _ _
+      | lower => exact fun e => absurd (show Phase.working .dropping = true from e) (by decide)
       | _ => intro e; cases e
     have succeeded : (succeed c s).1.InTime := by
       unfold succeed
@@ -469,8 +473,28 @@ theorem step_in_time (c : Config) (s : State) (i : Input Job) (h : s.InTime) : (
     have stays : (still s).1.InTime := h
     have waits : s.phase.working = false → (again s).1.InTime := fun hw e => by
       rw [show (again s).1.phase = s.phase from rfl, hw] at e; cases e
+    have lines : (hearLines s v).1.InTime := by
+      unfold hearLines
+      repeat' split
+      all_goals first
+        | with_reducible exact failed _
+        | with_reducible exact issued _ _ _
+        | (intro e; cases e; done)
+        | with_reducible exact stays
+        | (intro _; simp only [still]; with_reducible exact soon _)
+        | exact fun _ => Nat.le_refl s.due
+    have level : (hearLevel c s v).1.InTime := by
+      unfold hearLevel
+      repeat' split
+      all_goals first
+        | with_reducible exact failed _
+        | with_reducible exact issued _ _ _
+        | with_reducible exact stays
+        | (intro e; cases e; done)
     unfold hear
     repeat' first
+      | with_reducible exact lines
+      | with_reducible exact level
       | split
       | dsimp only
     all_goals first
@@ -479,7 +503,7 @@ theorem step_in_time (c : Config) (s : State) (i : Input Job) (h : s.InTime) : (
       | with_reducible exact issued _ _ _
       | with_reducible exact failed _
       | exact waits (by simp only [*]; rfl)
-      | (intro e; simp only [speedUp, setUp, still, flushed, Phase.working, Bool.false_eq_true] at e; done)
+      | (intro e; simp only [speedUp, setUp, settled, finish, still, flushed, Phase.working, Bool.false_eq_true] at e; done)
       | with_reducible exact stays
       | (intro _; simp only [still]; with_reducible exact soon _)
       | (intro _; (try dsimp only); with_reducible exact Nat.le_refl _)
@@ -536,8 +560,22 @@ theorem doubt_stays (c : Config) (s : State) (i : Input Job) (h : s.written = .d
       · exact h
       · simp [h]
       · exact failed _ h
+    have lines : (hearLines s v).1.written = .doubtful := by
+      unfold hearLines
+      repeat' split
+      all_goals first
+        | exact h
+        | exact failed _ h
+    have level : (hearLevel c s v).1.written = .doubtful := by
+      unfold hearLevel
+      repeat' split
+      all_goals first
+        | exact h
+        | exact failed _ h
     unfold hear
     repeat' first
+      | with_reducible exact lines
+      | with_reducible exact level
       | split
       | dsimp only
     all_goals first
@@ -569,15 +607,16 @@ theorem questions_end (c : Config) (s : State) (r v : Nat) : Nearer s (hear c s 
         rcases ha with ha | ha | ha
         · exact h a ha
         · cases next <;> simp [Stage.setup] at ha
-          rcases ha with rfl | rfl | rfl <;> rfl
+          all_goals rcases ha with rfl | rfl | rfl <;> rfl
         · simp at ha; rcases ha with rfl | rfl | rfl <;> rfl)
     cases stage with
     | wires =>
       unfold arrived
       dsimp only
       split
-      · exact sends _ _ (by simp [clear, Action.asks])
       · intro _; simp [State.patience, speedUp, hp]
+      · exact silent _ (by simp [issue, Stage.setup, clear, Action.asks])
+    | lower => exact silent _ (by simp [arrived, clear, Action.asks])
     | go | app | select | appWires => exact sends _ _ (by simp [clear, Action.asks])
     | _ => intro _; simp [arrived, State.patience, hearing, hp]
   have succeeded : s.phase = .checking → Nearer s (succeed c s) := by
@@ -589,16 +628,97 @@ theorem questions_end (c : Config) (s : State) (r v : Nat) : Nearer s (hear c s 
                          · obtain ⟨b, rfl⟩ := mem_care ha; rfl)
     · exact silent _ (by simp [clear, Action.asks])
     · intro _; simp [State.patience, fail, begin, hp]
+  have lines : Nearer s (hearLines s v) := by
+    unfold hearLines
+    repeat' split
+    all_goals first
+      | (refine silent _ ?_; simp [still, issue, Stage.setup, Action.asks]; done)
+      | (intro _; simp [State.patience, fail, begin, *]; done)
+  have level : Nearer s (hearLevel c s v) := by
+    unfold hearLevel
+    repeat' split
+    all_goals first
+      | (refine silent _ ?_; simp [still, issue, Stage.setup, finish, Action.asks]; done)
+      | (intro _; simp [State.patience, fail, begin, *]; done)
   unfold hear
   repeat' first
+    | with_reducible exact lines
+    | with_reducible exact level
     | exact reached _ (by assumption)
     | exact succeeded (by assumption)
     | split
     | dsimp only
   all_goals first
-    | (refine silent _ ?_; simp [still, again, issue, Stage.setup, flushed, clear, Action.asks]; done)
+    | (refine silent _ ?_; simp [still, again, issue, Stage.setup, flushed, settled, finish, clear, Action.asks]; done)
     | (intro _; simp [State.patience, fail, begin, setUp, speedUp, *]; done)
     | (intro _; simp only [State.patience, *]; omega)
+
+/-! ## What the slot gives the card -/
+
+/-- Whether a phase is one in which the card is without power, if that can be cut. -/
+theorem supply_off {c : Config} {s : State} (hc : c.low = true) :
+    supplyOf c s = .off ↔ s.phase = .off ∨ s.phase = .reset ∨ s.phase = .slowClock ∨ s.phase = .cut := by
+  unfold supplyOf
+  rw [ite_eq_left hc]
+  cases s.phase <;> simp <;> split <;> simp
+
+/-- Signals at 1.8 volts stay there until a reset. -/
+theorem level_stays (c : Config) (s : State) (i : Input Job) (h : s.level = .low) (hp : s.phase ≠ .reset) :
+    (step c s i).1.level = .low := by
+  cases i with
+  | submit job =>
+    show (submit c s job).1.level = _
+    unfold submit
+    split
+    · cases job <;> exact h
+    · exact h
+  | words => exact h
+  | time n =>
+    show (tick _).1.level = _
+    unfold tick
+    repeat' split
+    all_goals exact h
+  | register r v =>
+    show (hear c s r v).1.level = _
+    have reached : ∀ stage, (arrived c s stage).1.level = .low := by
+      intro stage
+      cases stage with
+      | wires => unfold arrived; dsimp only; split <;> exact h
+      | _ => exact h
+    have succeeded : (succeed c s).1.level = .low := by
+      unfold succeed
+      split <;> exact h
+    have lines : (hearLines s v).1.level = .low := by
+      unfold hearLines
+      repeat' split
+      all_goals first
+        | exact h
+        | rfl
+    have level : (hearLevel c s v).1.level = .low := by
+      unfold hearLevel
+      repeat' split
+      all_goals exact h
+    unfold hear
+    repeat' first
+      | with_reducible exact lines
+      | with_reducible exact level
+      | split
+      | dsimp only
+    all_goals first
+      | contradiction
+      | exact reached _
+      | exact succeeded
+      | exact h
+
+/-- Without the time, a card stays without power. -/
+theorem off_stays {c : Config} {s : State} (hc : c.low = true) (r v : Nat)
+    (h : s.phase = .off ∨ s.phase = .reset ∨ s.phase = .slowClock ∨ s.phase = .cut) :
+    (hear c s r v).1.phase = .off ∨ (hear c s r v).1.phase = .reset ∨ (hear c s r v).1.phase = .slowClock ∨
+      (hear c s r v).1.phase = .cut := by
+  rcases h with h | h | h | h <;>
+    · simp only [hear, hearLines, hearLevel, h, hc, ite_true]
+      repeat' split
+      all_goals simp [again, still, setUp, h]
 
 /-! ## The promises -/
 
@@ -732,5 +852,48 @@ theorem card_keeps : card.Promise where
         obtain ⟨-, rfl, -⟩ := took_once inv.order ha h1
         refine Nat.le_trans (always_in_time happens hw) ?_
         rw [h3 hw]; exact Nat.min_le_left _ _
+  supply_fixed c s h := by simp [card, supplyOf, h]
+  supply_cut c s i h := by
+    show supplyOf c (step c s i).1 ≠ .high
+    replace h : supplyOf c s = .low := h
+    have hc : c.low = true := by
+      cases hc : c.low with
+      | true => rfl
+      | false => simp [supplyOf, hc] at h
+    have hl : State.level s = .low := by
+      unfold supplyOf at h
+      rw [ite_eq_left hc] at h
+      split at h
+      iterate 4 cases h
+      split at h
+      · assumption
+      · cases h
+    have hp : State.phase s ≠ .reset := by
+      intro e
+      rw [(supply_off hc).mpr (.inr (.inl e))] at h; cases h
+    have := level_stays c s i hl hp
+    unfold supplyOf
+    rw [ite_eq_left hc, ite_eq_left this]
+    split <;> simp
+  supply_seen c s i h hn := by
+    replace h : supplyOf c s = .off := h
+    replace hn : supplyOf c (step c s i).1 ≠ .off := hn
+    have hc : c.low = true := by
+      cases hc : c.low with
+      | true => rfl
+      | false => simp [supplyOf, hc] at h
+    cases i with
+    | time now => exact ⟨now, rfl⟩
+    | words => exact absurd h hn
+    | register r v =>
+      exact absurd ((supply_off hc).mpr (off_stays hc r v ((supply_off hc).mp h))) hn
+    | submit job =>
+      refine absurd ?_ hn
+      have : taken c s job = false := by
+        cases ht : taken c s job with
+        | false => rfl
+        | true => have := (supply_off hc).mp h; simp [taken_ready ht] at this
+      show supplyOf c (submit c s job).1 = .off
+      simpa [submit, this] using h
 
 end OdoDrive.Sdhci

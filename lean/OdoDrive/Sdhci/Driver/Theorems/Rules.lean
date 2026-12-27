@@ -186,8 +186,7 @@ def rules (c : Config) (valid : c.Valid) : hardware.Rules c.memory.grant where
     · rw [h mode h2] at h3; cases h3
     · refine ⟨n, 0, hn.1, entries_kept (by intro _ _ _ h; cases h) hn, ?_⟩
       have e1 := a.control _ h4
-      have e2 := a.control2 _ h5
-      subst e2
+      obtain ⟨e2, e2'⟩ := a.control2 _ h5
       have e3 := a.low _ h6
       have e4 := a.high _ h7
       unfold entry
@@ -199,16 +198,16 @@ def rules (c : Config) (valid : c.Valid) : hardware.Rules c.memory.grant where
         simp only [hw, Bool.false_eq_true, ite_false] at e1 ht
         rcases h8 with h | h | h | ⟨-, h⟩ | ⟨h, -⟩
         · omega
-        · simp [bit] at h
-        · simp [bit] at h
+        · rw [e2] at h; cases h
+        · rw [e2'] at h; cases h
         · rw [h, e3, Nat.mod_eq_of_lt (by omega)]; simp; rfl
         · omega
       | true =>
         simp only [hw, ite_true] at e1
         rcases h8 with h | h | h | ⟨h, -⟩ | ⟨-, h⟩
         · omega
-        · simp [bit] at h
-        · simp [bit] at h
+        · rw [e2] at h; cases h
+        · rw [e2'] at h; cases h
         · omega
         · rw [h, e3, e4]
           congr 1

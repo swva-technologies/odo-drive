@@ -8,7 +8,8 @@ import OdoDrive.Words.Impl
 The code that runs. `OdoDrive.Sdhci.Driver.Spec` says what each word of its memory means, and
 `OdoDrive.Sdhci.Driver.Refinement.Calls` proves that a call answers what the specification says.
 
-There are two calls: `step` is everything that happens after the start, and `blocks` says how large the card is.
+There are three calls: `step` is everything that happens after the start, `blocks` says how large the card is, and
+`supply` what the slot has to give it.
 The judge, which comes before, is in `OdoDrive.Sdhci.Judge.Impl`.
 
 **The list of actions** begins at word 640. The writers know its places in advance, so `put` needs no
@@ -94,9 +95,16 @@ def begin (m : M) : M :=
   let m := write m 640 0x2f 1 (by decide)
   finish (read m 643 0x2f (by decide)) 646
 
+/-- The strikes after something went wrong in phase `p`. -/
+@[inline] def struck (m : M) (p : UInt64) : UInt64 :=
+  if 2 ≤ m.get 38 (by decide) ∨ p = 44 ∨ p = 23 then (m.get 39 (by decide) + 1) % 4
+  else if p = 33 then 0 else m.get 39 (by decide)
+
 /-- Gives up. -/
 def fail (m : M) : M :=
   let p := m.get 18 (by decide)
+  let strikes := struck m p
+  let m := m.set 39 strikes (by decide)
   let ticket := last (m.get 23 (by decide))
   let m := if m.get 30 (by decide) = 0 ∧ m.get 33 (by decide) ≠ 2 then m else m.set 30 2 (by decide)
   if p - 16 < 5 ∨ p = 43 then
@@ -113,6 +121,15 @@ def issue (m : M) (place stage signal argument command : UInt64) (h : place.toNa
   let m := write m (place + 3) 0x08 argument (by omega)
   finish (write m (place + 6) 0x0e command (by omega)) (place + 9)
 
+/-- Sends a command of the start with 64 bytes of data, after the actions before `place`. -/
+@[inline] def fetch (m : M) (place stage argument command : UInt64) (h : place.toNat ≤ 1000) : M :=
+  have k : ∀ n : UInt64, n.toNat ≤ 9 → (place + n).toNat = place.toNat + n.toNat := fun n hn =>
+    toNat_add_of_le (z := 1432) (by simp; omega)
+  let m := write m place 0x04 64 (by omega)
+  let m := write m (place + 3) 0x06 1 (by rw [k 3 (by decide)]; simp; omega)
+  let m := write m (place + 6) 0x0c 0x10 (by rw [k 6 (by decide)]; simp; omega)
+  issue m (place + 9) stage 32 argument command (by rw [k 9 (by decide)]; simp; omega)
+
 /-- Clears what the status register shows. -/
 @[inline] def clear (m : M) : M := write m 640 0x30 0x33 (by decide)
 
@@ -128,9 +145,20 @@ def issue (m : M) (place stage signal argument command : UInt64) (h : place.toNa
 /-- For at most 400 kHz. -/
 @[inline] def slow (m : M) : UInt64 := (5 * m.get 15 (by decide) + 3) / 4
 
+/-- The speed that the card was asked for or is at. -/
+@[inline] def speed (m : M) : UInt64 := m.get 37 (by decide) % 4
+
 /-- For the full speed. -/
 @[inline] def full (m : M) : UInt64 :=
-  if m.get 32 (by decide) = 1 then (m.get 15 (by decide) + 99) / 100 else (m.get 15 (by decide) + 49) / 50
+  let n := speed m
+  let clock := m.get 15 (by decide)
+  if n = 0 then (clock + 49) / 50
+  else if n = 1 then (clock + 99) / 100
+  else if n = 2 then if clock ≤ 100 then 0 else (clock + 199) / 200
+  else if clock ≤ 208 then 0 else (clock + 415) / 416
+
+/-- What Host Control 2 holds. -/
+@[inline] def control2 (m : M) : UInt64 := if 2 ≤ m.get 38 (by decide) then 8 + speed m else 0
 
 /-- What a loop over the writes to the board knows. -/
 abbrev Boards (n : UInt64) : Known := fun _ i place _ => i.toNat < n.toNat ∧ n.toNat ≤ 8 ∧
@@ -155,12 +183,13 @@ abbrev Boards (n : UInt64) : Known := fun _ i place _ => i.toNat < n.toNat ∧ n
 @[inline] def settings (m : M) (e : UInt64) : M :=
   let wires := control m
   let clock := divided (slow m) + 1
+  let supply := if m.get 47 (by decide) = 1 then 0 else 0x0f
   if h : e ≤ 700 then
     have h : e.toNat ≤ 700 := h
     have k : ∀ n : UInt64, n.toNat ≤ 24 → (e + n).toNat = e.toNat + n.toNat := fun n hn =>
       toNat_add_of_le (z := 1432) (by simp; omega)
     let m := write m e 0x2e 0x0e (by omega)
-    let m := write m (e + 3) 0x29 0x0f (by rw [k 3 (by decide)]; simp; omega)
+    let m := write m (e + 3) 0x29 supply (by rw [k 3 (by decide)]; simp; omega)
     let m := write m (e + 6) 0x28 wires (by rw [k 6 (by decide)]; simp; omega)
     let m := write m (e + 9) 0x34 0x23 (by rw [k 9 (by decide)]; simp; omega)
     let m := write m (e + 12) 0x36 0x3ff (by rw [k 12 (by decide)]; simp; omega)
@@ -173,7 +202,9 @@ abbrev Boards (n : UInt64) : Known := fun _ i place _ => i.toNat < n.toNat ∧ n
 @[inline] def freed (m : M) : M :=
   let ticket := last (m.get 23 (by decide))
   let now := m.get 19 (by decide)
+  let level := if m.get 47 (by decide) = 1 ∧ m.get 39 (by decide) % 4 < 3 then 1 else 0
   let m := if m.get 33 (by decide) = 0 then m else news (m.set 33 0 (by decide)) 6 ticket
+  let m := (m.set 37 0 (by decide)).set 38 level (by decide)
   ((wake (phase m 2) (later now 100)).set 20 (later now 5000000) (by decide)).set 32 0 (by decide)
 
 /-- The controller has reset itself. Sets it up. -/
@@ -189,20 +220,43 @@ def setUp (m : M) (h : (m.get 17 (by decide)).toNat ≤ 8) : M :=
 
 /-- Gives the card its full clock and the controller its wires. -/
 def speedUp (m : M) : M :=
-  let wires := control m + 2 + if m.get 32 (by decide) = 1 then 4 else 0
+  let wires := control m + 2 + if speed m = 0 then 0 else 4
+  let mode := control2 m
   let clock := divided (full m) + 1
   let m := clear (soon (phase m 14) 100)
   let m := write m 643 0x2c 0 (by decide)
   let m := write m 646 0x28 wires (by decide)
-  let m := write m 649 0x2c clock (by decide)
-  finish (read m 652 0x2c (by decide)) 655
+  let m := write m 649 0x3e mode (by decide)
+  let m := write m 652 0x2c clock (by decide)
+  finish (read m 655 0x2c (by decide)) 658
+
+/-- The card can be used, after the actions before `place`. -/
+@[inline] def opened (m : M) (place : UInt64) (h : place.toNat ≤ 1000) : M :=
+  have k : ∀ n : UInt64, n.toNat ≤ 6 → (place + n).toNat = place.toNat + n.toNat := fun n hn =>
+    toNat_add_of_le (z := 1432) (by simp; omega)
+  let m := wake (phase m 15) never
+  let m := write m place 0x04 512 (by omega)
+  finish (write m (place + 3) 0x38 2 (by rw [k 3 (by decide)]; simp; omega)) (place + 6)
+
+/-- The card's clock begins. -/
+def settled (m : M) : M :=
+  let rest := m.get 22 (by decide)
+  let clock := divided (slow m) + 5
+  let m := soon (phase m 3) rest
+  finish (write m 640 0x2c clock (by decide)) 643
+
+/-- Which speed the card is asked for first. -/
+@[inline] def wish (m : M) : UInt64 :=
+  if 2 ≤ m.get 38 (by decide) then 3 else if m.get 16 (by decide) = 1 then 1 else 0
 
 /-- A command of the start is through. -/
 def arrived (m : M) (p : UInt64) : M :=
   if p = 43 then hearing m 19 0x10
   else if p = 32 then issue (clear m) 643 33 1 0x1aa 0x081a (by decide)
   else if p = 33 then hearing m 4 0x10
-  else if p = 34 then issue (clear m) 643 35 1 0x40300000 0x2902 (by decide)
+  else if p = 34 then
+    let argument := if m.get 38 (by decide) = 1 then 0x41300000 else 0x40300000
+    issue (clear m) 643 35 1 argument 0x2902 (by decide)
   else if p = 35 then hearing m 5 0x10
   else if p = 36 then hearing m 7 0x10
   else if p = 37 then hearing m 9 0x10
@@ -212,14 +266,16 @@ def arrived (m : M) (p : UInt64) : M :=
     issue (clear m) 643 40 1 argument 0x371a (by decide)
   else if p = 40 then issue (clear m) 643 41 1 2 0x061a (by decide)
   else if p = 41 then
-    if m.get 16 (by decide) = 1 then
+    let n := wish m
+    if n = 0 then speedUp (m.set 37 0 (by decide))
+    else
       let wires := control m + 2
-      let m := write (clear m) 643 0x28 wires (by decide)
-      let m := write m 646 0x04 64 (by decide)
-      let m := write m 649 0x06 1 (by decide)
-      let m := write m 652 0x0c 0x10 (by decide)
-      issue m 655 42 32 0x80fffff1 0x063a (by decide)
-    else speedUp m
+      fetch (write (clear (m.set 37 n (by decide))) 643 0x28 wires (by decide)) 646 42 (0x80fffff0 + n) 0x063a
+        (by decide)
+  else if p = 44 then
+    let clock := divided (slow m) + 1
+    finish (write (clear (soon (phase m 23) 1000)) 643 0x2c clock (by decide)) 646
+  else if p = 45 then hearing m 26 0x3e
   else finish (read (clear (phase (m.set 31 0 (by decide)) 12)) 643 0x20 (by decide)) 646
 
 /-- What a card says that did not do what it was asked. -/
@@ -287,13 +343,42 @@ abbrev Lent (n from_ : UInt64) : Known := fun _ i place _ => i.toNat < n.toNat �
   let m := (wake (phase m 15) never).set 33 0 (by decide)
   finish (write (m.set 30 0 (by decide)) 640 0x38 2 (by decide)) 643
 
+/-- What the driver hears of the data lines. -/
+def hearLines (m : M) (p v : UInt64) : M :=
+  if p = 17 then
+    if set v 0x100000 then
+      let due := m.get 20 (by decide)
+      ask (wake (phase m 18) due) 0x1c
+    else quiet (soonest m 100)
+  else if p = 23 then
+    if v / 0x100000 % 16 = 0 then
+      finish (write (soon (((phase m 24).set 38 2 (by decide)).set 37 0 (by decide)) 10000) 640 0x3e 8 (by decide)) 643
+    else fail m
+  else if p = 25 then
+    if v / 0x100000 % 16 = 15 then issue m 640 36 1 0 0x0209 (by decide) else fail m
+  else quiet m
+
+/-- What it hears of Host Control 2. -/
+def hearLevel (m : M) (p v : UInt64) : M :=
+  if p = 24 then
+    if set v 8 then
+      let clock := divided (slow m) + 5
+      finish (write (soon (phase m 25) 1000) 640 0x2c clock (by decide)) 643
+    else fail m
+  else if p = 26 then
+    if set v 64 then
+      let n := m.get 31 (by decide)
+      if n < 39 then fetch (m.set 31 (n + 1) (by decide)) 640 45 0 0x133a (by decide) else fail m
+    else if set v 128 then opened m 640 (by decide) else fail m
+  else quiet m
+
 /-- What the driver hears. `p` is the phase. -/
 def hear (m : M) (p register v : UInt64) (h17 : (m.get 17 (by decide)).toNat ≤ 8)
     (h36 : (m.get 36 (by decide)).toNat ≤ 128) : M :=
   if register = 0x30 then
     if 32 ≤ p then
       if set v 0x8000 then fail m
-      else if set v (if p = 39 then 2 else if p = 42 then 32 else 1) then arrived m p
+      else if set v (if p = 39 then 2 else if p = 42 ∨ p = 45 then 32 else 1) then arrived m p
       else quiet m
     else if p = 16 then
       if set v 0x8000 then fail m
@@ -301,13 +386,23 @@ def hear (m : M) (p register v : UInt64) (h17 : (m.get 17 (by decide)).toNat ≤
         if m.get 33 (by decide) = 2 then ask (phase m 17) 0x24 else ask (phase m 18) 0x1c
       else quiet m
     else if p = 13 then
-      if set v 0x8000 then fail m else if set v 2 then speedUp m else quiet m
+      if set v 0x8000 then fail m
+      else if set v 2 then
+        if m.get 32 (by decide) = 1 then speedUp m
+        else
+          let n := speed m
+          if n ≤ 1 then speedUp (m.set 37 0 (by decide))
+          else fetch (clear (m.set 37 (n - 1) (by decide))) 643 42 (0x80fffff0 + (n - 1)) 0x063a (by decide)
+      else quiet m
     else quiet m
   else if register = 0x10 then
     if p = 4 then if v % 4096 = 0x1aa then issue m 640 34 1 0 0x371a (by decide) else fail m
     else if p = 5 then
       if set v 0x80000000 then
-        if set v 0x40000000 then issue m 640 36 1 0 0x0209 (by decide) else fail m
+        if set v 0x40000000 then
+          if m.get 38 (by decide) = 1 ∧ set v 0x1000000 then issue m 640 44 1 0 0x0b1a (by decide)
+          else issue m 640 36 1 0 0x0209 (by decide)
+        else fail m
       else quiet (soon (phase m 6) 5000)
     else if p = 7 then ask (phase (m.set 24 (v % 4294967296) (by decide)) 8) 0x14
     else if p = 9 then
@@ -324,13 +419,7 @@ def hear (m : M) (p register v : UInt64) (h17 : (m.get 17 (by decide)).toNat ≤
       let m := m.set 29 (v % 16777216) (by decide)
       if m.get 29 (by decide) / 4194304 % 4 = 1 then issue m 640 39 2 (address m) 0x071b (by decide) else fail m
     else quiet m
-  else if register = 0x24 then
-    if p = 17 then
-      if set v 0x100000 then
-        let due := m.get 20 (by decide)
-        ask (wake (phase m 18) due) 0x1c
-      else quiet (soonest m 100)
-    else quiet m
+  else if register = 0x24 then hearLines m p v
   else if register = 0x14 then
     if p = 8 then
       let who := m.get 24 (by decide) % 4294967296 + 4294967296 * (v % 4294967296)
@@ -342,7 +431,7 @@ def hear (m : M) (p register v : UInt64) (h17 : (m.get 17 (by decide)).toNat ≤
   else if register = 0x20 then
     if p = 12 then
       let n := m.get 31 (by decide)
-      let m := if n = 4 then m.set 32 (if v % 16 = 1 then 1 else 0) (by decide) else m
+      let m := if n = 4 then m.set 32 (if v % 16 = speed m then 1 else 0) (by decide) else m
       let due := m.get 20 (by decide)
       if 15 ≤ n then ask (wake (phase m 13) due) 0x30
       else ask (m.set 31 (n + 1) (by decide)) 0x20
@@ -351,31 +440,31 @@ def hear (m : M) (p register v : UInt64) (h17 : (m.get 17 (by decide)).toNat ≤
     if p = 1 then if set v 1 then again m else setUp m h17 else quiet m
   else if register = 0x2c then
     if p = 2 then
-      if set v 2 then
-        let rest := m.get 22 (by decide)
-        let clock := divided (slow m) + 5
-        let m := soon (phase m 3) rest
-        finish (write m 640 0x2c clock (by decide)) 643
+      if set v 2 then if m.get 47 (by decide) = 1 then quiet (soon (phase m 21) 50000) else settled m
       else again m
     else if p = 14 then
       if set v 2 then
         let clock := divided (full m) + 5
-        let m := wake (phase m 15) never
-        let m := write m 640 0x2c clock (by decide)
-        let m := write m 643 0x04 512 (by decide)
-        finish (write m 646 0x38 2 (by decide)) 649
+        if 2 ≤ m.get 38 (by decide) ∧ 2 ≤ speed m then
+          let mode := 0x40 + control2 m
+          let m := write (m.set 31 0 (by decide)) 640 0x2c clock (by decide)
+          fetch (write m 643 0x3e mode (by decide)) 646 45 0 0x133a (by decide)
+        else opened (write m 640 0x2c clock (by decide)) 643 (by decide)
       else again m
+    else if p = 22 then if set v 2 then settled m else again m
     else quiet m
+  else if register = 0x3e then hearLevel m p v
   else quiet m
 
 /-- The register that a phase waits for. -/
 @[inline] def asks (p : UInt64) : UInt64 :=
   if 32 ≤ p ∨ p = 16 ∨ p = 13 then 0x30
-  else if p = 17 then 0x24
+  else if p = 17 ∨ p = 23 ∨ p = 25 then 0x24
   else if p = 18 ∨ p = 11 then 0x1c
-  else if p = 2 ∨ p = 14 then 0x2c
+  else if p = 2 ∨ p = 14 ∨ p = 22 then 0x2c
   else if p = 8 ∨ p = 10 then 0x14
   else if p = 12 then 0x20
+  else if p = 24 ∨ p = 26 then 0x3e
   else 0x10
 
 /-- What the driver does at this time, which is noted. -/
@@ -389,6 +478,10 @@ def hear (m : M) (p register v : UInt64) (h17 : (m.get 17 (by decide)).toNat ≤
       if p = 3 then issue m 640 32 1 0 0 (by decide)
       else if p = 6 then issue m 640 34 1 0 0x371a (by decide)
       else issue m 640 43 1 (address m) 0x0d1a (by decide)
+    else quiet m
+  else if 21 ≤ p ∧ p < 26 then
+    if m.get 21 (by decide) ≤ time then
+      if p = 21 then finish (write (soon (phase m 22) 10000) 640 0x29 0x0f (by decide)) 643 else ask m (asks p)
     else quiet m
   else ask m (asks p)
 
@@ -585,7 +678,7 @@ a flush. The answer is in the memory. If that does not hold a driver's, word 40 
 @[export odo_drive_sd_step]
 def step (m : M) (what a b count now : UInt64) : M :=
   let p := m.get 18 (by decide)
-  if h : (p < 21 ∨ 32 ≤ p ∧ p < 44) ∧ what ≤ 4 ∧ m.get 8 (by decide) ≤ 15 ∧ m.get 13 (by decide) ≤ 128 ∧
+  if h : (p < 27 ∨ 32 ≤ p ∧ p < 46) ∧ what ≤ 4 ∧ m.get 8 (by decide) ≤ 15 ∧ m.get 13 (by decide) ≤ 128 ∧
       m.get 15 (by decide) ≤ 800 ∧ m.get 17 (by decide) ≤ 8 ∧
       m.get 35 (by decide) ≤ 65535 ∧ m.get 36 (by decide) ≤ 128 then
     let m := (m.set 40 1 (by decide)).set 41 0 (by decide)
@@ -600,5 +693,15 @@ def blocks (m : M) : M :=
   let p := m.get 18 (by decide)
   let n := if p - 15 < 6 ∨ p = 43 then capacity m else 0
   m.set 45 n (by decide)
+
+/-- Leaves in word 46 what the slot has to give the card: 0 no power, 1 power and signals at 3.3 volts, 2 power
+and signals at 1.8 volts. -/
+@[export odo_drive_sd_supply]
+def supply (m : M) : M :=
+  let p := m.get 18 (by decide)
+  let n := if m.get 47 (by decide) = 1 ∧ (p < 27 ∨ 32 ≤ p ∧ p < 46) then
+      if p ≤ 2 ∨ p = 21 then 0 else if 2 ≤ m.get 38 (by decide) then 2 else 1
+    else 1
+  m.set 46 n (by decide)
 
 end OdoDrive.Core.Sdhci
