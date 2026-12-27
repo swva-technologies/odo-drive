@@ -18,6 +18,11 @@ const DRIVER: core::Module = core::Module {
             "(memory: *mut u64) -> *mut u64",
             "lean_object *(lean_object *)",
         ),
+        (
+            "odo_drive_sd_supply",
+            "(memory: *mut u64) -> *mut u64",
+            "lean_object *(lean_object *)",
+        ),
     ],
 };
 

@@ -10,8 +10,8 @@ use core::cell::RefCell;
 
 use odo_drive_core::{Buffer, Fault, Layout, Lines, Machine, Width};
 use odo_drive_sd::{
-    Driver, Heard, Job, Memory, Refusal, Refused, Sdhci, Submitted, Ticket, MOST_BUFFERS, PLAIN,
-    ROOM,
+    Driver, Heard, Job, Memory, Refusal, Refused, Sdhci, Slot, Submitted, Supply, Ticket,
+    MOST_BUFFERS, PLAIN, ROOM,
 };
 
 use crate::dice::Dice;
@@ -71,6 +71,16 @@ struct Controller {
     index: u32,
     /// Words of the data port that were read.
     port: u32,
+    /// What the controller says of its modes at 1.8 volts, its clock in MHz, and whether the slot can be switched.
+    modes: u32,
+    clock: u32,
+    slot: Slot,
+    /// What the slot gives the card.
+    supply: Supply,
+    /// The fastest speed of the card by its number, and how many blocks it takes to tune the controller.
+    fastest: u32,
+    blocks: u32,
+    tuned: u32,
     /// The request that is being handed over or is open.
     asked: Option<Asked>,
     /// Whether it may still touch the buffers of that request.
@@ -83,6 +93,8 @@ struct Controller {
     /// How many times it was asked for something since the last look.
     steps: usize,
     transfers: usize,
+    /// How many of these were at 1.8 volts, and tuned.
+    lowered: usize,
     /// The first thing that was wrong.
     wrong: Option<&'static str>,
 }
@@ -115,6 +127,17 @@ impl Controller {
             status: 0,
             index: 0,
             port: 0,
+            modes: dice.one_of([0, 2, 7, 7, 7, 7]) as u32,
+            clock: 1 + dice.below(200) as u32,
+            slot: if dice.rarely(6) {
+                Slot::Fixed
+            } else {
+                Slot::Switched
+            },
+            supply: Supply::High,
+            fastest: dice.one_of([1, 2, 3, 3]) as u32,
+            blocks: dice.one_of([1, 1, 40, 41]) as u32,
+            tuned: 0,
             asked: None,
             moving: false,
             cleaned: 0,
@@ -122,6 +145,7 @@ impl Controller {
             answered: 0,
             steps: 0,
             transfers: 0,
+            lowered: 0,
             wrong: None,
             dice,
         }
@@ -143,6 +167,33 @@ impl Controller {
 
     fn register(&self, register: u32) -> u32 {
         self.registers[register as usize / 2]
+    }
+
+    /// Whether every command finds the card with power, and both ends of the wires at one level and not too fast.
+    fn supplied(&mut self) {
+        let control = self.register(0x3e);
+        let low = control >> 3 & 1 == 1;
+        let right = match self.supply {
+            Supply::Off => false,
+            Supply::High => !low,
+            Supply::Low => low,
+        };
+        self.blame(right, "a command at another level than the slot's");
+        let most = match (low, control & 7, self.register(0x28) & 4) {
+            (false, _, 0) | (true, 0, _) => 25,
+            (false, ..) | (true, 1, _) => 50,
+            (true, 2, _) => 100,
+            (true, 3, _) => 208,
+            _ => 0,
+        };
+        let clock = self.register(0x2c);
+        let half = clock >> 8 | (clock >> 6 & 3) << 8;
+        let within = if half == 0 {
+            self.clock <= most
+        } else {
+            self.clock <= 2 * half * most
+        };
+        self.blame(within && clock & 5 == 5, "a clock that is off or too fast");
     }
 
     /// The word of the table at an address, if it is in the memory for descriptors.
@@ -214,6 +265,7 @@ impl Controller {
         }
         self.moving = true;
         self.transfers += 1;
+        self.lowered += usize::from(self.register(0x3e) & 0x8a == 0x8a);
     }
 
     /// What a card that works says.
@@ -222,17 +274,26 @@ impl Controller {
             (0x2f, _) => 0,
             (0x2c, _) => self.register(0x2c) | 2,
             (0x30, _) => self.status,
-            (0x24, _) => 0x1f0000,
+            // After command 11 the card holds the lines low until its clock runs again.
+            (0x24, 11) if self.register(0x2c) & 4 == 0 => 0x0f_0000,
+            (0x24, _) => 0xff_0000,
+            (0x3e, _) => self.register(0x3e),
             (0x20, _) => {
                 self.port += 1;
                 // All were fetched.
                 if self.port == 16 {
                     self.status |= 2;
                 }
-                u32::from(self.port == 5)
+                let wish = self.register(0x08) & 0xf;
+                if self.port == 5 && wish <= self.fastest {
+                    wish
+                } else {
+                    0
+                }
             }
             (0x10, 8) => 0x1aa,
-            (0x10, 41) => 0xc0ff_8000,
+            // It takes 1.8 volts if it is asked.
+            (0x10, 41) => 0xc0ff_8000 | self.register(0x08) & 1 << 24,
             (0x10, 3) => 0xaaaa_0000,
             (0x10, 13) => 0x900,
             // A card may say that it was led outside when it was stopped after its last block.
@@ -287,14 +348,24 @@ impl Machine for Controller {
             _ => self.registers[register as usize / 2] = value,
         }
         if register == 0x0e {
+            self.supplied();
             self.index = value >> 8 & 0x3f;
             self.port = 0;
             let data = value & 0x20 != 0;
             if data && self.register(0x0c) & 1 != 0 {
                 self.transfer();
             }
+            if self.index == 19 {
+                self.tuned += 1;
+                if self.tuned >= self.blocks {
+                    self.registers[0x3e / 2] = self.register(0x3e) & !0x40 | 0x80;
+                }
+            } else {
+                self.tuned = 0;
+            }
             // Complete, the data were moved, and there are some to fetch.
-            self.status |= if self.index == 6 && data { 0x21 } else { 3 };
+            let fetch = matches!(self.index, 6 | 19) && data;
+            self.status |= if fetch { 0x21 } else { 3 };
         }
         Ok(())
     }
@@ -319,13 +390,14 @@ impl Machine for Controller {
         }
         // It says what it says of itself only once, and that is true here.
         let good = match register {
-            0x40 => 0x112900b2 + ((self.dice.below(200) as u32 + 1) << 8),
+            0x40 => 0x112900b2 + (self.clock << 8),
+            0x44 => self.modes,
             0xfe => 2,
             _ => self.good(register),
         };
         let word = self.dice.next() as u32;
         let value = match self.manner {
-            _ if register == 0x40 || register == 0xfe => good,
+            _ if matches!(register, 0x40 | 0x44 | 0xfe) => good,
             Manner::Good => good,
             Manner::Odd if self.dice.below(20) != 0 => good,
             // One thing went wrong, or a word that means nothing.
@@ -470,6 +542,10 @@ struct Seen {
     /// Buffers that came back after a failure.
     back: usize,
     transfers: usize,
+    /// At 1.8 volts.
+    lowered: usize,
+    /// Cards that can be used at 3.3 volts, although all could do 1.8.
+    fell: usize,
     most_steps: usize,
 }
 
@@ -567,18 +643,19 @@ fn life(seed: u64, memory: &mut Memory, seen: &mut Seen) -> Result<(), Failure> 
     let mut dice = Dice(!seed);
     let limit = dice.one_of(LIMITS);
     let controller = RefCell::new(Controller::new(seed));
-    let (bits, line, ranges) = {
+    let (bits, line, ranges, slot) = {
         let it = controller.borrow();
         let bits = if it.long { 37 } else { 32 };
-        (bits, it.line, [it.range(0), it.range(1)])
+        (bits, it.line, [it.range(0), it.range(1)], it.slot)
     };
-    let mut driver = Driver::new(memory, Watched(&controller), &PLAIN, bits, limit)
+    let mut driver = Driver::new(memory, Watched(&controller), &PLAIN, bits, limit, slot)
         .map_err(|_| Failure("a controller was refused", at))?;
+    controller.borrow_mut().supply = driver.supply();
     let mut now = 0;
     let mut open: Option<Open> = None;
     // A write failed since the last flush.
     let mut lost = false;
-    for _ in 0..1000 {
+    for _ in 0..2000 {
         let ready = driver.card();
         if ready.is_some() && (open.is_none() || dice.rarely(10)) {
             let flush = dice.rarely(6);
@@ -608,6 +685,12 @@ fn life(seed: u64, memory: &mut Memory, seen: &mut Seen) -> Result<(), Failure> 
             };
             let answer = driver.submit(now, job);
             let answer = answer.map_err(|_| Failure("a fault while submitting", at))?;
+            let mut machine = controller.borrow_mut();
+            let supply = driver.supply();
+            let cut = machine.supply == Supply::Off && supply != Supply::Off;
+            ensure(!cut, "a cut that no caller sees", at)?;
+            switch(&mut machine, supply).map_err(|what| Failure(what, at))?;
+            drop(machine);
             match answer {
                 Submitted::Accepted(ticket) => {
                     let right = open.is_none() && (flush || !outside && !bad);
@@ -638,6 +721,9 @@ fn life(seed: u64, memory: &mut Memory, seen: &mut Seen) -> Result<(), Failure> 
         let heard = driver.poll(now);
         let heard = heard.map_err(|_| Failure("a fault", at))?;
         let mut machine = controller.borrow_mut();
+        switch(&mut machine, driver.supply()).map_err(|what| Failure(what, at))?;
+        let high = machine.supply == Supply::High && slot == Slot::Switched;
+        seen.fell += usize::from(high && machine.modes != 0 && driver.card().is_some());
         hears(heard, now, &mut open, &mut lost, &machine, seen)
             .map_err(|what| Failure(what, at))?;
         let late = matches!((&open, driver.wake()), (Some(open), wake)
@@ -650,6 +736,20 @@ fn life(seed: u64, memory: &mut Memory, seen: &mut Seen) -> Result<(), Failure> 
         }
     }
     seen.transfers += controller.borrow().transfers;
+    seen.lowered += controller.borrow().lowered;
+    Ok(())
+}
+
+/// The caller gives the slot what the driver says.
+fn switch(machine: &mut Controller, supply: Supply) -> Result<(), &'static str> {
+    if machine.supply == Supply::Low && supply == Supply::High {
+        return Err("signals went back to 3.3 volts without a cut");
+    }
+    let able = machine.slot == Slot::Switched && machine.modes & 2 != 0;
+    if !able && supply != Supply::High {
+        return Err("a slot has to do what it or the controller cannot");
+    }
+    machine.supply = supply;
     Ok(())
 }
 
@@ -795,7 +895,14 @@ fn judges(memory: &mut Memory) -> Result<(), Failure> {
         ),
     ];
     for (i, (says, version, rings, bits, refusal)) in cases.into_iter().enumerate() {
-        let answer = Driver::new(memory, Says(says, version, rings), &PLAIN, bits, LIMITS[3]);
+        let answer = Driver::new(
+            memory,
+            Says(says, version, rings),
+            &PLAIN,
+            bits,
+            LIMITS[3],
+            Slot::Fixed,
+        );
         let found = match answer {
             Ok(_) => None,
             Err(Refused::Judged(refusal)) => Some(refusal),
@@ -811,7 +918,7 @@ pub(crate) fn check() -> Result<(), Failure> {
     let mut memory = [0; ROOM];
     judges(&mut memory)?;
     let mut seen = Seen::default();
-    for seed in 0..500 {
+    for seed in 0..700 {
         life(seed, &mut memory, &mut seen)?;
     }
     let enough = seen.good >= 1000
@@ -819,6 +926,8 @@ pub(crate) fn check() -> Result<(), Failure> {
         && seen.refused >= 400
         && seen.back >= 400
         && seen.transfers >= 1000
+        && seen.lowered >= 60
+        && seen.fell >= 60
         && seen.to_end >= 20;
     ensure(enough, "too little happened", seen.good)?;
     // A table of 128 entries with 3 words each, and 128 buffers to clean and to refresh.

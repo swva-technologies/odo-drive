@@ -33,8 +33,20 @@ def told : List (News Job) → List Nat
   | [.returned t] => [6, t, 0]
   | _ => [99, 0, 0]
 
+/-- The number of a level. -/
+def levelNumber : Level → Nat
+  | .high => 0
+  | .asking => 1
+  | .low => 2
+
+/-- The number of what the slot has to give. -/
+def supplyNumber : Supply → Nat
+  | .off => 0
+  | .high => 1
+  | .low => 2
+
 /-- What comes of a call. -/
-def outcome : Answer → List Nat
+def outcome (c : Config) : Answer → List Nat
   | (s, actions, news) =>
     let written := match s.written with
       | .nothing => 0
@@ -47,8 +59,8 @@ def outcome : Answer → List Nat
       | some .flush => [3, 0, 0, 0]
     let list := actions.flatMap Actions.encode
     [s.phase.number, s.now, s.due, s.wake, s.rest, s.next, s.seen, s.identity, s.number, s.address, s.csdLow,
-      s.csdHigh, written, s.fetched, if s.quick then 1 else 0] ++ loan ++ told news ++
-      [capacityOf s, list.length] ++ list
+      s.csdHigh, written, s.fetched, if s.quick then 1 else 0, s.speed, levelNumber s.level, s.strikes] ++ loan ++ told news ++
+      [capacityOf s, supplyNumber (supplyOf c s), list.length] ++ list
 
 /-- What the judge is given: mostly something good. -/
 def given : Dice Sparse := do
@@ -59,7 +71,7 @@ def given : Dice Sparse := do
   let mut m : Sparse :=
     [(8, ranges), (9, ← oneOf [0, 0, 64, 4]), (10, ← oneOf [0, 0, 64, 128]), (11, bits), (14, ← oneOf [0, 1000, 5000000]),
       (17, writes), (48, 0x012900b2 + 2 ^ 28 * (← below 2) + (← below 256) * 2 ^ 8), (49, ← oneOf [2, 2, 3, 5, 0x9902]),
-      (50, ← oneOf [0, 0, 200, 100, 800]),
+      (50, ← oneOf [0, 0, 200, 100, 800]), (52, ← oneOf [2, 2, 7, 0, 0x8000077]), (53, ← oneOf [1, 1, 1, 0, 2]),
       (64, high + 0x10000), (65, ← oneOf [1536, 1536, 64, 256, 3072])]
   if bits ≠ 32 then m := m ++ [(48, 0x112900b2 + (1 + (← below 255)) * 2 ^ 8)]
   for i in List.range (min ranges 15) do
@@ -86,14 +98,21 @@ def good (s : State) (register : Nat) : Dice Nat := do
   else if register = status then return 0x23
   else if register = response then match s.phase with
     | .probed => return 0x1aa
-    | .powered => if ← rarely 3 then return 0x00ff8000 else return 0xc0ff8000
+    | .powered => oneOf [0x00ff8000, 0xc0ff8000, 0xc1ff8000, 0xc1ff8000]
     | .judged => if ← rarely 3 then return 0xe00 else return 0x900
     | _ => oneOf [0x1b534d45, 0x1b534d45, 0x03534453]
   else if register = response1 then
     if s.phase = .sized then return (← below (2 ^ 22)) * 2 ^ 8 + 0x5b else oneOf [0x30303030, 0x30303030, 0x12345678]
   else if register = response3 then return if s.phase = .capacity then 0x400e00 else 0x900
-  else if register = dataPort then return 1
-  else if register = present then return if ← rarely 3 then 0 else 0x1f0000
+  -- The speed that the card is at, or that it stays at a lower one.
+  else if register = dataPort then return if ← rarely 5 then 1 else s.speed
+  else if register = present then match s.phase with
+    | .dropping => return if ← rarely 20 then 0x100000 else 0x0f0000
+    | .rising => return if ← rarely 20 then 0xe00000 else 0xf00000
+    | _ => return if ← rarely 3 then 0 else 0x1f0000
+  else if register = hostControl2 then match s.phase with
+    | .tuned => oneOf [0x4b, 0x4b, 0xcb, 0x8b, 0x8b]
+    | _ => return if ← rarely 20 then 0 else 8
   else return 0
 
 /-- Buffers for so many bytes: from one range, one after the other. -/
@@ -143,7 +162,7 @@ def next (c : Config) (s : State) (asked : Option Nat) (odd : Nat) : Dice Number
   let now := if s.wake < s.due then max s.now s.wake else s.now + soon
   let now ← if ← rarely (8 * odd) then oneOf [s.due, s.now + 10000000, 0, never] else pure now
   if ← rarely odd then
-    let r ← oneOf [status, response, response1, response3, softwareReset, clockControl, dataPort, present, 0x44]
+    let r ← oneOf [status, response, response1, response3, softwareReset, clockControl, dataPort, present, hostControl2, 0x44]
     let v ← match ← below 4 with
       | 0 => oneOf [0x8000, 0x8001, 0xffffffff, 0, 1, 2, 0x20]
       | 1 => half
@@ -176,7 +195,8 @@ def life (calls : Nat) : Dice (List Nat) := do
     let odd ← oneOf [15, 60, 1000, 1000]
     let mut s := start
     let mut asked := none
-    let mut all := 1 :: m.numbers ++ [0, if c.wide then 1 else 0, c.entries, c.clock, if c.fast then 1 else 0, calls]
+    let mut all := 1 :: m.numbers ++ [0, if c.wide then 1 else 0, c.entries, c.clock, if c.fast then 1 else 0,
+      if c.low then 1 else 0, calls]
     for _ in List.range calls do
       let n ← next c s asked odd
       let some x := n.call | continue
@@ -187,15 +207,16 @@ def life (calls : Nat) : Dice (List Nat) := do
         | _ => none
       let given := [n.what, n.a, n.b, n.count, n.now, (n.buffers.take most).length] ++
         (n.buffers.take most).flatMap fun b => [b.start, b.length]
-      all := all ++ given.map (· % 2 ^ 64) ++ outcome answer
+      all := all ++ given.map (· % 2 ^ 64) ++ outcome c answer
     return all
 
 /-- Any memory that is not quite nonsense, and a call. -/
 def anything : Dice (List Nat) := do
   let mut m : Sparse := [(8, 1), (11, 32), (13, 128), (14, 1000), (15, 200), (64, 0x10000), (65, 1024), (66, 0x100000),
-    (67, 0x100000), (18, ← if ← rarely 2 then below 45 else oneOf [15, 16, 17, 18, 43]), (19, 5), (20, 1000), (21, 100),
+    (67, 0x100000), (18, ← if ← rarely 2 then below 47 else oneOf [15, 16, 17, 18, 43]), (19, 5), (20, 1000), (21, 100),
     (23, ← below 3), (28, ← oneOf [← half, 0]), (29, ← oneOf [0x400e00, 0x400e00, 0x100]), (30, ← below 4), (31, ← below 20),
     (32, ← below 3), (33, ← below 5), (34, ← oneOf [← below 100, 1023, 1022]), (35, ← oneOf [← below 20, 1, 2]), (36, 0),
+    (37, ← below 5), (38, ← below 4), (39, ← below 5), (47, ← below 3),
     (384, 0x100000), (385, 512), (386, 0x100200), (387, 512)]
   for _ in List.range (← below 4) do
     let at_ ← match ← below 4 with
@@ -210,10 +231,10 @@ def anything : Dice (List Nat) := do
     -- `blocksIn` counts the lent buffers one by one.
     m := m ++ [(at_, if at_ = 36 then v % 200 else v)]
   let what ← if ← rarely 20 then full else below 5
-  let a ← if what = 1 then oneOf [status, response, response1, response3, softwareReset, clockControl, dataPort, present]
+  let a ← if what = 1 then oneOf [status, response, response1, response3, softwareReset, clockControl, dataPort, present, hostControl2]
     else below 1000
   let b ← if what = 1 then
-      if ← rarely 2 then oneOf [0, 1, 2, 0x1aa, 0x900, 0x23, 0x8000, 0xffffffff, 2 ^ 32 + 2, 0x900 + 2 ^ (12 + (← below 20)), 0x80000900,
+      if ← rarely 2 then oneOf [0, 1, 2, 0x1aa, 0x900, 0x23, 0x8000, 0xc1ff8000, 0x40, 0x80, 8, 0xffffffff, 2 ^ 32 + 2, 0x900 + 2 ^ (12 + (← below 20)), 0x80000900, 0xf00000,
         0x80000900] else full
     else oneOf [1, 2, 2, 2]
   let count ← oneOf [1, 2, 2, 2, 0]
@@ -223,13 +244,13 @@ def anything : Dice (List Nat) := do
   let answer := stepped (words all) (.ofNat what) (.ofNat a) (.ofNat b) (.ofNat count) (.ofNat now)
   return 2 :: m.numbers ++ numbers ++ blocksIn (words all) :: match answer with
     | none => [0]
-    | some (_, x) => 1 :: outcome x
+    | some (_, x) => 1 :: outcome (configOf (words all)) x
 
 /-- Prints them. -/
 def main : IO Unit := do
   let all : Dice (List (List Nat)) := do
     let short ← (List.range 200).mapM fun _ => life 0
-    let long ← (List.range 40).mapM fun _ => life 250
+    let long ← (List.range 50).mapM fun _ => life 250
     return short ++ long ++ (← (List.range 1200).mapM fun _ => anything)
   for line in (all.run 2026).1 do
     IO.println (" ".intercalate (line.map toString))

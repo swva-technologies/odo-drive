@@ -5,7 +5,7 @@ use odo_drive_core::{carry_out, Answer, Buffer, Fault, Machine};
 
 use crate::board::Board;
 use crate::cores::{self, Call, Memory};
-use crate::registers::{CAPABILITIES, VERSION};
+use crate::registers::{CAPABILITIES, MODES, VERSION};
 
 /// The most buffers that a request can have: `OdoDrive.Sdhci.most`. A small memory for descriptors allows
 /// fewer, one for each 12 bytes of it, or 8 if addresses have 32 bits.
@@ -35,10 +35,13 @@ mod word {
     pub(super) const TICKET: usize = 42;
     pub(super) const BYTES: usize = 43;
     pub(super) const BLOCKS: usize = 45;
+    pub(super) const SUPPLY: usize = 46;
     pub(super) const SAYS: usize = 48;
     pub(super) const VERSION: usize = 49;
     pub(super) const CLOCK: usize = 50;
     pub(super) const REFUSAL: usize = 51;
+    pub(super) const MODES: usize = 52;
+    pub(super) const SWITCHED: usize = 53;
     /// The memory for descriptors: a start and a length.
     pub(super) const RINGS: Range<usize> = 64..66;
     /// The same of each range of memory for buffers.
@@ -115,6 +118,28 @@ pub struct Card {
     pub blocks: u64,
 }
 
+/// What the slot can do beside giving a card 3.3 volts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slot {
+    /// Nothing. A card runs with signals at 3.3 volts, at up to 50 MHz.
+    Fixed,
+    /// Its power can be cut, and its signals can change to 1.8 volts and back. Either the caller does so as
+    /// [`Driver::supply`] says, or the controller does it by its own registers. If the controller has the mode
+    /// SDR104, a card that can will run at up to 208 MHz.
+    Switched,
+}
+
+/// What the slot has to give the card: `OdoDrive.Sdhci.Supply`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Supply {
+    /// No power, and signals at 3.3 volts.
+    Off,
+    /// Power, and signals at 3.3 volts.
+    High,
+    /// Power, and signals at 1.8 volts.
+    Low,
+}
+
 /// Why a controller or its memory cannot be served: `OdoDrive.Sdhci.Refusal`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
@@ -157,13 +182,15 @@ impl<'a, M: Machine> Driver<'a, M> {
     /// controller before the first [`Driver::poll`], which the caller owes at once.
     ///
     /// `address_bits` is how many bits the device's addresses have on this machine: 32 to 64. No request
-    /// takes longer than `limit` microseconds.
+    /// takes longer than `limit` microseconds. With [`Slot::Switched`] the caller owes duty C11 of
+    /// `docs/CALLER.md`, from before this call on.
     pub fn new(
         memory: &'a mut Memory,
         mut machine: M,
         board: &Board,
         address_bits: u64,
         limit: u64,
+        slot: Slot,
     ) -> Result<Self, Refused> {
         memory.fill(0);
         let lines = machine.lines();
@@ -177,6 +204,8 @@ impl<'a, M: Machine> Driver<'a, M> {
         memory[word::WRITES] = board.writes.len() as u64;
         memory[word::CLOCK] = board.clock;
         memory[word::SAYS] = machine.read(CAPABILITIES).map_err(Refused::Fault)?.into();
+        memory[word::MODES] = machine.read(MODES).map_err(Refused::Fault)?.into();
+        memory[word::SWITCHED] = (slot == Slot::Switched).into();
         memory[word::VERSION] = machine.read(VERSION).map_err(Refused::Fault)?.into();
         put(&mut memory[word::RINGS], [machine.rings()]);
         put(
@@ -266,6 +295,19 @@ impl<'a, M: Machine> Driver<'a, M> {
         let blocks = self.memory[word::BLOCKS];
         let number = self.memory[word::NUMBER];
         (blocks != 0 && self.fault.is_none()).then_some(Card { number, blocks })
+    }
+
+    /// What the slot has to give the card from now on. The caller looks after each call of [`Driver::poll`] and
+    /// [`Driver::submit`], and switches before the next one. For a [`Slot::Fixed`] it is always [`Supply::High`]. After a fault it
+    /// changes no more.
+    #[must_use]
+    pub fn supply(&mut self) -> Supply {
+        cores::supply(self.memory);
+        match self.memory[word::SUPPLY] {
+            0 => Supply::Off,
+            2 => Supply::Low,
+            _ => Supply::High,
+        }
     }
 
     /// Takes a step for each thing that the core asks for, until it asks for nothing more. `note` sees the

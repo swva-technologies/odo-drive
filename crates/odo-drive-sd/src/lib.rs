@@ -5,7 +5,9 @@
 //!
 //! * calls [`Driver::poll`] at each interrupt and at the time that [`Driver::wake`] names;
 //! * hands over one request at a time with [`Driver::submit`], and leaves its buffers alone until
-//!   [`Heard::returned`] names it.
+//!   [`Heard::returned`] names it;
+//! * after each call gives the slot what [`Driver::supply`] says, if it can: then a card may run with signals at
+//!   1.8 volts, at up to 208 MHz. See [`Slot`].
 //!
 //! Each call returns soon: nothing here waits. What the driver does is decided by the core of
 //! `OdoDrive.Sdhci.Driver.Impl`, which is proved to keep `OdoDrive.Driver.Promise` and
@@ -26,6 +28,7 @@ mod registers;
 pub use board::{bcm2712, Board, PLAIN};
 pub use cores::{Memory, ROOM};
 pub use driver::{
-    Card, Driver, Failed, Heard, Job, Refusal, Refused, Submitted, Ticket, MOST_BUFFERS,
+    Card, Driver, Failed, Heard, Job, Refusal, Refused, Slot, Submitted, Supply, Ticket,
+    MOST_BUFFERS,
 };
 pub use registers::{Sdhci, LENGTH};
