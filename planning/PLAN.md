@@ -209,7 +209,7 @@ No offloads. Another Ethernet controller would keep the small interface to the c
 |---|---|---|
 | Take a buffer for a frame that comes in | 202 | 235 |
 | From the interrupt until that frame is handed over | 557 | 420 |
-| Take a frame to send | 224 | 275 |
+| Take a frame to send | 239 | 281 |
 | From the interrupt until it is over | 703 | 487 |
 
 | The whole driver, for a frame that comes in | Instructions | The bare accesses, with their addresses checked |

@@ -51,6 +51,7 @@ All in the module `OdoDrive.Sdhci.Driver.Theorems.Promises`, unless another is n
 | `OdoDrive.Gem.driver_keeps` | the same | all of `Driver.Promise`, as for the SD card. Waiting for a frame has no limit, sending one has |
 | `OdoDrive.Gem.port_keeps` | the same | all of `Gem.Port.Promise`: only buffers and frames of the right size are taken, each length that is reported is the one of an accepted frame, and while a frame is sent the driver asks to be called no later than at the end of its time |
 | `OdoDrive.Gem.questions_end` | `OdoDrive.Gem.Driver.Theorems.Ends` | a call asks the controller at most 1,047 questions |
+| `OdoDrive.Gem.units_whole`, with `judge_lined` in `OdoDrive.Gem.Judge.Theorems` | `OdoDrive.Gem.Driver.Theorems.Kept` | what is cleaned before a frame is sent has whole lines of the cache, holds the frame and stays in its share |
 | `OdoDrive.Ethernet.accept_keeps` | `OdoDrive.Ethernet.Frame.Theorems` | a frame counts only if it is whole, has a header and is no longer than its buffer |
 | `OdoDrive.Gem.judge_keeps` | `OdoDrive.Gem.Judge.Theorems` | only a controller and memory that the driver can serve are accepted |
 | `OdoDrive.Core.Gem.stepper_keeps`, `judger_keeps` | `OdoDrive.Gem.Driver.Refinement.Keeps`, `OdoDrive.Gem.Judge.Refinement` | the linked code answers what the specifications say, on any content of its memory, with bounded work |
@@ -98,7 +99,7 @@ that runs each time has 100 of them.
 addresses. The cable was taken out and put back. The controller was stopped 50 times while frames came in, and no buffer changed
 later.
 
-Beside that, 13,380 answers of the specifications were compared with the linked code, and the whole driver met 200 controllers
+Beside that, 10,180 answers of the specifications were compared with the linked code, and the whole driver met 200 controllers
 with random queues, sizes and faults: some lied, forgot to send, stood still or lost their link. Every address was followed as a
 controller does it, and compared with what was lent.
 

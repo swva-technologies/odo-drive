@@ -235,6 +235,59 @@ theorem quiet_heard (r v k m : Nat) : .finished k (some m) ∉ (heard c s r v).2
     refine ite (ite (h0 rfl) ?_) (h0 rfl)
     simp
 
+/-- **What is cleaned before a frame is sent** is made of whole lines of the cache, holds the frame, and stays in the
+share of its buffer. -/
+theorem units_whole (v : c.Valid) (lined : ∀ n, c.memory.buffers = .lines n → 256 % n = 0) {k : Nat} {b : Span}
+    (h1 : (c.share k).start ≤ b.start) (h2 : b.start + b.length ≤ (c.share k).start + (c.share k).length) :
+    let u := units (unitOf c.memory.buffers) b
+    c.memory.buffers.Whole u ∧ (u.start ≤ b.start ∧ b.start + b.length ≤ u.start + u.length) ∧
+      (c.share k).start ≤ u.start ∧ u.start + u.length ≤ (c.share k).start + (c.share k).length := by
+  have sm := Config.Valid.sizes v
+  obtain ⟨data, hd, -, -, -, -, lb⟩ := v.shares
+  have hc : c.data = data.start := by unfold Config.data; rw [hd]
+  -- Units go into the start of a share and into its size, and lines go into units.
+  have into : ∀ n U : Nat, 0 < U → U % n = 0 → ∀ a, a / U * U % n = 0 := fun n U _ h a => by rw [Nat.mul_mod, h]; simp
+  have key : ∃ U, unitOf c.memory.buffers = U ∧ (U = 64 ∨ U = 128 ∨ U = 256) ∧ c.data % U = 0 ∧ c.buffer % U = 0 ∧
+      ∀ n, c.memory.buffers = .lines n → 4 ≤ n ∧ U % n = 0 := by
+    have hw := v.memory.whole.2 data (by rw [hd]; simp)
+    have d64 := sm.data.1
+    have b64 := sm.buffer.1
+    cases hs : c.memory.buffers with
+    | same => exact ⟨64, rfl, by simp, d64, b64, by simp⟩
+    | lines n =>
+      rw [hs] at hw
+      obtain ⟨n4, ds, -⟩ := hw
+      have bn := lb n hs
+      have ln := lined n hs
+      rw [← hc] at ds
+      by_cases e : n = 128
+      · subst e; exact ⟨128, rfl, by simp, ds, bn, by simp⟩
+      by_cases e' : n = 256
+      · subst e'; exact ⟨256, rfl, by simp, ds, bn, by simp⟩
+      refine ⟨64, by unfold unitOf; simp [e, e'], by simp, d64, b64, ?_⟩
+      intro n' hn'
+      cases hn'
+      refine ⟨n4, ?_⟩
+      have le : n ≤ 256 := Nat.le_of_dvd (by decide) (Nat.dvd_of_mod_eq_zero ln)
+      have : ∀ i : Fin 257, 256 % i.val = 0 → i.val ≠ 128 → i.val ≠ 256 → 64 % i.val = 0 := by
+        set_option maxRecDepth 4000 in decide
+      exact this ⟨n, by omega⟩ ln e e'
+  obtain ⟨U, hU, some, dU, bU, whole⟩ := key
+  have sU : (c.data + c.buffer * k) % U = 0 := by rw [Nat.add_mod, Nat.mul_mod, dU, bU]; simp
+  rw [hU]
+  simp only [Config.share] at h1 h2 ⊢
+  refine ⟨?_, ?_⟩
+  · cases hs : c.memory.buffers with
+    | same => trivial
+    | lines n =>
+      obtain ⟨n4, un⟩ := whole n hs
+      exact ⟨n4, into n U (by omega) un _, into n U (by omega) un _⟩
+  · unfold units
+    dsimp only
+    generalize c.data + c.buffer * k = a at *
+    generalize c.buffer = z at *
+    rcases some with e | e | e <;> subst e <;> omega
+
 /-- **And those of `Port.Promise`.** -/
 theorem port_keeps : port.Promise where
   sizes c h job k v p := by

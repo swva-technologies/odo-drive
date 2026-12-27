@@ -37,6 +37,28 @@ theorem queuesOf_says {says : Nat} (h : queuesOf says ≠ 0) : (1 ≤ queuesOf s
       rw [b q h1 h2]
       rcases all q h1 h2 with e | e | e | e | e | e | e | e | e | e | e | e | e | e | e <;> subst e <;> simp <;> decide
 
+/-- A line of the cache that needs care for the buffers divides 256 bytes, if the judge accepts it. -/
+theorem judge_lined {w : Wishes} {m : Memory} {registers : Nat → Nat} {c : Config} (h : judge w m registers = .ok c) :
+    ∀ n, c.memory.buffers = .lines n → 256 % n = 0 := by
+  unfold judge at h
+  dsimp only at h
+  obtain ⟨-, h⟩ := pass h
+  obtain ⟨-, h⟩ := pass h
+  obtain ⟨-, h⟩ := pass h
+  obtain ⟨-, h⟩ := pass h
+  split at h
+  rotate_left
+  · cases h
+  obtain ⟨h5, h⟩ := pass h
+  obtain ⟨-, h⟩ := pass h
+  cases h
+  intro n hn
+  have s := (Decidable.not_not.mp h5).1
+  have l := s.2.2.2.2.2
+  have hn : m.buffers = .lines n := hn
+  rw [hn] at l
+  exact l.2.1
+
 /-- **What is accepted can be served, and is what the controller said.** -/
 theorem judge_keeps : Judge.Promise Config.Valid Config.memory Config.Agrees judge := by
   have all : ∀ w m registers c, judge w m registers = .ok c → (c.Valid ∧ c.memory = m) ∧ c.Agrees registers := by

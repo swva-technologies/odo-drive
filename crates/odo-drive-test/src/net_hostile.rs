@@ -144,7 +144,7 @@ impl Controller {
         let shares = dice.one_of([3, 8, SHARES as u64]);
         let lines = Lines {
             rings: if wide { dice.one_of([0, 16]) } else { 0 },
-            buffers: dice.one_of([0, 64]),
+            buffers: dice.one_of([0, 64, 128, 256]),
         };
         let size = if wide { 16 } else { 8 };
         let count = u64::from(settings.receives + settings.sends) + 2 + ahead as u64;
@@ -601,7 +601,11 @@ impl Machine for Watched<'_> {
         Ok(())
     }
     fn clean(&mut self, buffer: Buffer) -> Result<(), Fault> {
-        self.0.borrow_mut().cleaned = Some(buffer);
+        let c = &mut *self.0.borrow_mut();
+        let line = c.lines.buffers.max(1);
+        let whole = buffer.address.is_multiple_of(line) && buffer.length.is_multiple_of(line);
+        c.check(whole, "a part of a cache line was cleaned");
+        c.cleaned = Some(buffer);
         Ok(())
     }
     fn refresh(&mut self, buffer: Buffer) -> Result<(), Fault> {

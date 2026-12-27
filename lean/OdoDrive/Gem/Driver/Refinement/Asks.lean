@@ -133,8 +133,8 @@ theorem sends_ends (h : Is w m s 96 [] n) (k : Known w) (ph : ¬ (s.phase ≠ Od
         (!lent m ((start - m.words 28) / m.words 25) && decide (m.words 46 < m.words 24))))))) = true then
     kick (store (care (rest ((lend m (256 + round (m.words 45 + m.words 46) (m.words 24)) ((start - m.words 28) / m.words 25) length
       (later (now m) (m.words 27))).set 46 (m.words 46 + 1) (by decide))
-      (if m.words 33 ≤ later (now m) 1000 then m.words 33 else later (now m) 1000)) 96 6 (start / 64 * 64)
-      ((start % 64 + length + 63) / 64 * 64) (by decide)) 99 (place m (m.words 23 + round (m.words 45 + m.words 46) (m.words 24)))
+      (if m.words 33 ≤ later (now m) 1000 then m.words 33 else later (now m) 1000)) 96 6 (start / unit m * unit m)
+      ((start % unit m + length + (unit m - 1)) / unit m * unit m) (by decide)) 99 (place m (m.words 23 + round (m.words 45 + m.words 46) (m.words 24)))
       (low start) (32768 + length + if round (m.words 45 + m.words 46) (m.words 24) + 1 = m.words 24 then 1073741824 else 0) (high start) 1
       (by decide)) 0x21c
     else refuse m) _
@@ -193,14 +193,23 @@ theorem sends_ends (h : Is w m s 96 [] n) (k : Known w) (ph : ¬ (s.phase ≠ Od
   have re : (if m.words 33 ≤ later (now m) 1000 then m.words 33 else later (now m) 1000).toNat = min s.rest (OdoDrive.Gem.later s.now 1000) :=
     min_toNat h.g_rest (later_now h 1000)
   have := start.toNat_lt
-  have u1 : (start / 64 * 64).toNat = (OdoDrive.Gem.units ⟨start.toNat, length.toNat⟩).start := by
+  have cu := h.c_unit
+  have some := OdoDrive.Gem.unitOf_some (configOf w).memory.buffers
+  generalize unit m = u at cu ⊢
+  generalize OdoDrive.Gem.unitOf (configOf w).memory.buffers = U at cu some ⊢
+  have e : u = 64 ∨ u = 128 ∨ u = 256 := by
+    simp only [UInt64.toNat_inj.symm, UInt64.reduceToNat]; omega
+  have u1 : (start / u * u).toNat = (OdoDrive.Gem.units U ⟨start.toNat, length.toNat⟩).start := by
     unfold OdoDrive.Gem.units
-    simp only [UInt64.toNat_mul, UInt64.toNat_div, UInt64.reduceToNat]; omega
-  have u2 : ((start % 64 + length + 63) / 64 * 64).toNat = (OdoDrive.Gem.units ⟨start.toNat, length.toNat⟩).length := by
+    subst cu
+    rcases e with e | e | e <;> subst e <;> simp only [UInt64.toNat_mul, UInt64.toNat_div, UInt64.reduceToNat] <;> omega
+  have u2 : ((start % u + length + (u - 1)) / u * u).toNat = (OdoDrive.Gem.units U ⟨start.toNat, length.toNat⟩).length := by
     unfold OdoDrive.Gem.units
-    simp only [UInt64.toNat_mul, UInt64.toNat_div, UInt64.toNat_add, UInt64.toNat_mod, UInt64.reduceToNat]; omega
+    subst cu
+    rcases e with e | e | e <;> subst e <;>
+      simp only [UInt64.toNat_mul, UInt64.toNat_div, UInt64.toNat_add, UInt64.toNat_mod, UInt64.reduceToNat, UInt64.reduceSub] <;> omega
   have g := (((((lend_is h (length := length) (by omega) ky (by omega) hk K1 rfl du).sending r1 (by omega)).rest re).clean (lit 96) (by decide) (hp := by decide)
-    (t := OdoDrive.Gem.units ⟨start.toNat, length.toNat⟩) u1 u2).store (lit 99) (by decide) (hp := by decide) pl (low_toNat start) a1
+    (t := OdoDrive.Gem.units U ⟨start.toNat, length.toNat⟩) u1 u2).store (lit 99) (by decide) (hp := by decide) pl (low_toNat start) a1
     (high_toNat start) (lit 1) ⟨⟨low_lt _, by split <;> omega, high_lt start.toNat_lt⟩, by decide⟩)
   exact kick_ends g rfl (lit 0x21c) (by decide)
 

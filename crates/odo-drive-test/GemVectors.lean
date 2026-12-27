@@ -72,7 +72,7 @@ def given : Dice Sparse := do
   let length := (receives + sends + 2 + 2 ^ ahead) % 2 ^ 20 * 16 + (← oneOf [0, 0, 5000])
   let fixes ← if ← rarely 20 then oneOf [5, 900] else below 5
   let mut m : Sparse :=
-    [(8, top + 0x100000), (9, length), (10, ← oneOf [0, 0, 0, 8]), (11, ← oneOf [0, 0, 64]), (12, bits), (19, ← oneOf [0, 1, 2 ^ 32 - 1]),
+    [(8, top + 0x100000), (9, length), (10, ← oneOf [0, 0, 0, 8]), (11, ← oneOf [0, 0, 0, 64, 64, 64, 128, 128, 256]), (12, bits), (19, ← oneOf [0, 1, 2 ^ 32 - 1]),
       (20, ← oneOf [1, 23, 31]), (21, ← oneOf [20, 100, 125, 200, 560]), (22, fixes), (23, receives), (24, sends), (25, buffer),
       (27, ← oneOf [1000, 50000, 1000000, 2 ^ 63]), (28, top + 0x8000000), (29, ← oneOf [buffer % 2 ^ 20, 0x10000, 0x100000, 0x2000000]),
       (64, queues + 2 ^ 23 + 2 ^ 24 * (← below 256)), (65, ← half), (66, 2 ^ 8 * (← below (ahead + 1)) + 2 ^ 12 * (← below (ahead + 1)))]

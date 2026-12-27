@@ -373,8 +373,14 @@ abbrev most : Nat := 2 ^ 55
 def State.lend (s : State) (key share length due : Nat) : State :=
   { (s.put key ⟨s.serial, share, length, due⟩).mark share (s.serial + 1) with serial := s.serial + 1 }
 
-/-- The whole units of 64 bytes around a range. No line of the cache is longer. -/
-def units (s : Span) : Span := ⟨s.start / 64 * 64, (s.start % 64 + s.length + 63) / 64 * 64⟩
+/-- The unit in which buffers are made visible to the device: a line of the cache if it has more than 64 bytes, and
+otherwise 64, which are whole lines too. A line divides 256 bytes, so there are no others. -/
+def unitOf (sharing : Sharing) : Nat := match sharing with
+  | .lines n => if n = 128 then 128 else if n = 256 then 256 else 64
+  | .same => 64
+
+/-- The whole units around a range. -/
+def units (unit : Nat) (s : Span) : Span := ⟨s.start / unit * unit, (s.start % unit + s.length + (unit - 1)) / unit * unit⟩
 
 /-- The caller wants something. -/
 def submit (c : Config) (s : State) (q : Job) : Answer :=
@@ -398,7 +404,7 @@ def submit (c : Config) (s : State) (q : Job) : Answer :=
         let i := round (s.send + s.sending) c.sends
         ({ s.lend (256 + i) k b.length (later s.now c.limit) with
             sending := s.sending + 1, rest := min s.rest (later s.now 1000) },
-          [.clean (units b),
+          [.clean (units (unitOf c.memory.buffers) b),
             .store (c.place (c.receives + i))
               (c.words (low b.start) (0x8000 + b.length + if i + 1 = c.sends then 2 ^ 30 else 0) (high b.start)) 1,
             .write control kicks],

@@ -360,6 +360,11 @@ def halted (m : M) (v : UInt64) : M :=
 
 /-! ## Requests -/
 
+/-- The unit in which buffers are made visible to the device. -/
+@[inline] def unit (m : M) : UInt64 :=
+  let line := m.get 11 (by decide)
+  if line = 128 then 128 else if line = 256 then 256 else 64
+
 /-- The request is refused. -/
 @[inline] def refuse (m : M) : M := quiet (tell m 2 0 0)
 
@@ -408,9 +413,10 @@ def sends (m : M) (start length : UInt64) : M :=
     let due := later (now m) (m.get 27 (by decide))
     let soon := later (now m) 1000
     let old := m.get 33 (by decide)
+    let unit := unit m
     let m := (lend m (256 + i) k length due).set 46 (count + 1) (by decide)
     let m := rest m (if old ≤ soon then old else soon)
-    let m := care m 96 6 (start / 64 * 64) ((start % 64 + length + 63) / 64 * 64) (by decide)
+    let m := care m 96 6 (start / unit * unit) ((start % unit + length + (unit - 1)) / unit * unit) (by decide)
     let m := store m 99 address (low start) (32768 + length + if i + 1 = size then 1073741824 else 0) (high start) 1 (by decide)
     kick m 0x21c
   else refuse m

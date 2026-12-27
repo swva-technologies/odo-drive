@@ -122,8 +122,14 @@ pub(crate) fn send(memory: &mut Memory, start: u64, length: u64) -> Option<()> {
     memory[33] = memory[33].min(memory[32].saturating_add(1000));
     let last = if i + 1 == size { 1 << 30 } else { 0 };
     let i = memory[23] + i;
+    // A line of the cache divides 256.
+    let unit = memory[11].max(64);
     let mut list = List::new(memory);
-    list.push(&[6, start & !63, (start % 64 + length).next_multiple_of(64)])?;
+    list.push(&[
+        6,
+        start & !(unit - 1),
+        ((start & (unit - 1)) + length + unit - 1) & !(unit - 1),
+    ])?;
     list.store(
         i,
         1,

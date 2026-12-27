@@ -483,6 +483,13 @@ theorem Is.lent (h : Is w m s e l n) {k : UInt64} {K : Nat} (hK : k.toNat = K) (
 
 /-! ### The configuration -/
 
+/-- The unit is one of three. -/
+theorem _root_.OdoDrive.Gem.unitOf_some (sharing : Sharing) :
+    OdoDrive.Gem.unitOf sharing = 64 ∨ OdoDrive.Gem.unitOf sharing = 128 ∨ OdoDrive.Gem.unitOf sharing = 256 := by
+  unfold OdoDrive.Gem.unitOf
+  repeat' split
+  all_goals simp
+
 /-- What the words of the configuration have to say. -/
 structure Known (w : Nat → UInt64) : Prop where
   /-- The rings have room behind their start. -/
@@ -534,6 +541,20 @@ theorem Is.c_sends : (m.words 24).toNat = (configOf w).sends := by rw [h.fixed 2
 theorem Is.c_buffer : (m.words 25).toNat = (configOf w).buffer := by rw [h.fixed 25 (by unfold Fixed; omega)]; rfl
 theorem Is.c_shares : (m.words 26).toNat = (configOf w).shares := by rw [h.fixed 26 (by unfold Fixed; omega)]; rfl
 theorem Is.c_limit : (m.words 27).toNat = (configOf w).limit := by rw [h.fixed 27 (by unfold Fixed; omega)]; rfl
+theorem Is.c_unit : (unit m).toNat = OdoDrive.Gem.unitOf (configOf w).memory.buffers := by
+  have e : (m.words 11).toNat = (w 11).toNat := by rw [h.fixed 11 (by unfold Fixed; omega)]
+  show _ = OdoDrive.Gem.unitOf (sharingOf (w 11).toNat)
+  rw [← e]
+  unfold unit OdoDrive.Gem.unitOf sharingOf
+  dsimp only
+  simp only [Mem.get_eq, UInt64.reduceToNat, eq_iff]
+  generalize (m.words 11).toNat = n
+  by_cases z : n = 0
+  · subst z; rfl
+  · rw [ite_eq_right z]; dsimp only
+    split
+    · rfl
+    · split <;> rfl
 theorem Is.c_data : (m.words 28).toNat = (configOf w).data := by rw [h.fixed 28 (by unfold Fixed; omega)]; rfl
 
 end config
