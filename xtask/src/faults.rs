@@ -110,8 +110,9 @@ const fn replaced(
     }
 }
 
-const PROMISES: &str = "lean/OdoDrive/Promises.lean";
-const WORDS: &str = "lean/OdoDrive/Words/Impl.lean";
+/// A file with proofs and one with a core that little is built from, so that few files have to be built again.
+const PROOFS: &str = "lean/OdoDrive/Usb/Report/Theorems.lean";
+const CORE: &str = "lean/OdoDrive/Usb/Configuration/Impl.lean";
 const WRITER: &str = "lean/OdoDriveTest/Writer/Impl.lean";
 const DRIVER: &str = "crates/odo-drive-sd/src/driver.rs";
 const USB_DRIVER: &str = "crates/odo-drive-usb/src/driver.rs";
@@ -124,30 +125,30 @@ const GEM: &str = "lean/OdoDrive/Hardware/Gem.lean";
 const FAULTS: &[Fault] = &[
     added(
         "a sorry",
-        PROMISES,
+        PROOFS,
         "\n/-- F. -/\ntheorem f : 1 = 2 := sorry\n",
         Gate::Build,
         "sorry",
     ),
     added(
         "an axiom",
-        PROMISES,
+        PROOFS,
         "\n/-- F. -/\naxiom f : 1 = 2\n",
         Gate::Audit,
         "f is an axiom",
     ),
     added(
         "native_decide",
-        PROMISES,
+        PROOFS,
         "\n/-- F. -/\ntheorem f : 2 ^ 9 = 512 := by native_decide\n",
         Gate::Audit,
         "OdoDrive rests on",
     ),
     Fault {
         name: "an import of Lean",
-        file: "lean/OdoDrive/Hardware/Bus.lean",
-        replaces: Some("\n/-!\n# What passes"),
-        text: "import Lean.Data.Json\n\n/-!\n# What passes",
+        file: PROOFS,
+        replaces: Some("\n/-!\n# The readers"),
+        text: "import Lean.Data.Json\n\n/-!\n# The readers",
         imported: None,
         gate: Gate::Audit,
         says: "is reachable from OdoDrive",
@@ -188,7 +189,7 @@ const FAULTS: &[Fault] = &[
     },
     added(
         "a definition without a docstring",
-        PROMISES,
+        PROOFS,
         "\ndef f := 1\n",
         Gate::Build,
         "missing doc string",
@@ -271,7 +272,7 @@ const FAULTS: &[Fault] = &[
     ),
     added(
         "a core that no theorem is about",
-        WORDS,
+        CORE,
         "\n/-- F. -/\n@[export odo_drive_f] def f (a : UInt64) : UInt64 := a\n",
         Gate::Audit,
         "no theorem in Kept is about it",
