@@ -29,6 +29,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     make_vectors(&here, "SdVectors", "sd.vectors")?;
     make_vectors(&here, "XhciVectors", "xhci.vectors")?;
     make_vectors(&here, "UsbVectors", "usb.vectors")?;
+    make_vectors(&here, "GemVectors", "gem.vectors")?;
     if std::env::var("CARGO_CFG_TARGET_OS")? == "none" {
         let board = std::env::var_os("CARGO_FEATURE_BOARD").is_some();
         let script = if board { "board.ld" } else { "image.ld" };

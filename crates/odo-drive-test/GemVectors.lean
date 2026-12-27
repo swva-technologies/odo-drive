@@ -15,7 +15,7 @@ Prints what the specification says, as numbers. The numbers are the same on ever
   take hundreds of calls to fill the rings.
 * A line that begins with 2 is any memory, given in the same way, with its call.
 
-What comes of a call is the driver's memory as far as it is numbers, the requests and the marks that are not as before,
+What comes of a call is 0 if there is no such call, or 1 and the driver's memory as far as it is numbers, the requests and the marks that are not as before,
 the time at which the driver wants to be called, the news, and the words of the list.
 -/
 
@@ -170,17 +170,19 @@ def life (calls : Nat) : Dice (List (List Nat)) := do
     let one := fun b : Bool => if b then 1 else 0
     let mut s := start
     let mut asked := none
-    let mut lines := #[1 :: m.numbers ++ [0, one c.wide, c.queues, c.ahead, one c.clears, c.bus, one c.hasPins, c.divider, c.shares, calls]]
+    let mut lines := #[1 :: m.numbers ++ [0, one c.wide, c.queues, c.ahead, one c.clears, c.bus, one c.hasPins, c.divider, c.shares, start.phase, calls]]
     for i in List.range calls do
       -- Most of the rings is filled in no time.
       if s.phase = filling ∧ 2 ≤ s.step ∧ s.step + 3 < c.entries then
         s := { s with step := ← oneOf [s.step + 1, c.receives - 1, c.receives + c.sends - 1, c.entries - 2] }
       let call := whole (← next c s asked odd)
-      let some x := callOf (words (Sparse.called [] call).all) | lines := lines.push [99]
-      let answer := step c s x
-      lines := lines.push (s.step :: call ++ outcome c s call answer)
-      s := if i % 8 = 0 then State.still answer.1 else answer.1
-      asked := answer.2.1.getLast?
+      match callOf (words (Sparse.called [] call).all) with
+      | none => lines := lines.push (s.step :: call ++ [0])
+      | some x =>
+        let answer := step c s x
+        lines := lines.push (s.step :: call ++ 1 :: outcome c s call answer)
+        s := if i % 8 = 0 then State.still answer.1 else answer.1
+        asked := answer.2.1.getLast?
     return lines.toList
 
 /-- Any memory that is not quite nonsense, and a call. -/
