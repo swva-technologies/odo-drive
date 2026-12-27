@@ -49,6 +49,26 @@ def tableLow (interrupter : Nat) : Nat := 0x2_0030 + 32 * interrupter
 /-- The address of an interrupter's table of segments, high half. -/
 def tableHigh (interrupter : Nat) : Nat := 0x2_0034 + 32 * interrupter
 
+/-! These say nothing about memory. The controller only compares the Event Ring Dequeue Pointer with where it writes, and a
+doorbell only tells it to look at a ring. -/
+
+/-- Port Status and Control of a port, from 1 on. -/
+def portStatus (port : Nat) : Nat := 0x1_0400 + 16 * (port - 1)
+/-- Interrupter Management of the first interrupter: bit 0 is a pending interrupt, bit 1 allows them. -/
+def management : Nat := 0x2_0020
+/-- Event Ring Dequeue Pointer, low half. Bit 3 says that the driver has seen the interrupt. -/
+def dequeueLow : Nat := 0x2_0038
+/-- Event Ring Dequeue Pointer, high half. -/
+def dequeueHigh : Nat := 0x2_003c
+/-- The doorbell of a slot. That of the command ring is number 0. -/
+def doorbell (slot : Nat) : Nat := 0x3_0000 + 4 * slot
+
+/-- The registers whose part in this is known. -/
+def Known (r : Nat) : Prop :=
+  r ∈ [usbCommand, usbStatus, commandLow, commandHigh, arrayLow, arrayHigh, configure, management, dequeueLow, dequeueHigh] ∨
+    (∃ i, i < 1024 ∧ (r = segments i ∨ r = tableLow i ∨ r = tableHigh i)) ∨
+    (∃ port, 1 ≤ port ∧ port ≤ 255 ∧ r = portStatus port) ∨ ∃ slot, slot ≤ 255 ∧ r = doorbell slot
+
 /-- A reset puts every register back to zero. -/
 def resets : Event → Bool
   | .write 0x1_0000 v => bit v 1
@@ -81,8 +101,10 @@ inductive Place where
   | scratchpads (at_ : Nat)
   /-- A scratchpad page. -/
   | page (at_ : Nat)
-  /-- The context of a device. -/
+  /-- A context that the array names for a device. -/
   | device (at_ : Nat)
+  /-- The same context, from the command on that gave its slot to a device. -/
+  | context (slot at_ : Nat)
   /-- The input context of a command, and the device it is for, by its slot. -/
   | input (slot at_ : Nat)
   /-- An interrupter's table of segments. -/
@@ -133,7 +155,7 @@ def Names (t : Trace) (interrupter : Nat) : Prop :=
   ∃ r v before, t = .write r v :: before ∧
     (r = segments interrupter ∨ r = tableLow interrupter ∨ r = tableHigh interrupter)
 
-/-- What an xHCI controller follows. `hardware` adds when it is done.
+/-- What an xHCI controller follows. `hardware` adds when it is done, when it has left and what it may be using.
 
 It begins when it runs, but some do not wait for that with a table of segments. The controller in a DWC3 reads it as soon as the
 low half of its address is written, with the high half that is there. Others do so with the high half. So any
@@ -142,8 +164,10 @@ def walk : Hardware where
   Place := Place
   Begins t p := match p with
     | .array a => Runs t ∧ Aims t arrayLow arrayHigh 6 a
+    -- It takes the address of the command ring when that is written or when it starts, and goes on by itself from there.
     | .command a cycle => Runs t ∧ Aims t commandLow commandHigh 6 a ∧
-        ∃ v, Register t commandLow v ∧ bit v 0 = cycle
+        (∃ v, Register t commandLow v ∧ bit v 0 = cycle) ∧
+        ∃ r v before, t = .write r v :: before ∧ (r = usbCommand ∨ r = commandLow ∨ r = commandHigh)
     | .table i a => (Runs t ∨ Names t i) ∧ i < interrupters ∧ (∃ n, Register t (segments i) n ∧ bits n 0 16 ≠ 0) ∧
         Aims t (tableLow i) (tableHigh i) 6 a
     | _ => False
@@ -151,7 +175,7 @@ def walk : Hardware where
     -- The first entry of the array is for the scratchpads, the others for devices.
     | .array a, .scratchpads b => Scratch t 0 ∧ Points t a 6 b
     | .array a, .device b => ∃ n slot, Register t configure n ∧ 1 ≤ slot ∧ slot ≤ bits n 0 8 ∧
-        Points t (a + 8 * slot) 6 b ∧ b ≠ 0
+        Points t (a + 8 * slot) 6 b
     | .scratchpads a, .page b => ∃ n, Scratch t n ∧ Points t (a + 8 * n) 12 b
     | .table i a, .events b count => ∃ n k size, Register t (segments i) n ∧ k < bits n 0 16 ∧
         Points t (a + 16 * k) 6 b ∧ t.Word (a + 16 * k + 8) size ∧ count = bits size 0 16
@@ -159,6 +183,10 @@ def walk : Hardware where
     -- Address Device, Configure Endpoint and Evaluate Context have an input context.
     | .command a c, .input slot b => ∃ last, Ready t a c last ∧ kind last ∈ [11, 12, 13] ∧
         Points t a 4 b ∧ slot = bits last 24 8
+    -- They also give the context of the device to the controller. The array is one that it had while it ran.
+    | .command a c, .context slot b => ∃ last first before, Ready t a c last ∧ kind last ∈ [11, 12, 13] ∧
+        slot = bits last 24 8 ∧ before <:+ t ∧ Runs before ∧ Aims before arrayLow arrayHigh 6 first ∧
+        Points t (first + 8 * slot) 6 b
     -- Set TR Dequeue Pointer names a place in an endpoint's ring.
     | .command a c, .transfer slot b c' => ∃ last low, Ready t a c last ∧ kind last = 16 ∧
         Points t a 4 b ∧ t.Word a low ∧ c' = bit low 0 ∧ slot = bits last 24 8
@@ -172,7 +200,7 @@ def walk : Hardware where
     | .array a => ∃ n, Register t configure n ∧ s = ⟨a, 8 * (bits n 0 8 + 1)⟩
     | .scratchpads a => ∃ n, Scratch t n ∧ s = ⟨a + 8 * n, 8⟩
     | .page a => ∃ size, PageSize t size ∧ s = ⟨a, size⟩
-    | .device a => ∃ size, ContextSize t size ∧ s = ⟨a, 32 * size⟩
+    | .device a | .context _ a => ∃ size, ContextSize t size ∧ s = ⟨a, 32 * size⟩
     | .input _ a => ∃ size, ContextSize t size ∧ s = ⟨a, 33 * size⟩
     | .table i a => ∃ n, Register t (segments i) n ∧ s = ⟨a, 16 * bits n 0 16⟩
     | .events a count => s = ⟨a, 16 * count⟩
@@ -187,12 +215,83 @@ def walk : Hardware where
           -- A Setup Stage without its data in the entry, and a type not listed, may name any memory.
           (kind last = 2 ∧ ¬ bit last 6) ∨ kind last ∉ [0, 1, 2, 3, 4, 6, 8])
   Writes p := match p with
-    | .page _ | .device _ | .events _ _ => True
+    | .page _ | .device _ | .context _ _ | .events _ _ => True
     | _ => False
   Owner _ p s word := match p with
     | .command a _ | .transfer _ a _ => s = ⟨a, 16⟩ ∧ word = 3
     | _ => False
   Done _ _ _ := False
+  Leaves _ _ _ := False
+  Uses _ _ _ := False
+  Known := Known
+
+/-! ## When it has left a place -/
+
+/-- The controller goes from one entry of a ring to the next. -/
+def Step (t : Trace) : Place → Place → Prop
+  | .command a c, .command b c' => Next t a c b c'
+  | .transfer slot a c, .transfer slot' b c' => slot' = slot ∧ Next t a c b c'
+  | _, _ => False
+
+/-- It comes from one entry to another, in some steps or in none. -/
+inductive Reaches (t : Trace) : Place → Place → Prop where
+  /-- In none. -/
+  | same (p : Place) : Reaches t p p
+  /-- In one more. -/
+  | step {p q r : Place} : Step t p q → Reaches t q r → Reaches t p r
+
+/-- An entry may be one that comes after another. In a ring that leads back to itself every entry does. -/
+def Beyond (t : Trace) (p q : Place) : Prop := ∃ next, Step t p next ∧ Reaches t next q
+
+/-- This event is new and has these words. -/
+def Tells (e : Event) (t : Trace) (words : List Nat) : Prop := ∃ at_, e = .load at_ words 3 ∧ New t at_ words
+
+/-- The entry that an event is about. -/
+def about (words : List Nat) : Nat := OdoDrive.wide (words.getD 0 0) (words.getD 1 0)
+
+/-- How the work ended that an event is about. 1 is success. -/
+def code (words : List Nat) : Nat := bits (words.getD 2 0) 24 8
+
+/-- The controller said that the command ring stands still (code 24, Command Ring Stopped), and no doorbell and no start let it go on since. -/
+def Stopped (t : Trace) : Prop :=
+  ∃ later e before words, t = later ++ e :: before ∧ Tells e before words ∧ kind (words.getD 3 0) = 33 ∧ code words = 24 ∧
+    ∀ x ∈ later, ∀ v, x ≠ .write (doorbell 0) v ∧ x ≠ .write usbCommand v
+
+/-- This event, after this trace, shows that the controller has left this place.
+
+A ring serves one endpoint here. If a driver gave one to two of them, an event of the first would say nothing of the
+second. -/
+def Leaves (e : Event) (t : Trace) (p : Place) : Prop :=
+  -- It stands still, and was told to and not told otherwise since.
+  (∃ v, e = .read usbStatus v ∧ bit v 0 ∧ ¬ Runs t) ∨
+  (∃ words, Tells e t words ∧
+    -- An entry of an endpoint's ring ended well (1), or with fewer data than there was room for (13). So all entries up to it
+    -- are done, unless the ring leads to them again. After any other end the controller may take the entry once more.
+    ((kind (words.getD 3 0) = 32 ∧ ¬ bit (words.getD 3 0) 2 ∧ code words ∈ [1, 13] ∧
+        ∃ slot cycle last, Ready t (about words) cycle last ∧ Reaches t p (.transfer slot (about words) cycle) ∧
+          ¬ Beyond t (.transfer slot (about words) cycle) p) ∨
+      -- A command is over, in whatever way. One that was stopped is over with code 25, Command Aborted. Code 24 ends none: it
+      -- names the entry at which the ring stands, and the controller goes on there if it is told to.
+      (kind (words.getD 3 0) = 33 ∧ code words ≠ 24 ∧ ∃ cycle last, Ready t (about words) cycle last ∧
+        match p with
+        | .command _ _ => ¬ Beyond t (.command (about words) cycle) p
+        -- What it named is left too, if the ring has no other command after it. The rings and the context of a device are
+        -- left when Disable Slot (type 10) succeeded.
+        | .input _ _ => ∀ q r, Beyond t (.command (about words) cycle) q → ¬ walk.Moves t q r
+        | .transfer slot _ _ | .context slot _ => code words = 1 ∧ kind last = 10 ∧ slot = bits last 24 8 ∧
+            ∀ q r, Beyond t (.command (about words) cycle) q → ¬ walk.Moves t q r
+        | _ => False))) ∨
+  -- While the command ring stands still, no command is at work, and a new address takes the place of the old one.
+  ∃ v, e = .write commandLow v ∧ Stopped t ∧ ((∃ a c, p = .command a c) ∨ ∃ slot a, p = .input slot a)
+
+/-- What the controller may be using of the descriptors at this place. -/
+def Uses (t : Trace) (p : Place) (s : Span) : Prop :=
+  match p with
+  | .command a c => s = ⟨a, 16⟩ ∧ (∃ last, Ready t a c last) ∧ ¬ Stopped t
+  | .transfer _ a c => s = ⟨a, 16⟩ ∧ ∃ last, Ready t a c last
+  -- A context that no command gave to it is not looked at. The one that a command gave to it is at `context`.
+  | .device _ => False
+  | _ => walk.Touches t p s
 
 /-- An xHCI controller. -/
 def hardware : Hardware where
@@ -220,5 +319,8 @@ def hardware : Hardware where
               ¬ s.Apart ⟨b, bits size 0 17⟩ → slot = bits last 24 8))) ∨
     -- Or the controller stands still, and was told to and not told otherwise since.
     ∃ v, e = .read usbStatus v ∧ bit v 0 ∧ ¬ Runs t
+  Leaves := Leaves
+  Uses := Uses
+  Known := Known
 
 end OdoDrive.Xhci

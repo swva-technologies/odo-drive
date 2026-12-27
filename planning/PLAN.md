@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Plan
 
-The order of work for version 0.1.10 and after. Steps run in order, and each starts when the one before is
+The order of work for version 0.1.11 and after. Steps run in order, and each starts when the one before is
 merged. The numbers are the order.
 
-**Status: step 7 is under review. All three drivers are proved, and each runs on at least two emulated machines and on the
+**Status: step 8 is under review. All three drivers are proved, and each runs on at least two emulated machines and on the
 emulated Raspberry Pi 5. None has run on a real board.**
 
 | Step | Result | Status |
@@ -15,7 +15,8 @@ emulated Raspberry Pi 5. None has run on a real board.**
 | 4 | USB on xHCI: hubs, keyboards and mice | merged |
 | 5 | Ethernet on the Cadence GEM family | merged |
 | 6 | USB in a DWC3: the order in which a controller learns where its events go | merged |
-| 7 | The modes of SD cards at 1.8 volts (decision D32) | under review |
+| 7 | The modes of SD cards at 1.8 volts (decision D32) | merged |
+| 8 | Three gaps in the shared statements: stores under the controller's eyes, a context at zero, unknown registers | under review |
 
 ## The three layers
 
@@ -296,6 +297,22 @@ took before, within 3 in 100: the modes matter only when a card starts.
 
 **What this says.** The proof that no address leaves the lent memory did not change: the new steps move no block by themselves.
 The proof found one slip in the code, which waited for the wrong sign after the block for tuning.
+
+## Step 8: gaps in the shared statements
+
+Odo found three things that the shared statements left open. The SD card and Ethernet drivers kept to them without a promise.
+
+| Row | Work | Needs |
+|---|---|---|
+| 8.1 | What a controller may be using right now, and when it has left (`Hardware.At`, `Leaves`, `Uses`); which registers are known (`Known`); a context at zero | |
+| 8.2 | The promises `stores_free` and `writes_known` | 8.1 |
+| 8.3 | Proof for the SD card and for Ethernet. Neither driver changed | 8.2 |
+| 8.4 | Proof for USB, with three corrections of its driver (decisions D59 to D61) | 8.2 |
+| 8.5 | Checks of the definitions, and a planted fault | 8.2 |
+
+**What this says.** No whole address that a driver wrote lay outside of its memory. The main theorem holds as before, and now also
+for a context at zero. The proof found two places in the USB driver that could write to memory of its own that the controller might still use. A
+review found that the driver, the model and the test had the codes 24 and 25 mixed up. A proof cannot show that: it says what follows from the model.
 
 ## Machines for the tests
 

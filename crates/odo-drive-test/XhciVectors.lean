@@ -100,7 +100,7 @@ def happens (c : Config) (s : State) : Dice (List Nat) := do
   let some_ ← below 132
   let waits := ((List.range 132).filter fun k => k % 4 ≠ 0 ∧ (s.lanes k).mode = 2)
   let bad ← rarely 20
-  let code ← if bad then oneOf [4, 6, 13, 14, 26] else pure 1
+  let code ← if bad then oneOf [4, 6, 13, 14, 24, 25, 26] else pure 1
   if ← rarely 4 then return [0, 0, 2 ^ 24, 1024 * 34 + (1 - s.lap)]
   else if ← rarely 20 then
     return event (c.ring (some_ / 4 + 1) (some_ % 4) + 16 * (some_ % 5)) (2 ^ 24 * code) (← oneOf [32, 33, 37]) 0
@@ -108,7 +108,7 @@ def happens (c : Config) (s : State) : Dice (List Nat) := do
     let free := (List.range 33).find? fun i => i ≠ 0 && (List.range 4).all fun e => (s.lanes (4 * i + e)).mode = 0
     let slot := if s.kind = 9 ∧ !(← rarely 30) then free.getD 1 else s.slot
     return event (c.base + 2048) (2 ^ 24 * code) 33 (2 ^ 24 * slot)
-  else if s.work = 3 then return event (c.base + 2048) (2 ^ 24 * 25) 33 0
+  else if s.work = 3 then return event (c.base + 2048) (2 ^ 24 * (← oneOf [24, 24, 24, 25, 1])) 33 0
   else if s.work = 5 ∨ s.work = 6 then
     let l := s.lanes (4 * s.slot)
     let place := if s.work = 5 ∧ l.length ≠ 0 then 16 else 32

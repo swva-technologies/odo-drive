@@ -32,22 +32,8 @@ namespace OdoDrive.Gem
 
 /-! ## Registers -/
 
-/-- Network Configuration: speed, what is received, and the clock for the link chip. -/
-def configuration : Nat := 0x004
 /-- Network Status: bit 2 says that nothing is under way to the link chip. -/
 def status : Nat := 0x008
-/-- User Input/Output: the kind of pins to the link chip. -/
-def userPins : Nat := 0x00c
-/-- Receive Status. -/
-def receiveStatus : Nat := 0x020
-/-- Interrupt Status of the first queue. -/
-def interrupts : Nat := 0x024
-/-- Interrupt Enable. -/
-def enable : Nat := 0x028
-/-- Interrupt Disable of a queue. -/
-def disable (queue : Nat) : Nat := if queue = 0 then 0x02c else 0x620 + 4 * (queue - 1)
-/-- PHY Maintenance: one word to or from the link chip. -/
-def management : Nat := 0x034
 
 /-- Network Control while the driver only talks to the link chip. -/
 abbrev talks : Nat := 0x010

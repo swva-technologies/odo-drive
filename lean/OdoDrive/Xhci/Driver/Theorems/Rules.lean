@@ -292,6 +292,7 @@ def At (c : Config) : Place → Prop
   | .scratchpads a => a = c.base + 3072 ∧ c.scratchpads ≠ 0
   | .page a => ∃ n, n < c.scratchpads ∧ a = c.memory.grant.rings.start + c.page * n
   | .device a => ∃ slot, 1 ≤ slot ∧ slot ≤ c.slots ∧ a = c.device slot
+  | .context slot a => 1 ≤ slot ∧ slot ≤ c.slots ∧ a = c.device slot
   | .input slot a => 1 ≤ slot ∧ slot ≤ c.slots ∧ a = c.input slot
   | .table i a => i = 0 ∧ a = c.base + 2112
   | .events a n => a = c.base + 2560 ∧ n = events
@@ -469,7 +470,7 @@ theorem Held.segments {t : Trace} (h : Held c t) {i n : Nat} (hi : i < interrupt
 theorem bits_le {v n : Nat} : bits v 0 n ≤ v := by unfold bits; simp; exact Nat.mod_le _ _
 
 /-- The controller goes on only to places that are prepared. -/
-theorem moves {t : Trace} (z : c.Sizes) {p q : Place} (h : Prepared c t p) (m : walk.Moves t p q) : Prepared c t q := by
+theorem moves {t : Trace} (z : c.Sizes) (k : t.Kept (Allows c)) {p q : Place} (h : Prepared c t p) (m : walk.Moves t p q) : Prepared c t q := by
   obtain ⟨at_, told, f, held⟩ := h
   refine ⟨?_, told, f, held⟩
   cases p <;> cases q <;> simp only [walk] at m <;> try exact m.elim
@@ -481,7 +482,7 @@ theorem moves {t : Trace} (z : c.Sizes) {p q : Place} (h : Prepared c t p) (m : 
     rw [ite_eq_left rfl, ite_eq_right (by omega)] at this
     exact ⟨this, by omega⟩
   case array.device a b =>
-    obtain ⟨n, slot, hn, h1, h2, hp, h0⟩ := m
+    obtain ⟨n, slot, hn, h1, h2, hp⟩ := m
     cases at_
     have h2 := Nat.le_trans h2 (Nat.le_trans bits_le (held.slots hn))
     have := array_points z f h2 hp
@@ -531,6 +532,27 @@ theorem moves {t : Trace} (z : c.Sizes) {p q : Place} (h : Prepared c t p) (m : 
       · omega
       · omega
       · exact ⟨h.2.1, h.2.2.1, h.2.2.2⟩
+  case command.context a cy slot b =>
+    obtain ⟨last, first, before, hr, hk, rfl, hb, r, ⟨x, y, hx, hy, rfl⟩, hp⟩ := m
+    obtain ⟨i, hi, rfl⟩ := at_
+    obtain ⟨x', hx'⟩ := word_exists t (c.base + 2048 + 16 * i)
+    obtain ⟨y', hy'⟩ := word_exists t (c.base + 2048 + 16 * i + 4)
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
+    have hs : 1 ≤ bits last 24 8 ∧ bits last 24 8 ≤ c.slots := by
+      rcases command_okay f hi hx' hy' hr.1 with h | h | h
+      · omega
+      · omega
+      · rcases h.2 with h | h | h
+        · omega
+        · omega
+        · exact ⟨h.2.1, h.2.2.1⟩
+    have aim := (runs_ready (k.suffix hb) r).2.2
+    have := z.aligned.2.2
+    rw [(aim _ _ (by decide) hx).2.1 rfl, (aim _ _ (by decide) hy).2.2.1 rfl,
+      show wide (low c.base / 2 ^ 6 * 2 ^ 6) (high c.base) = c.base from wide_aligned 6 rfl (by decide) (by omega)] at hp
+    have := array_points z f hs.2 hp
+    rw [ite_eq_right (by omega)] at this
+    exact ⟨hs.1, hs.2, this⟩
   case command.transfer a cy slot b cy' =>
     obtain ⟨last, low, hr, hk, ⟨x, y, hx, hy, rfl⟩, -⟩ := m
     obtain ⟨i, hi, rfl⟩ := at_
@@ -575,7 +597,7 @@ theorem begins {t : Trace} (z : c.Sizes) (k : t.Kept (Allows c)) {p : Place} (h 
     rw [(aim _ _ (by decide) hx).2.1 rfl, (aim _ _ (by decide) hy).2.2.1 rfl]
     exact wide_aligned 6 rfl (by decide) (by omega)
   case command a cy =>
-    obtain ⟨r, ⟨x, y, hx, hy, rfl⟩, -⟩ := h
+    obtain ⟨r, ⟨x, y, hx, hy, rfl⟩, -, -⟩ := h
     obtain ⟨told, f, held, aim⟩ := ready r
     obtain ⟨n, hn, e⟩ := (aim _ _ (by decide) hx).2.2.2.1 rfl
     refine ⟨?_, told, f, held⟩
@@ -638,6 +660,12 @@ theorem touches {t : Trace} (z : c.Sizes) {p : Place} {s : Span} (h : Prepared c
     obtain rfl := told.size hs
     have : c.context ≤ 64 := by rcases z.context with h | h <;> omega
     exact inside _ _ (by unfold Config.device; omega) (by unfold Config.device; omega)
+  case context slot a =>
+    obtain ⟨n, hs, rfl⟩ := m
+    obtain ⟨h1, h2, rfl⟩ := at_
+    obtain rfl := told.size hs
+    have : c.context ≤ 64 := by rcases z.context with h | h <;> omega
+    exact inside _ _ (by unfold Config.device; omega) (by unfold Config.device; omega)
   case input slot a =>
     obtain ⟨n, hs, rfl⟩ := m
     obtain ⟨h1, h2, rfl⟩ := at_
@@ -696,7 +724,7 @@ def rules (z : c.Sizes) : hardware.Rules c.memory.grant where
   Allows := Allows c
   Prepared := Prepared c
   begins k h := begins z k h
-  moves _ h m := moves z h m
+  moves k h m := moves z k h m
   stays ha _ := stays ha
   touches _ h m := touches z h m
   stores := by

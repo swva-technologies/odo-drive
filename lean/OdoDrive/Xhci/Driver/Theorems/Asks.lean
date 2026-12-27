@@ -56,7 +56,9 @@ theorem Good.ticks (g : Good c s t time loans) (tu : s.phase = starting ∨ s.ph
           nowhere := h3.nowhere, lanes := h3.lanes
           control := ⟨nofun, fun slot e => absurd e (g.no_control (by omega) slot)⟩
           settling := ⟨nofun, fun k e => absurd e (g.no_settling (by omega) k)⟩
-          command := ⟨(by rintro (h | h) <;> cases h), nofun⟩ }
+          command := ⟨(by rintro (h | h) <;> cases h), nofun, fun _ => by
+            obtain ⟨-, -, k3, k4, -, k6, -⟩ := g.command.1 (.inl h1.1)
+            exact ⟨h1.2, k4 (by have := h1.2; omega), k3, k6 h1.2⟩⟩ }
       refine fully_fine (P := fun _ => False) h2 id h3 hr (tu (.inr hr)) ?_ spare_none
       simp only [List.forall_mem_cons]
       refine ⟨⟨by decide, ?_⟩, ⟨by decide, by aims⟩, nofun⟩
@@ -111,7 +113,7 @@ theorem Good.opens (g : Good c s t time loans) (hw : s.work = 0) (hr : s.phase =
     lanes := fun k hk => by rw [Loans.set_other _ _ (by omega)]; exact g.lanes k hk
     control := ⟨fun e => (by have e : work = 5 := e; omega), fun slot e => absurd e (g.no_control (by omega) slot)⟩
     settling := ⟨fun e => (by have e : work = 6 := e; omega), fun k e => absurd e (g.no_settling (by omega) k)⟩
-    command := ⟨fun e => hk (by have e : work = 1 ∨ work = 2 := e; omega), fun e => (by have e : work = 1 := e; omega)⟩ }
+    command := ⟨fun e => hk (by have e : work = 1 ∨ work = 2 := e; omega), fun e => (by have e : work = 1 := e; omega), fun e => (by have e : work = 3 := e; omega)⟩ }
 
 /-! ## One lane changes -/
 
@@ -192,16 +194,17 @@ theorem Good.sets {P : Nat → Prop} (g : Good c s t time loans) (hr : s.phase =
     command := by
       rcases w with ⟨w1, w2, w3, w4, w5, w6⟩ | ⟨w1, w2⟩
       · rw [w1, w3, e4, e6]
-        refine ⟨fun h => ?_, fun h => ?_⟩
+        refine ⟨fun h => ?_, fun h => ?_, fun h => ?_⟩
         · obtain ⟨a1, a2, a3, a4, a5, a6, a7⟩ := g.command.1 h
           refine ⟨a1, a2, a3, a4, a5, fun h => ?_, fun h => ?_⟩
           · rw [m, ite_eq_right (by omega)]; exact a6 h
           · obtain ⟨b1, b2⟩ := a7 h
             rw [m, m, ite_eq_right (by rintro rfl; exact w6 b1), ite_eq_right (by rintro rfl; exact w6 b2)]
             exact ⟨b1, b2⟩
-        · obtain ⟨cy, a, b, d, h1, h2⟩ := g.command.2 h
+        · obtain ⟨cy, a, b, d, h1, h2⟩ := g.command.2.1 h
           exact ⟨cy, a, b, d, h1, k.holds _ _ (by simp) (fun hx => hp hx h) h2⟩
-      · exact ⟨fun h => by omega, fun h => by omega⟩ }
+        · rw [m, ite_eq_right (by omega)]; exact g.command.2.2 h
+      · exact ⟨fun h => by omega, fun h => by omega, fun h => by omega⟩ }
 
 /-! ## Transfers -/
 

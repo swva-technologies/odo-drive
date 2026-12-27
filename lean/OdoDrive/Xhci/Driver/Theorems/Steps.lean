@@ -41,7 +41,7 @@ theorem Good.closes (g : Good c s t time loans) (h : s.work = 1 ∨ s.work = 2 �
             lanes := fun k hk => by rw [Loans.set_other _ _ (by omega)]; exact g.lanes k hk
             control := ⟨nofun, fun slot e => absurd e (g.no_control (by omega) slot)⟩
             settling := ⟨nofun, fun k e => absurd e (g.no_settling (by omega) k)⟩
-            command := ⟨(by rintro (h | h) <;> cases h), nofun⟩ }
+            command := ⟨(by rintro (h | h) <;> cases h), nofun, nofun⟩ }
 
 /-- Whatever work is open is given up. -/
 theorem Good.gives_up (g : Good c s t time loans) (n : Nat) : ∃ loans', Says c t time n loans (giveUp s).2 n loans' ∧
@@ -86,7 +86,7 @@ theorem Good.gives_up (g : Good c s t time loans) (n : Nat) : ∃ loans', Says c
                 split at e
                 · cases e
                 · exact absurd e (g.no_settling (by omega) k)⟩
-              command := ⟨(by rintro (h | h) <;> cases h), nofun⟩ }
+              command := ⟨(by rintro (h | h) <;> cases h), nofun, nofun⟩ }
   rw [ite_eq_right h5]
   by_cases h6 : s.work = 6
   · rw [ite_eq_left h6]
@@ -116,7 +116,7 @@ theorem Good.gives_up (g : Good c s t time loans) (n : Nat) : ∃ loans', Says c
               split at e
               · cases e
               · next ne => exact absurd (g.settling.2 k e).2 ne⟩
-            command := ⟨(by rintro (h | h) <;> cases h), nofun⟩ }
+            command := ⟨(by rintro (h | h) <;> cases h), nofun, nofun⟩ }
   rw [ite_eq_right h6]
   exact ⟨loans, .nil,
     { now := g.now, kept := g.kept, told := g.told, ports := g.ports, cycles := g.cycles
@@ -124,7 +124,7 @@ theorem Good.gives_up (g : Good c s t time loans) (n : Nat) : ∃ loans', Says c
       small := h0, nowhere := g.nowhere, lanes := g.lanes
       control := ⟨nofun, fun slot e => absurd e (g.no_control h5 slot)⟩
       settling := ⟨nofun, fun k e => absurd e (g.no_settling h6 k)⟩
-      command := ⟨(by rintro (h | h) <;> cases h), nofun⟩ }, rfl, rfl, rfl, rfl, rfl, rfl⟩
+      command := ⟨(by rintro (h | h) <;> cases h), nofun, nofun⟩ }, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem allows_command {v : Nat} (h : bit v 0 = false) : Allows c (.write usbCommand v) t :=
   ⟨.inr rfl, fun _ e => (by rw [h] at e; cases e), fun e => absurd e (by decide)⟩
@@ -164,7 +164,7 @@ theorem Good.stops (g : Good c s t time loans) (hw : s.work = 0) (rest look : Na
   lanes k hk := (g.lanes k hk).moves (List.suffix_cons _ _) fun _ _ => id
   control := g.control
   settling := g.settling
-  command := ⟨fun h => (by have h : s.work = 1 ∨ s.work = 2 := h; omega), fun h => (by have h : s.work = 1 := h; omega)⟩
+  command := ⟨fun h => (by have h : s.work = 1 ∨ s.work = 2 := h; omega), fun h => (by have h : s.work = 1 := h; omega), fun h => (by have h : s.work = 3 := h; omega)⟩
 
 /-- **The controller has failed.** -/
 theorem Good.fails (g : Good c s t time loans) (n : Nat) : Goes c t time n loans (fail s) := by
@@ -188,7 +188,7 @@ theorem Good.reads (g : Good c s t time loans) (r v : Nat) : Good c s (.read r v
     filled := g.filled, small := g.small, nowhere := g.nowhere
     lanes := fun k hk => (g.lanes k hk).moves (List.suffix_cons _ _) fun _ _ => id
     control := g.control, settling := g.settling
-    command := ⟨g.command.1, fun h => g.command.2 h⟩ }
+    command := ⟨g.command.1, g.command.2⟩ }
 
 theorem goes_same {s' : State} (l : List Action) (h : added l = [])
     (g' : Good c s' t time loans) : Goes c t time n loans (s', l, []) :=
@@ -261,6 +261,6 @@ theorem Good.releases (g : Good c s t time loans) (hp : s.phase = halting) {v : 
               rw [m0] at e; split at e
               · cases e
               · exact absurd e (g.no_settling (by omega) k)⟩
-            command := ⟨fun e => (by have e : s.work = 1 ∨ s.work = 2 := e; omega), fun e => (by have e : s.work = 1 := e; omega)⟩ }
+            command := ⟨fun e => (by have e : s.work = 1 ∨ s.work = 2 := e; omega), fun e => (by have e : s.work = 1 := e; omega), fun e => (by have e : s.work = 3 := e; omega)⟩ }
 
 end OdoDrive.Xhci

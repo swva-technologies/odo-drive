@@ -173,7 +173,10 @@ theorem completed_ends (h : Is w q m s 800 [] {}) (k : Known w) {code x : UInt64
   simp only [ite_eq_right k10]
   by_cases c1 : C = 1
   rotate_left
-  · simp only [ite_eq_left c1]; exact (o rfl).quiet rfl (by omega)
+  · simp only [ite_eq_left c1]
+    by_cases k11 : s.kind = 11
+    · simp only [ite_eq_left k11]; exact ((o rfl).mode mine (by omega) (lit 4)).quiet rfl (by omega)
+    · simp only [ite_eq_right k11]; exact (o rfl).quiet rfl (by omega)
   simp only [ite_eq_right (not_not_intro c1)]
   by_cases k11 : s.kind = 11
   · simp only [ite_eq_left k11]
@@ -187,14 +190,16 @@ theorem completed_ends (h : Is w q m s 800 [] {}) (k : Known w) {code x : UInt64
     exact (o rfl).quiet rfl (by omega)
 
 theorem restarts_ends (h : Is w q m s 800 [] {}) (k : Known w) {most : Nat} (hm : 813 ≤ most) :
-    Ends w q most (restarts m) ({ s with work := 0, cycle := 1 },
+    Ends w q most (restarts m) ({ s with work := 0, cycle := 1 }.set (4 * s.slot) { s.lanes (4 * s.slot) with mode := 4 },
         [.store ((configOf w).base + 2048) [0, 0, 0, 0] 3, .write OdoDrive.Xhci.commandLow (OdoDrive.Xhci.low ((configOf w).base + 2048) + 1),
           .write OdoDrive.Xhci.commandHigh (OdoDrive.Xhci.high ((configOf w).base + 2048))], []) := by
   have b1 := h.address k (lit 2048) (by decide)
   have lo := low_add k.aligned (d := 1) (by decide) 2048 (by decide)
   have o1 : (low (base m + 2048) + 1).toNat = OdoDrive.Xhci.low ((configOf w).base + 2048) + 1 := by
     rw [UInt64.toNat_add, low_toNat, b1]; simp only [UInt64.reduceToNat]; omega
-  exact (((((h.work (lit 0)).cycle (lit 1) (by decide)).store (lit 800) b1 (lit 0) (lit 0) (lit 0) (lit 0) (by decide)).write (lit 807)
+  have h1 := (h.work (lit 0)).cycle (lit 1) (by decide)
+  have h2 := h1.mode (four_toNat h1.g_slot h.bounded.slot) (by have := h.bounded.slot; simp only; omega) (lit 4)
+  exact (((h2.store (lit 800) b1 (lit 0) (lit 0) (lit 0) (lit 0) (by decide)).write (lit 807)
     (lit 0x10018) o1 (by decide) lo).write (lit 810) (lit 0x1001c) ((high_toNat _).trans (congrArg _ b1)) (by decide)
     (high_lt (base_lt k (by decide)))).finish (lit 813) rfl hm
 
@@ -262,10 +267,13 @@ theorem event_ends (h : Is w q m s 800 [] {}) (k : Known w) {entry d c : UInt64}
     by_cases w1 : s.work = 1
     · simp only [ite_eq_left w1]
       by_cases e0 : wide A B = (configOf w).base + 2048
-      · rw [ite_eq_left e0, ite_eq_left e0]; exact completed_ends h k cd sd (by omega)
+      · rw [ite_eq_left e0, ite_eq_left e0]
+        by_cases c25 : bits d.toNat 24 8 = 24
+        · simp only [ite_eq_left c25]; exact fail_ends h (by omega)
+        · simp only [ite_eq_right c25]; exact completed_ends h k cd sd (by omega)
       · rw [ite_eq_right e0, ite_eq_right e0]; exact h.quiet rfl (by omega)
     · simp only [ite_eq_right w1]
-      by_cases w3 : s.work = 3 ∧ bits d.toNat 24 8 = 25
+      by_cases w3 : s.work = 3 ∧ bits d.toNat 24 8 = 24
       · simp only [ite_eq_left w3]; exact restarts_ends h k hm
       · simp only [ite_eq_right w3]; exact h.quiet rfl (by omega)
   simp only [ite_eq_right t33]

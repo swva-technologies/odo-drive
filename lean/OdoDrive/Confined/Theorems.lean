@@ -48,6 +48,50 @@ theorem stores_inside (r : h.Rules g) {t : Trace} (k : t.Kept r.Allows) {a last 
 
 end Hardware.Rules
 
+/-! ## Where the controller may be right now -/
+
+namespace Hardware
+
+variable {h : Hardware} {t : Trace} {e : Event}
+
+/-- It is only at places that it has come to. -/
+theorem At.follows {p : h.Place} (f : h.At t p) : h.Follows t p := by
+  induction f with
+  | begins b => exact .begins b
+  | moves _ m ih => exact .moves ih m
+  | stays e _ _ ih => exact .stays e ih
+
+/-- **How to know where it is after an event.** `I` has the places where it begins, those that it did not leave, and those
+to which it goes on from there. -/
+theorem at_next {I : h.Place → Prop} (begins : ∀ p, h.Begins (e :: t) p → I p)
+    (stays : ∀ p, h.At t p → ¬ h.Leaves e t p → I p) (moves : ∀ p q, h.At (e :: t) p → I p → h.Moves (e :: t) p q → I q) :
+    ∀ p, h.At (e :: t) p → I p := by
+  intro p f
+  generalize ht : e :: t = t' at f
+  induction f with
+  | begins b => subst ht; exact begins _ b
+  | moves f m ih => subst ht; exact moves _ _ f (ih rfl) m
+  | stays e' f l => cases ht; exact stays _ f l
+
+/-- It is nowhere after an event at which it does not begin, if it was nowhere or left everything. -/
+theorem away_next (begins : ∀ p, ¬ h.Begins (e :: t) p) (stays : ∀ p, h.At t p → h.Leaves e t p) : h.Away (e :: t) :=
+  at_next (I := fun _ => False) begins (fun p f l => l (stays p f)) fun _ _ _ => False.elim
+
+/-- Where it is nowhere, a store is careful. -/
+theorem Away.careful (a : h.Away t) {x last : Nat} {words : List Nat} : h.Careful (.store x words last) t :=
+  fun p _ f => absurd f (a p)
+
+/-- What `Careful` is for. -/
+theorem stores_free (k : t.Kept h.Careful) {a last : Nat} {words : List Nat} {before : Trace}
+    (hs : (.store a words last :: before) <:+ t) (p : h.Place) (s : Span) (f : h.At before p) (u : h.Uses before p s) :
+    Span.Apart ⟨a, 4 * words.length⟩ s := (k.suffix hs).1 p s f u
+
+theorem writes_known (k : t.Kept h.Careful) {r v : Nat} (hs : .write r v ∈ t) : h.Known r := by
+  obtain ⟨later, before, rfl⟩ := List.append_of_mem hs
+  exact (k.suffix (List.suffix_append later _)).1
+
+end Hardware
+
 /-- **A driver whose every step keeps the rules keeps its first two promises.** `Good` is what it knows of
 its own state. -/
 theorem Driver.confined_of_rules (d : Driver)

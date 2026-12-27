@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: MIT
 import OdoDrive.Confined.Theorems
 import OdoDrive.Gem.Driver.Theorems.Asks
+import OdoDrive.Gem.Driver.Theorems.Careful
 import OdoDrive.Gem.Driver.Theorems.Lists
 
 /-!
@@ -54,6 +55,18 @@ theorem always {h : History driver} (v : c.Valid) (happens : driver.Happens c h)
   induction happens with
   | start registers agrees => exact ⟨_, begins_good v.sizes agrees⟩
   | next i _ ih => obtain ⟨_, inv⟩ := ih; exact inv.next v.sizes i
+
+/-- **Nothing is written under the controller's eyes,** at any time. -/
+theorem always_kempt {h : History driver} (v : c.Valid) (happens : driver.Happens c h) : Kempt c h.state h.trace := by
+  induction happens with
+  | start registers _ => exact begins_kempt c registers
+  | @next h i before ih =>
+    obtain ⟨_, inv⟩ := always v before
+    cases i with
+    | submit q => exact ih.submits v.sizes inv.good q
+    | register r x => exact ih.hears v.sizes inv.good r x
+    | words a ws f => exact ih.loadeds inv.good a ws f
+    | time now => exact ih.ticks now
 
 /-- **The main theorem for the GEM driver.** At every moment, whatever the controller, the link and the network say, all
 memory that the controller may touch is memory that the driver was given for it. -/
@@ -183,6 +196,8 @@ theorem driver_keeps : driver.Promise := by
     confined := fun _ _ v p => transferAddresses_in_driverRegion v p
     stores_inside := fun c h v p _ _ _ hs => (rules (Config.Valid.sizes v)).stores_inside (kept v p) hs
     handed_last := fun c h v p a words last hs q s word f o ap => stores_whole v (kept v p) hs f o ap
+    stores_free := fun c h v p a words last q hs => Hardware.stores_free (always_kempt v p).careful hs
+    writes_known := fun c h v p r x hs => Hardware.writes_known (always_kempt v p).careful hs
     lines_apart := fun c h n v p hl a words last hs q s f _ ht => lines_apart v (kept v p) hl hs f ht
     asks_last := fun c h i v p => by
       cases i with

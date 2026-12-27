@@ -23,7 +23,7 @@ theorem Good.loads (g : Good c s t time loans) (hp : s.phase ≠ filling) (a fir
     filled := g.filled, small := g.small, nowhere := g.nowhere
     lanes := fun k hk => (g.lanes k hk).moves (List.suffix_cons _ _) fun _ _ => id
     control := g.control, settling := g.settling
-    command := ⟨g.command.1, fun h => g.command.2 h⟩ }
+    command := ⟨g.command.1, g.command.2⟩ }
 
 /-- The step keeps every fact while the event ring is left as it is. -/
 def Acts (c : Config) (t : Trace) (time n : Nat) (loans : Loans Work) (s : State) (a : Answer) : Prop :=
@@ -277,7 +277,7 @@ theorem Good.completes (z : c.Sizes) (g : Good c s t time loans) (hr : s.phase =
     · exact acts_fails g' s
     next hc =>
     have hc : bits d 24 8 = 1 := Decidable.not_not.mp hc
-    obtain ⟨cy, x1, x2, x3, hcy, hh⟩ := g.command.2 hw
+    obtain ⟨cy, x1, x2, x3, hcy, hh⟩ := g.command.2.1 hw
     rw [h10] at hh
     have hs := k4 h9
     have free : ∀ e' y, e' < 3 → loans (4 * s.slot + e') = some y → Lent c t s.slot e' (s.lanes (4 * s.slot + e')) y →
@@ -320,7 +320,15 @@ theorem Good.completes (z : c.Sizes) (g : Good c s t time loans) (hr : s.phase =
       all_goals rfl
   rw [ite_eq_right h10]
   split
-  · exact simple none nofun
+  · split
+    · next h11 =>
+      obtain ⟨h2, h3⟩ := cl none nofun
+      refine acts_fine (P := fun _ => False) h2 id ?_ hr ⟨rfl, rfl⟩ nofun spare_none
+      have m0 := k6 h11
+      exact h3.turns_idle (l := { s.lanes (4 * s.slot) with mode := 4 }) hr (by have := k4 h9; omega)
+        ((has_none (l := s.lanes (4 * s.slot)) (by omega) (by omega)).mp (h3.lanes _ (by have := k4 h9; omega))) (g.cycles.2 _) (by simp)
+        ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ (fun _ => rfl) (.inr ⟨.inl rfl, .inl ⟨rfl, by simp, by simp⟩⟩)
+    · exact simple none nofun
   obtain ⟨h2, h3⟩ := cl (some 0) zero
   split
   · next h11 =>
@@ -336,13 +344,19 @@ theorem Good.completes (z : c.Sizes) (g : Good c s t time loans) (hr : s.phase =
 
 /-! ## Any event -/
 
-theorem Good.stopped (g : Good c s t time loans) (hw : s.work = 3) : Good c { s with work := 0, cycle := 1 } t time loans :=
+theorem Good.stopped (g : Good c s t time loans) (hr : s.phase = running) (hw : s.work = 3) :
+    Good c ({ s with work := 0, cycle := 1 }.set (4 * s.slot) { s.lanes (4 * s.slot) with mode := 4 }) t time loans := by
+  obtain ⟨-, k1, -, m0⟩ := g.command.2.2 hw
+  have g' : Good c { s with work := 0, cycle := 1 } t time loans :=
   { now := g.now, kept := g.kept, told := g.told, ports := g.ports, cycles := ⟨Nat.le_refl _, g.cycles.2⟩
     idle := fun _ => rfl, still := g.still, zero := g.zero, shut := g.shut, partly := g.partly, filled := g.filled
     small := g.no_small (by omega), nowhere := g.nowhere, lanes := g.lanes
     control := ⟨nofun, fun slot e => absurd e (g.no_control (by omega) slot)⟩
     settling := ⟨nofun, fun k e => absurd e (g.no_settling (by omega) k)⟩
-    command := ⟨(by rintro (h | h) <;> cases h), nofun⟩ }
+    command := ⟨(by rintro (h | h) <;> cases h), nofun, nofun⟩ }
+  exact g'.turns_idle (l := { s.lanes (4 * s.slot) with mode := 4 }) hr (by omega)
+    ((has_none (l := s.lanes (4 * s.slot)) (by omega) (by omega)).mp (g.lanes _ (by omega))) (g.cycles.2 _) (by simp)
+    ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ (fun _ => rfl) (.inr ⟨.inl rfl, .inl ⟨rfl, by simp, by simp⟩⟩)
 
 /-- **Whatever event comes.** -/
 theorem Good.handles (z : c.Sizes) (g : Good c s t time loans) (hr : s.phase = running) {at_ a b d e : Nat}
@@ -364,13 +378,16 @@ theorem Good.handles (z : c.Sizes) (g : Good c s t time loans) (hr : s.phase = r
     split
     · next hw =>
       split
-      · next he => exact g.completes z hr hw new he h1 _
+      · next he =>
+        split
+        · exact acts_fails g' s
+        · exact g.completes z hr hw new he h1 _
       · exact still
     split
     · next hw =>
       -- The command ring stands still.
       have ha := z.aligned.2.2
-      refine acts_fine (P := fun i => i = 128) .nil id (g'.stopped hw.1) hr ⟨rfl, rfl⟩ ?_
+      refine acts_fine (P := fun i => i = 128) .nil id (g'.stopped hr hw.1) hr ⟨rfl, rfl⟩ ?_
         (fun i hi => ⟨fun _ => nofun, fun h => by omega⟩)
       simp only [List.forall_mem_cons]
       refine ⟨⟨rfl, 128, 0, 0, 0, 0, by unfold Config.cells; omega, by omega, rfl, ?_, rfl, by unfold Ring; omega⟩,

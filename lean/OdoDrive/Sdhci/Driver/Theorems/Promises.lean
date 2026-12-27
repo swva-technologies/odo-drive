@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
-import OdoDrive.Sdhci.Driver.Theorems.Submit
+import OdoDrive.Sdhci.Driver.Theorems.Careful
 
 /-!
 # The promises of the SD card driver
@@ -422,6 +422,32 @@ theorem always {c : Config} (valid : c.Valid) {h : History card.driver}
       simp [card, Card.driver, capabilities] at this
   | next i _ inv => exact (inv.next valid i).1
 
+/-- **Nothing is written under the controller's eyes,** at any time. -/
+theorem always_kempt {c : Config} (valid : c.Valid) {h : History card.driver} (happens : card.driver.Happens c h) :
+    Kempt h.state h.trace := by
+  induction happens with
+  | start registers _ =>
+    refine ⟨⟨trivial, trivial, trivial, trivial⟩, fun _ _ => ?_⟩
+    have all : ∀ l : List Nat, hardware.Away [] → hardware.Away (l.map fun r => .read r (registers r)) := fun l none => by
+      induction l with
+      | nil => exact none
+      | cons r l ih => exact away_read ih
+    refine all _ fun p f => ?_
+    generalize ht : ([] : Trace) = t at f
+    induction f with
+    | begins b => subst ht; obtain ⟨_, _, _, _, _, _, _, e, -⟩ := b; cases e
+    | moves _ _ ih => exact ih ht
+    | stays => cases ht
+  | @next h i before ih =>
+    have tr := (always valid before).traced
+    cases i with
+    | submit job => exact ih.submits job
+    | register r v => exact ih.hears tr r v
+    | words a ws first =>
+      refine ⟨⟨trivial, ih.careful⟩, fun h1 h2 => ?_⟩
+      exact Hardware.away_next (fun p b => by obtain ⟨_, _, e, -⟩ := begins_with b; cases e) fun p f => absurd f (ih.away h1 h2 p)
+    | time n => exact Kempt.ticks (s := { h.state with now := max n (State.now h.state) }) ⟨ih.careful, ih.away⟩
+
 /-! ## When it asks to be called -/
 
 theorem step_in_time (c : Config) (s : State) (i : Input Job) (h : s.InTime) : (step c s i).1.InTime := by
@@ -754,6 +780,8 @@ theorem driver_keeps : card.driver.Promise where
   confined _ _ v h := transferAddresses_in_driverRegion v h
   stores_inside c _ v h _ _ _ := (rules c v).stores_inside (always v h).kept
   handed_last _ _ _ _ _ _ _ _ _ _ _ _ ho := ho.elim
+  stores_free _ _ v h _ _ _ _ hs := Hardware.stores_free (always_kempt v h).careful hs
+  writes_known _ _ v h _ _ hs := Hardware.writes_known (always_kempt v h).careful hs
   lines_apart _ _ _ _ _ _ _ _ _ _ _ _ _ hw := hw.elim
   asks_last _ _ i v h := ((always v h).next v i).2
   answers c h i v happens := by

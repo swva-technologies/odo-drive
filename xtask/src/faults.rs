@@ -197,6 +197,14 @@ const FAULTS: &[Fault] = &[
         gate: Gate::Build,
         says: "Examples.lean",
     },
+    replaced(
+        "a register for an address that counts as known",
+        "lean/OdoDrive/Hardware/Sdhci/Spec.lean",
+        "def registers : List Nat :=\n  [",
+        "def registers : List Nat :=\n  [0, ",
+        Gate::Build,
+        "Examples.lean",
+    ),
     added(
         "a definition without a docstring",
         PROOFS,

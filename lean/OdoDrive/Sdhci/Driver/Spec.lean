@@ -33,10 +33,7 @@ chapter 2. Times are in microseconds.
 
 namespace OdoDrive.Sdhci
 
-/-! ## Registers that say nothing of memory -/
-
-/-- Block Size, in bytes. -/
-def blockSize : Nat := 0x04
+/-! ## Registers that are only read -/
 
 /-- Response: the first of four words. -/
 def response : Nat := 0x10
@@ -53,27 +50,6 @@ def dataPort : Nat := 0x20
 /-- Present State: bits 20 to 23 are the levels of the data lines. A busy card holds the first low, and one that
 switches to 1.8 volts all of them. -/
 def present : Nat := 0x24
-
-/-- Power Control. -/
-def power : Nat := 0x29
-
-/-- Clock Control: bit 0 turns the clock on, bit 1 says that it is stable, bit 2 gives it to the card. -/
-def clockControl : Nat := 0x2c
-
-/-- Timeout Control: how long the controller waits for data. -/
-def timeout : Nat := 0x2e
-
-/-- Which events `status` shows. -/
-def statusEnable : Nat := 0x34
-
-/-- Which errors it shows. -/
-def errorEnable : Nat := 0x36
-
-/-- Which events raise an interrupt. -/
-def signals : Nat := 0x38
-
-/-- Which errors do. -/
-def errorSignals : Nat := 0x3a
 
 /-! ## States -/
 

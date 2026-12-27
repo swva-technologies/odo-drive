@@ -121,6 +121,8 @@ pub(crate) struct Controller {
     news: u32,
     /// The next command: its address and cycle bit, and whether there is one to look at.
     command: (u64, u32, bool),
+    /// It was told to stop the ring of commands, and has not said yet that the ring stands still.
+    stopping: bool,
     slots: [Slot; MOST + 1],
     shares: [Share; 4 * (MOST + 1)],
     /// The next event and its cycle bit.
@@ -174,6 +176,7 @@ impl Controller {
             ports: [0x2a0; PORTS],
             news: 0,
             command: (0, 0, false),
+            stopping: false,
             slots: [Slot::default(); MOST + 1],
             shares: [Share::default(); 4 * (MOST + 1)],
             event: (0, 0),
@@ -282,7 +285,7 @@ impl Controller {
 
     /// Everything ends at once.
     fn stop(&mut self) {
-        self.running = false;
+        (self.running, self.stopping) = (false, false);
         self.slots = [Slot::default(); MOST + 1];
         self.shares.iter_mut().for_each(|s| s.lent = false);
     }
@@ -394,6 +397,10 @@ impl Controller {
                 self.news &= self.news - 1;
             }
         }
+        if self.stopping && self.dice.rarely(3) {
+            // Command Ring Stopped, with the entry at which it would go on.
+            self.stopping = !self.say(self.command.0, 24, 0, 33 << 10);
+        }
         if self.command.2 && !self.dice.rarely(3) {
             self.commanded();
         }
@@ -411,7 +418,7 @@ impl Controller {
         self.seen.lies += 1;
         let slot = 1 + self.dice.below(MOST as u64) as usize;
         let lane = self.dice.below(3) as usize;
-        let code = self.dice.one_of([0, 1, 1, 1, 6, 13, 25, 26]) as u32;
+        let code = self.dice.one_of([0, 1, 1, 1, 6, 13, 24, 25, 26]) as u32;
         let left = self.dice.one_of([0, 0, 1, 0xff_ffff]) as u32;
         match self.dice.below(8) {
             0..4 => {
@@ -758,13 +765,23 @@ impl Machine for Controller {
             // The driver stops the command that is open.
             COMMANDS if value & 4 != 0 => {
                 if self.running && self.command.2 {
-                    let at = self.command.0;
-                    self.say(at, 25, 0, 33 << 10);
-                    self.command.2 = false;
+                    // Command Aborted. The ring still runs until it says otherwise.
+                    self.say(self.command.0, 25, 0, 33 << 10);
+                    (self.command.0, self.command.2) = (self.command.0 + 16, false);
                     self.seen.aborted += 1;
                 }
+                self.stopping = self.running;
             }
-            COMMANDS => self.commands[0] = value,
+            COMMANDS => {
+                // It would not hear where the ring goes on. If it lied about that, the driver cannot know.
+                self.blame(
+                    !self.stopping || self.lying,
+                    "a ring that is moved while it runs",
+                );
+                self.commands[0] = value;
+            }
+            // It takes no address while the ring runs.
+            0x1_001c if self.stopping => {}
             0x1_001c => {
                 self.commands[1] = value;
                 self.command = (wide(self.commands) & !0x3f, self.commands[0] & 1, false);
