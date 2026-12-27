@@ -63,4 +63,22 @@ theorem usb_devices : ∀ perPort limit, (Usb.Devices.machine perPort limit).Pro
 /-- The code of all three. -/
 theorem usb_stepper : Core.Usb.devices.Promise := Core.Usb.devices_keeps
 
+/-- The GEM driver, as every driver. -/
+theorem gem_driver : Gem.port.driver.Promise := Gem.driver_keeps
+
+/-- And its own promises. -/
+theorem gem_port : Gem.port.Promise := Gem.port_keeps
+
+/-- Which frames are accepted. -/
+theorem ethernet_frame : Ethernet.Frame.Promise Ethernet.accept := Ethernet.accept_keeps
+
+/-- The judge of a GEM, as a judge. -/
+theorem gem_judge : Judge.Promise Gem.Config.Valid Gem.Config.memory Gem.Config.Agrees Gem.judge := Gem.judge_keeps
+
+/-- The code of that judge. -/
+theorem gem_judging : Core.Gem.judger.Promise := Core.Gem.judger_keeps
+
+/-- The code of the GEM driver. -/
+theorem gem_stepper : Core.Gem.stepper.Promise := Core.Gem.stepper_keeps
+
 end OdoDriveAudit
