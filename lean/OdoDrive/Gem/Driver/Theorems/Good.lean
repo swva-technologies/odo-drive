@@ -99,7 +99,7 @@ structure Good (c : Config) (s : State) (t : Trace) (time : Nat) (loans : Loans 
   /-- The descriptors are filled from the first on. -/
   partly : s.phase = filling → s.step ≤ c.entries ∧ FilledTo c t s.step
   /-- And so are the registers. -/
-  pointed : s.phase = pointing → Filled c t ∧ (s.step ≤ c.queues → ∀ q, q < s.step → Aims c t (receiveRing q) ∧ Aims c t (transmitRing q)) ∧
+  pointed : s.phase = pointing → (s.step ≤ c.queues + 1 ∧ Filled c t) ∧ (s.step ≤ c.queues → ∀ q, q < s.step → Aims c t (receiveRing q) ∧ Aims c t (transmitRing q)) ∧
     (s.step = c.queues + 1 → Aimed c t)
   /-- A controller that runs has all it needs. -/
   runs : s.phase = running → Set c t
@@ -176,19 +176,32 @@ theorem at_small (z : c.Sizes) {key : Nat} (h : Open c s key) : c.at_ key < c.re
   split <;> omega
 
 theorem at_inj (z : c.Sizes) {k k' : Nat} (h : Open c s k) {s' : State} (h' : Open c s' k') (e : c.at_ k = c.at_ k') : k = k' := by
-  have a := at_small z h
-  have b := at_small z h'
-  unfold Config.at_ at a b e
-  by_cases h1 : k < 256 <;> by_cases h2 : k' < 256 <;> simp only [h1, h2, ite_true, ite_false] at a b e <;> omega
+  have a := (at_small z h).2
+  rw [e] at a
+  have b := a.trans (at_small z h').2.symm
+  clear a
+  unfold Config.at_ at e
+  split at e <;> split at e <;> omega
+
+/-- Without requests in the rings none is open. -/
+theorem open_empty {s' : State} (h : s'.receiving = 0 ∧ s'.sending = 0)
+    (hr : s'.receive < c.receives) (hs : s'.send < c.sends) (key : Nat) : ¬ Open c s' key := by
+  unfold Open Waits; omega
 
 /-! ## All requests at once -/
+
+/-- The loans when these requests are over. -/
+def ended (ks : List Nat) (loans : Loans Job) : Loans Job :=
+  fun k => if k ∈ ks then (loans k).map (fun y => { y with over := true }) else loans k
+
+/-- The loans when the buffers of these requests are back. -/
+def cleared (ks : List Nat) (loans : Loans Job) : Loans Job := fun k => if k ∈ ks then none else loans k
 
 /-- Every request in a list is over. -/
 theorem says_over (f : Nat → Nat) : ∀ (ks : List Nat) (loans : Loans Job), ks.Nodup →
     (∀ k ∈ ks, ∃ y, loans k = some y ∧ y.over = false ∧ f k = y.ticket) →
-    Says c t time n loans (ks.map fun k => .finished (f k) none) n
-      fun k => if k ∈ ks then (loans k).map (fun y => { y with over := true }) else loans k
-  | [], loans, _, _ => by simp only [List.not_mem_nil, ite_false, List.map_nil]; exact .nil
+    Says c t time n loans (ks.map fun k => .finished (f k) none) n (ended ks loans)
+  | [], loans, _, _ => by unfold ended; simp only [List.not_mem_nil, ite_false, List.map_nil]; exact .nil
   | k :: ks, loans, nd, h => by
     obtain ⟨y, h1, h2, h3⟩ := h k (.head _)
     obtain ⟨nk, nd⟩ := List.nodup_cons.mp nd
@@ -200,6 +213,7 @@ theorem says_over (f : Nat → Nat) : ∀ (ks : List Nat) (loans : Loans Job), k
     refine Eq.mp ?_ r
     congr 1
     funext j
+    unfold ended
     by_cases e : j = k
     · subst e; simp [nk, Loans.set_self, h1]
     · simp only [List.mem_cons, e, false_or, Loans.set_other _ _ e]
@@ -207,8 +221,8 @@ theorem says_over (f : Nat → Nat) : ∀ (ks : List Nat) (loans : Loans Job), k
 /-- The buffers of every request in a list come back. -/
 theorem says_back (f : Nat → Nat) : ∀ (ks : List Nat) (loans : Loans Job), ks.Nodup →
     (∀ k ∈ ks, ∃ y, loans k = some y ∧ y.over = true ∧ f k = y.ticket ∧ y.Free driver t) →
-    Says c t time n loans (ks.map fun k => .returned (f k)) n fun k => if k ∈ ks then none else loans k
-  | [], loans, _, _ => by simp only [List.not_mem_nil, ite_false, List.map_nil]; exact .nil
+    Says c t time n loans (ks.map fun k => .returned (f k)) n (cleared ks loans)
+  | [], loans, _, _ => by unfold cleared; simp only [List.not_mem_nil, ite_false, List.map_nil]; exact .nil
   | k :: ks, loans, nd, h => by
     obtain ⟨y, h1, h2, h3, h4⟩ := h k (.head _)
     obtain ⟨nk, nd⟩ := List.nodup_cons.mp nd
@@ -220,6 +234,7 @@ theorem says_back (f : Nat → Nat) : ∀ (ks : List Nat) (loans : Loans Job), k
     refine Eq.mp ?_ r
     congr 1
     funext j
+    unfold cleared
     by_cases e : j = k
     · subst e; simp [Loans.set_self]
     · simp only [List.mem_cons, e, false_or, Loans.set_other _ _ e]
@@ -286,7 +301,7 @@ theorem Good.moves (g : Good c s t time loans) (k : Keeps c P t t') (hp : ∀ ke
     (e : Same s s') {time' : Nat} (hn : s'.now = time') (ht : time ≤ time') (over : s'.phase = halting ↔ s.phase = halting)
     (idle : s'.phase ≠ halting → s'.phase ≠ running → s.receiving = 0 ∧ s.sending = 0) (stops : s'.phase = halting → Stops s' t')
     (partly : s'.phase = filling → s'.step ≤ c.entries ∧ FilledTo c t' s'.step)
-    (pointed : s'.phase = pointing → Filled c t' ∧
+    (pointed : s'.phase = pointing → (s'.step ≤ c.queues + 1 ∧ Filled c t') ∧
       (s'.step ≤ c.queues → ∀ q, q < s'.step → Aims c t' (receiveRing q) ∧ Aims c t' (transmitRing q)) ∧ (s'.step = c.queues + 1 → Aimed c t'))
     (runs : s'.phase = running → Set c t') : Good c s' t' time' loans where
   now := hn
@@ -320,7 +335,7 @@ theorem Good.stays (g : Good c s t time loans) (k : Keeps c P t t') (hp : ∀ ke
   · rw [hs.2]; exact ⟨(g.partly h).1, k.filled _ (g.partly h).2⟩
   · rw [hs.2]
     obtain ⟨h1, h2, h3⟩ := g.pointed h
-    exact ⟨k.filled _ h1, fun hq q hs => ⟨k.aims _ (h2 hq q hs).1, k.aims _ (h2 hq q hs).2⟩, fun hq r => k.aims r (h3 hq r)⟩
+    exact ⟨⟨h1.1, k.filled _ h1.2⟩, fun hq q hs => ⟨k.aims _ (h2 hq q hs).1, k.aims _ (h2 hq q hs).2⟩, fun hq r => k.aims r (h3 hq r)⟩
   · exact k.set (g.runs h)
 
 /-- What was read tells nothing to the controller. -/
