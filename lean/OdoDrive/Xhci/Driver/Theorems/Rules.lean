@@ -44,26 +44,7 @@ theorem register_reset {t : Trace} {v' r v : Nat} (h : bit v' 1 = true) :
 @[simp] theorem register_board {t : Trace} {r' v' r v : Nat} :
     Register (.board r' v' :: t) r v ↔ Register t r v := by simp [Register, Trace.Register, resets]
 
-/-! ## Words -/
-
-@[simp] theorem word_write {t : Trace} {r v x y : Nat} : Trace.Word (.write r v :: t) x y ↔ t.Word x y := .rfl
-@[simp] theorem word_read {t : Trace} {r v x y : Nat} : Trace.Word (.read r v :: t) x y ↔ t.Word x y := .rfl
-@[simp] theorem word_load {t : Trace} {a f x y : Nat} {ws : List Nat} :
-    Trace.Word (.load a ws f :: t) x y ↔ t.Word x y := .rfl
-@[simp] theorem word_board {t : Trace} {r v x y : Nat} : Trace.Word (.board r v :: t) x y ↔ t.Word x y := .rfl
-
-/-- Every word may hold something. -/
-theorem word_exists (t : Trace) (x : Nat) : ∃ v, t.Word x v := by
-  induction t with
-  | nil => exact ⟨0, trivial⟩
-  | cons e t ih =>
-    cases e with
-    | store a ws last =>
-      by_cases h : a ≤ x ∧ x < a + 4 * ws.length ∧ (x - a) % 4 = 0
-      · have : (x - a) / 4 < ws.length := by omega
-        exact ⟨ws[(x - a) / 4], by rw [Trace.Word, ite_eq_left h]; exact List.getElem?_eq_getElem this⟩
-      · obtain ⟨v, h'⟩ := ih; exact ⟨v, by rw [Trace.Word, ite_eq_right h]; exact h'⟩
-    | write | read | load | board => exact ih
+/-! ## Cells -/
 
 /-- What a cell may hold satisfies this. -/
 def Cell (t : Trace) (at_ : Nat) (p : Nat → Nat → Nat → Nat → Prop) : Prop :=

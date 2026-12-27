@@ -10,12 +10,11 @@ use core::fmt::Write;
 use core::hint::black_box;
 use core::ptr::NonNull;
 
-use odo_drive_core::{
-    BoardRegisters, Buffer, Device, Fault, Lines, Machine, NoRegisters, Region, Registers, Same,
-};
+use odo_drive_core::{Buffer, Fault, Machine};
 use odo_drive_sd::cores::{self, Call, Memory};
 use odo_drive_sd::{Driver, Job, Sdhci, Submitted, PLAIN, ROOM};
 
+use crate::constant::{constant, Parts};
 use crate::sd_written;
 use crate::vectors::{ensure, Failure};
 
@@ -147,116 +146,28 @@ pub(crate) fn measure(out: &mut impl Write, retired: fn() -> u64) -> Result<(), 
     whole(out, retired)
 }
 
-/// Registers in ordinary memory. What is written goes to one window, and what is read comes from another, which
-/// says what a card says that works.
-struct Constant<'a> {
-    device: Device<'a, Sdhci, NoRegisters, Same, Same>,
-    reads: Registers<Sdhci>,
-}
-
-impl Machine for Constant<'_> {
-    fn rings(&self) -> Buffer {
-        self.device.rings()
-    }
-    fn buffers(&self, number: usize) -> Option<Buffer> {
-        self.device.buffers(number)
-    }
-    fn lines(&self) -> Lines {
-        self.device.lines()
-    }
-    #[inline]
-    fn write(&mut self, register: u32, value: u32) -> Result<(), Fault> {
-        self.device.write(register, value)
-    }
-    #[inline]
-    fn read(&mut self, register: u32) -> Result<u32, Fault> {
-        self.reads.read(register)
-    }
-    fn board(&mut self, register: u32, value: u32) -> Result<(), Fault> {
-        self.device.board(register, value)
-    }
-    #[inline]
-    fn put(&mut self, address: u64, word: u32) -> Result<(), Fault> {
-        self.device.put(address, word)
-    }
-    fn get(&mut self, address: u64) -> Result<u32, Fault> {
-        self.device.get(address)
-    }
-    #[inline]
-    fn writes_first(&mut self) {
-        self.device.writes_first();
-    }
-    #[inline]
-    fn reads_first(&mut self) {
-        self.device.reads_first();
-    }
-    fn clean_descriptor(&mut self, descriptor: Buffer) -> Result<(), Fault> {
-        self.device.clean_descriptor(descriptor)
-    }
-    fn refresh_descriptor(&mut self, descriptor: Buffer) -> Result<(), Fault> {
-        self.device.refresh_descriptor(descriptor)
-    }
-    fn clean(&mut self, buffer: Buffer) -> Result<(), Fault> {
-        self.device.clean(buffer)
-    }
-    fn refresh(&mut self, buffer: Buffer) -> Result<(), Fault> {
-        self.device.refresh(buffer)
-    }
-}
-
-/// Four parts of ordinary memory: the two windows, the table and the buffers.
-#[repr(C, align(64))]
-struct Parts([[u32; 1024]; 4]);
-
-/// The parts as a machine.
-///
-/// # Safety
-///
-/// Nothing else uses the parts while the machine lives.
-unsafe fn constant<'a>(parts: NonNull<Parts>, buffers: &'a mut [Region]) -> Option<Constant<'a>> {
-    let at = |part: usize| parts.cast::<[u32; 1024]>().add(part).cast::<u8>();
-    // The answers. One word answers every question that a card is asked at this register while it starts.
-    for (register, value) in [
-        (0x10, 0xc000_01aa),
-        (0x14, 0xffff << 8),
-        (0x1c, 0x40_0e00),
-        (0x20, 1),
-        (0x24, 0x1f_0000),
-        (0x2c, 2),
-        (0x30, 0x23),
-        (0x40, 0x1129_64b2),
-        (0xfc, 2 << 16),
-    ] {
-        at(0).cast::<u32>().add(register / 4).write(value);
-    }
-    if let Some(buffer) = buffers.first_mut() {
-        *buffer = Region::new(at(3), 0x10_0000, 4096)?;
-    }
-    Some(Constant {
-        device: Device {
-            registers: Registers::new(at(1), 0x100, Sdhci),
-            board: BoardRegisters::none(),
-            descriptors: Region::new(at(2), 0x1000, 1536)?,
-            rings: Same,
-            buffers,
-            data: Same,
-        },
-        reads: Registers::new(at(0), 0x100, Sdhci),
-    })
-}
+/// The answers. One word answers every question that a card is asked at this register while it starts.
+const ANSWERS: [(u32, u32); 9] = [
+    (0x10, 0xc000_01aa),
+    (0x14, 0xffff << 8),
+    (0x1c, 0x40_0e00),
+    (0x20, 1),
+    (0x24, 0x1f_0000),
+    (0x2c, 2),
+    (0x30, 0x23),
+    (0x40, 0x1129_64b2),
+    (0xfc, 2 << 16),
+];
 
 /// A whole read of 4 KiB by the driver, and the accesses alone.
 fn whole(out: &mut impl Write, retired: fn() -> u64) -> Result<(), Failure> {
-    let mut parts = Parts([[0; 1024]; 4]);
+    let mut parts = Parts::default();
     let start = NonNull::from(&mut parts);
     // SAFETY: `parts` lives to the end of this function and is used only through the two machines, one after
-    // the other. The region in `buffers` is replaced before it is used.
-    let (mut one, mut other) = unsafe {
-        let place = |part: usize| start.cast::<[u32; 1024]>().add(part).cast::<u8>();
-        (
-            [Region::new(place(3), 0, 4).ok_or(Failure("no region", 0))?],
-            [Region::new(place(3), 0, 4).ok_or(Failure("no region", 0))?],
-        )
+    // the other.
+    let (one, other) = unsafe { (Parts::buffers(start), Parts::buffers(start)) };
+    let (Some(one), Some(other)) = (one, other) else {
+        return Err(Failure("no region", 0));
     };
     let no = Failure("the driver did not go on", 0);
     let buffer = [Buffer {
@@ -265,7 +176,7 @@ fn whole(out: &mut impl Write, retired: fn() -> u64) -> Result<(), Failure> {
     }];
     let mut memory = [0; ROOM];
     // SAFETY: as above.
-    let machine = unsafe { constant(start, &mut one) }.ok_or(no)?;
+    let machine = unsafe { constant(start, &one, [Sdhci; 2], &ANSWERS) }.ok_or(no)?;
     let mut driver = Driver::new(&mut memory, machine, &PLAIN, 40, 1_000_000).map_err(|_| no)?;
     let mut now = 0;
     while driver.card().is_none() {
@@ -288,7 +199,7 @@ fn whole(out: &mut impl Write, retired: fn() -> u64) -> Result<(), Failure> {
     let good = submitted != Submitted::Refused && matches!(heard.finished, Some((_, Ok(4096))));
     ensure(good, no.0, 2)?;
     // SAFETY: as above, and the driver is not used any more.
-    let mut machine = unsafe { constant(start, &mut other) }.ok_or(no)?;
+    let mut machine = unsafe { constant(start, &other, [Sdhci; 2], &ANSWERS) }.ok_or(no)?;
     let before = retired();
     let done = accesses(black_box(&mut machine));
     let bare = retired() - before;

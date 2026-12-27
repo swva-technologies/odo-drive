@@ -13,7 +13,7 @@ set_option linter.unusedSimpArgs false
 
 namespace OdoDrive.Core.Sdhci
 
-open OdoDrive.Sdhci (Config State Refusal configOf stateIn holds phaseOf Shaped judged spans sharingOf refusalOf)
+open OdoDrive.Sdhci (Config State Refusal configOf stateIn holds phaseOf Shaped judged spans refusalOf)
 
 variable {m : M}
 

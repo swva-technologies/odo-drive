@@ -1,18 +1,17 @@
 <!-- SPDX-License-Identifier: MIT -->
 # For Odo
 
-What Odo needs to use these drivers. So far there are two: SD cards, and USB keyboards and
-mice.
+What Odo needs to use these drivers. There are three: SD cards, USB keyboards and mice, and
+Ethernet.
 
 ## What to pin
 
-The commit on `main` that merges version 0.1.6. Lean 4.37.1, Rust 1.94.1, no dependencies. It holds the SD card
-driver of step 3 and the USB driver of step 4. Before it, the modules of `Hardware` and `Promises` had other names. The
-theorems and definitions keep theirs.
+The commit on `main` that merges version 0.1.7. Lean 4.37.1, Rust 1.94.1, no dependencies. It holds the drivers for SD
+cards, USB and Ethernet.
 
 | | |
 |---|---|
-| Crates | `odo-drive-core`, `odo-drive-sd`, `odo-drive-usb` |
+| Crates | `odo-drive-core`, `odo-drive-sd`, `odo-drive-usb`, `odo-drive-net` |
 | Lean library | `OdoDrive`. It imports only Lean core and `Std` |
 
 ## Theorems to import: SD card
@@ -44,6 +43,19 @@ All in the module `OdoDrive.Sdhci.Driver.Theorems.Promises`, unless another is n
 | `OdoDrive.Usb.configuration_keeps` | `OdoDrive.Usb.Configuration.Theorems` | the reader of descriptors answers any bytes |
 | `OdoDrive.Core.Xhci.stepper_keeps`, `judger_keeps` and `OdoDrive.Core.Usb.devices_keeps` | `OdoDrive.Xhci.Driver.Refinement.Keeps`, `OdoDrive.Xhci.Judge.Refinement`, `OdoDrive.Usb.Devices.Refinement` | the linked code answers what the specifications say, on any content of its memory, with bounded work |
 
+## Theorems to import: Ethernet
+
+| Theorem | In the module | Says |
+|---|---|---|
+| `OdoDrive.Gem.transferAddresses_in_driverRegion` | `OdoDrive.Gem.Driver.Theorems.Kept` | **every address and length that the controller follows lies in the memory that the driver was given,** on every input |
+| `OdoDrive.Gem.driver_keeps` | the same | all of `Driver.Promise`, as for the SD card. Waiting for a frame has no limit, sending one has |
+| `OdoDrive.Gem.port_keeps` | the same | all of `Gem.Port.Promise`: only buffers and frames of the right size are taken, each length that is reported is the one of an accepted frame, and while a frame is sent the driver asks to be called no later than at the end of its time |
+| `OdoDrive.Gem.questions_end` | `OdoDrive.Gem.Driver.Theorems.Ends` | a call asks the controller at most 1,047 questions |
+| `OdoDrive.Gem.units_whole`, with `judge_lined` in `OdoDrive.Gem.Judge.Theorems` | `OdoDrive.Gem.Driver.Theorems.Kept` | what is cleaned before a frame is sent has whole lines of the cache, holds the frame and stays in its share |
+| `OdoDrive.Ethernet.accept_keeps` | `OdoDrive.Ethernet.Frame.Theorems` | a frame counts only if it is whole, has a header and is no longer than its buffer |
+| `OdoDrive.Gem.judge_keeps` | `OdoDrive.Gem.Judge.Theorems` | only a controller and memory that the driver can serve are accepted |
+| `OdoDrive.Core.Gem.stepper_keeps`, `judger_keeps` | `OdoDrive.Gem.Driver.Refinement.Keeps`, `OdoDrive.Gem.Judge.Refinement` | the linked code answers what the specifications say, on any content of its memory, with bounded work |
+
 All of these use only `propext`, `Classical.choice` and `Quot.sound`. The list with their exact statements is
 `lean/OdoDriveAudit/Kept.lean`, and the words they use are defined in `lean/OdoDrive/Promises/Spec.lean`.
 
@@ -58,10 +70,11 @@ device with true bus addresses, cache operations or uncached memory, interrupts,
 |---|---|---|
 | SDHCI 3.00 or later with ADMA2 | Raspberry Pi 5, `brcm,bcm2712-sdhci` | on the emulated board of `rpi5_machine` at commit `2d4161c`. **Not on a real one** |
 | the same | Xilinx Versal | on QEMU's `xlnx-versal-virt`, version 8.2.2. Not on a real one |
-
 | xHCI, at the speeds of USB 1 and 2 | none | on QEMU's `virt` with `qemu-xhci`, version 8.2.2 |
 | the same, inside a DWC3 | Xilinx Versal | on QEMU's `xlnx-versal-virt`. Not on a real one |
 | the same | Raspberry Pi 5, the two in RP1 | **not at all.** No emulator has RP1. Its board part is written, and its test is ready |
+| Cadence GEM with up to 8 queues | Xilinx Versal, Xilinx ZynqMP | on QEMU's `xlnx-versal-virt` and `xlnx-zcu102`, version 8.2.2. Not on real ones |
+| the same | Raspberry Pi 5, the one in RP1 | **not at all,** as for USB. Its board part is written, and its test is ready |
 
 **SD.** Cards of the kinds SDHC and SDXC, at 3.3 volts, up to 50 MHz, with four wires. On both machines, with long and
 with short addresses:
@@ -82,19 +95,27 @@ controllers with random devices behind them. In half of these the controller lie
 controller does it, and compared with what was lent. In the others every good device had to be heard as it was. The test
 that runs each time has 100 of them.
 
+**Ethernet.** Frames of 60 to 1,514 bytes in both directions, each compared when it came back, with long and with short
+addresses. The cable was taken out and put back. The controller was stopped 50 times while frames came in, and no buffer changed
+later.
+
+Beside that, 10,180 answers of the specifications were compared with the linked code, and the whole driver met 200 controllers
+with random queues, sizes and faults: some lied, forgot to send, stood still or lost their link. Every address was followed as a
+controller does it, and compared with what was lent.
+
 [`BOARD_TEST.md`](BOARD_TEST.md) holds the tests on a real board. [`ADDING_A_BOARD.md`](ADDING_A_BOARD.md) says how to
 serve another.
 
 ## Measurements
 
-In [the plan](../planning/PLAN.md), steps 3 and 4. They are instruction counts and say nothing about time.
+In [the plan](../planning/PLAN.md), steps 3 to 5. They are instruction counts and say nothing about time.
 
 ## What is trusted or not proved
 
 - **Assumptions A1 to A7** of the [threat model](THREAT_MODEL.md). The one to know: when the controller says that it is
   done, it is (A3).
 - **That the files say what the standard means:** `lean/OdoDrive/Hardware/Sdhci/Spec.lean`, the same for
-  `Xhci`, and the specifications.
+  `Xhci` and `Gem`, and the specifications.
 - **That a real board works.** The facts about the Raspberry Pi 5 come from reading Linux, and the emulated board was
   built from the same source.
 - **That a device is found.** The promises allow a driver that hears nothing. The tests show the rest.
@@ -105,3 +126,5 @@ In [the plan](../planning/PLAN.md), steps 3 and 4. They are instruction counts a
   one side to the other. None of these four touches a device. The same files of `crates/odo-drive-usb/src/` do the same
   for USB, with two additions. `registers.rs` reads where the controller says that its registers are. `driver.rs` copies
   what a device sent out of the shared memory, each word once, and `board.rs` changes bits of a DWC3's global registers.
+  The same files of `crates/odo-drive-net/src/` do for Ethernet what those for the SD card do, and none of them touches a
+  device.

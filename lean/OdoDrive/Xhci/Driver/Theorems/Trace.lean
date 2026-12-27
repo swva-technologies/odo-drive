@@ -12,17 +12,6 @@ is as it was, and so is every cell that the call does not name.
 
 namespace OdoDrive.Xhci
 
-/-- What some actions add to the trace. -/
-def added (actions : List Action) : Trace := (actions.filterMap Action.event).reverse
-
-@[simp] theorem added_nil : added [] = [] := rfl
-
-theorem added_cons (a : Action) (l : List Action) : added (a :: l) = added l ++ a.event.toList := by
-  unfold added; rw [List.filterMap_cons]; cases a.event <;> simp
-
-theorem added_append (l l' : List Action) : added (l ++ l') = added l' ++ added l := by
-  unfold added; rw [List.filterMap_append, List.reverse_append]
-
 /-! ## What was last seen in an event -/
 
 /-- What the driver last loaded or stored at this address had this cycle bit. -/
@@ -52,20 +41,6 @@ theorem Seen.new {t : Trace} {at_ : Nat} {b : Bool} {words : List Nat} (h : Seen
   exact ⟨before, after, old, rest, h0, h1, h2, h3 ▸ hb⟩
 
 /-! ## What was written -/
-
-@[simp] theorem wrote_write {t : Trace} {r v x y : Nat} : Trace.Wrote (.write r v :: t) x y ↔ t.Wrote x y := .rfl
-@[simp] theorem wrote_read {t : Trace} {r v x y : Nat} : Trace.Wrote (.read r v :: t) x y ↔ t.Wrote x y := .rfl
-@[simp] theorem wrote_load {t : Trace} {a f x y : Nat} {ws : List Nat} :
-    Trace.Wrote (.load a ws f :: t) x y ↔ t.Wrote x y := .rfl
-
-theorem wrote_same {t : Trace} {a last k v : Nat} {ws : List Nat} (h : ws[k]? = some v) :
-    Trace.Wrote (.store a ws last :: t) (a + 4 * k) v := by
-  have hk : k < ws.length := (List.getElem?_eq_some_iff.mp h).1
-  rw [Trace.Wrote, ite_eq_left (by omega), show (a + 4 * k - a) / 4 = k by omega]; exact h
-
-theorem wrote_other {t : Trace} {a last x v : Nat} {ws : List Nat} (hx : x < a ∨ a + 4 * ws.length ≤ x) :
-    Trace.Wrote (.store a ws last :: t) x v ↔ t.Wrote x v := by
-  rw [Trace.Wrote, ite_eq_right (by omega)]
 
 /-- Cell `i` was written with these words, and not since. -/
 def Holds (c : Config) (t : Trace) (i : Nat) (ws : List Nat) : Prop :=

@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
-import OdoDrive.Promises.Spec
+import OdoDrive.Grant.Spec
 
 /-!
 # The xHCI driver
@@ -635,7 +635,7 @@ def step (c : Config) (s : State) (i : Input Work) : Answer :=
   | .time now => tick c s now
 
 /-- The driver. -/
-def host : Host where
+abbrev host : Host where
   State := State
   start := start
   step := step
@@ -662,9 +662,6 @@ that the theorem about the core is about every content that they can have.
 
 /-- How many words there are. -/
 abbrev room : Nat := 880
-
-/-- How memory is shared. -/
-def sharingOf (n : Nat) : Sharing := if n = 0 then .same else .lines n
 
 /-- The configuration in some words. -/
 def configOf (words : Nat → UInt64) : Config where

@@ -573,7 +573,7 @@ structure Host where
 
 /-- As one of the drivers of section 3. That a keyboard sends nothing for a day is no fault, so a wait
 for its next report has no limit. All other work has one. -/
-def Host.driver (host : Host) : Driver where
+abbrev Host.driver (host : Host) : Driver where
   hardware := hardware
   Config := Config
   Valid := Config.Valid
@@ -829,101 +829,6 @@ end Usb
 
 /-! ## 6. Ethernet, on a Cadence GEM -/
 
-namespace Gem
-
-/-- What the driver has to know of a controller. -/
-structure Config where
-  /-- Its memory. -/
-  memory : Memory
-  /-- Whether its descriptors have addresses of 64 bits. -/
-  wide : Bool
-  /-- How many queues it has. The driver uses the first. -/
-  queues : Nat
-  /-- How many descriptors the receive ring has. -/
-  receives : Nat
-  /-- How many descriptors the transmit ring has. -/
-  sends : Nat
-  /-- The size of a receive buffer. -/
-  buffer : Nat
-  /-- How long sending a frame may take. -/
-  limit : Nat
-
-/-- The size of a descriptor. -/
-def Config.entry (c : Config) : Nat := if c.wide then 16 else 8
-
-/-- The configurations that the driver accepts. -/
-structure Config.Valid (c : Config) : Prop where
-  /-- The memory is as every device's has to be. -/
-  memory : c.memory.Valid
-  /-- Short addresses reach only the first 4 GiB. -/
-  short : c.wide = false → c.memory.addressBits = 32
-  /-- The controller marks descriptors that lie side by side. So a line of the cache may hold no more
-  than one of them, or the rings must not need such care. -/
-  marks : ∀ n, c.memory.rings = .lines n → n ≤ c.entry ∧ c.entry % n = 0
-  /-- There is a first queue. -/
-  queues : 1 ≤ c.queues ∧ c.queues ≤ 16
-  /-- Both rings fit, with one descriptor in each direction for the queues that are not used. -/
-  rings : 1 ≤ c.receives ∧ 1 ≤ c.sends ∧
-    (c.receives + c.sends + 2) * c.entry ≤ c.memory.grant.rings.length ∧
-    c.memory.grant.rings.start % c.entry = 0
-  /-- A buffer holds the largest frame without a tag, and has a size that the register can state. -/
-  buffer : c.buffer % 64 = 0 ∧ 1536 ≤ c.buffer ∧ c.buffer ≤ 64 * 255
-
-/-- What Design Configuration 6 has to say: the queues have no gap, and bit 23 is long addresses. -/
-def Config.Agrees (c : Config) (registers : Nat → Nat) : Prop :=
-  (∀ q, 1 ≤ q → q < 16 → (bit (registers design) q ↔ q < c.queues)) ∧
-    (c.wide = true → bit (registers design) 23)
-
-/-- The register that `Config.Agrees` reads. -/
-def capabilities : List Nat := [design]
-
-/-- What the caller can ask of a network port. -/
-inductive Job where
-  /-- Put the next frame that comes in into this buffer. -/
-  | receive (buffer : Span)
-  /-- Send this frame. The controller adds its checksum. -/
-  | send (frame : Span)
-
-/-- The GEM driver. -/
-structure Port where
-  /-- What it remembers. -/
-  State : Type
-  /-- How it starts. -/
-  start : Config → State
-  /-- One call. -/
-  step : Config → State → Input Job → State × List Action × List (News Job)
-
-/-- As one of the drivers of section 3. A wait for a frame has no limit. -/
-def Port.driver (port : Port) : Driver where
-  hardware := hardware
-  Config := Config
-  Valid := Config.Valid
-  capabilities := capabilities
-  Agrees := Config.Agrees
-  memory := Config.memory
-  Request := Job
-  buffers
-    | .receive b | .send b => [b]
-  limit c
-    | .receive _ => none
-    | .send _ => some c.limit
-  State := port.State
-  start := port.start
-  step := port.step
-
-/-- What the GEM driver promises beside `Driver.Promise`, by which a frame that is longer than its
-buffer never succeeds. -/
-structure Port.Promise (port : Port) : Prop where
-  /-- It takes only buffers of the size that the controller was told, and only frames with a header
-  and no longer than Ethernet's largest without a tag. -/
-  sizes : ∀ (c : Config) (h : History port.driver) (job : Job) (k : Nat), c.Valid →
-    port.driver.Happens c h → .accepted k job ∈ (port.step c h.state (.submit job)).2.2 →
-      match job with
-      | .receive b => b.length = c.buffer
-      | .send f => 14 ≤ f.length ∧ f.length ≤ 1514
-
-end Gem
-
 namespace Ethernet
 
 /-- What a controller of any family says of a frame that came in. -/
@@ -941,5 +846,170 @@ structure Frame.Promise (accept : (buffer : Nat) → Claim → Option Nat) : Pro
     claim.whole = true ∧ n = claim.length ∧ 14 ≤ n ∧ n ≤ buffer
 
 end Ethernet
+
+namespace Gem
+
+/-- One thing that a board wants of its link chip before the first link: write `ask` to a register, read it, keep
+some bits and set others, and write that back. -/
+structure Fix where
+  /-- The register, 0 to 31. -/
+  register : Nat
+  /-- What is written first. It selects what the register shows. -/
+  ask : Nat
+  /-- The bits that are kept. -/
+  keep : Nat
+  /-- The bits that are set. -/
+  set : Nat
+  deriving DecidableEq, Repr
+
+/-- What the driver has to know of a controller. -/
+structure Config where
+  /-- Its memory. -/
+  memory : Memory
+  /-- Whether its descriptors have addresses of 64 bits. -/
+  wide : Bool
+  /-- How many queues it has. The driver uses the first. -/
+  queues : Nat
+  /-- How many descriptors it may read ahead. -/
+  ahead : Nat
+  /-- Whether reading the interrupts clears them. If not, they are written back. -/
+  clears : Bool
+  /-- The width of its way to memory, as the register wants it: 0 for 32 bits, 1 for 64, 2 for 128. -/
+  bus : Nat
+  /-- Whether it has the register for the pins to the link chip. -/
+  hasPins : Bool
+  /-- What the board part wants in that register. -/
+  pins : Nat
+  /-- The address of the link chip. -/
+  chip : Nat
+  /-- How the clock for talking to it is divided, as the register wants it. -/
+  divider : Nat
+  /-- What the board part wants of it. -/
+  fixes : List Fix
+  /-- How many descriptors the receive ring has. -/
+  receives : Nat
+  /-- How many descriptors the transmit ring has. -/
+  sends : Nat
+  /-- The size of a receive buffer, and of the shares into which the memory for buffers is divided. -/
+  buffer : Nat
+  /-- How many shares there are. -/
+  shares : Nat
+  /-- How long sending a frame may take. -/
+  limit : Nat
+
+/-- The size of a descriptor. -/
+def Config.entry (c : Config) : Nat := if c.wide then 16 else 8
+
+/-- The range lies within one block of 4 GiB, so all addresses in it have the same upper half. -/
+def OneBlock (s : Span) : Prop := s.start % 2 ^ 32 + s.length ≤ 2 ^ 32
+
+instance (s : Span) : Decidable (OneBlock s) := inferInstanceAs (Decidable (_ ≤ _))
+
+/-- The configurations that the driver accepts. -/
+structure Config.Valid (c : Config) : Prop where
+  /-- The memory is as every device's has to be. -/
+  memory : c.memory.Valid
+  /-- Short addresses reach only the first 4 GiB. -/
+  short : c.wide = false → c.memory.addressBits = 32
+  /-- The controller marks descriptors that lie side by side. So a line of the cache may hold no more
+  than one of them, or the rings must not need such care. -/
+  marks : ∀ n, c.memory.rings = .lines n → n ≤ c.entry ∧ c.entry % n = 0
+  /-- There is a first queue, and no more than have registers that are known. -/
+  queues : 1 ≤ c.queues ∧ c.queues ≤ 8
+  /-- Both rings fit, with one descriptor in each direction for the queues that are not used, and with those that
+  the controller may read ahead behind them. -/
+  rings : (1 ≤ c.receives ∧ c.receives ≤ 256) ∧ (1 ≤ c.sends ∧ c.sends ≤ 256) ∧
+    (c.receives + c.sends + 2 + c.ahead) * c.entry ≤ c.memory.grant.rings.length ∧
+    c.memory.grant.rings.start % c.entry = 0
+  /-- One register holds the upper half of the address of all rings of one direction. -/
+  block : OneBlock c.memory.grant.rings
+  /-- A buffer holds the largest frame without a tag, and has a size that the register can state. -/
+  buffer : c.buffer % 64 = 0 ∧ 1536 ≤ c.buffer ∧ c.buffer ≤ 64 * 255
+  /-- The buffers are one range in one block, which holds the shares. Two shares have no line in common. -/
+  shares : ∃ data, c.memory.grant.buffers = [data] ∧ data.start % 64 = 0 ∧ OneBlock data ∧
+    (1 ≤ c.shares ∧ c.shares ≤ 1024) ∧ c.shares * c.buffer ≤ data.length ∧
+    ∀ n, c.memory.buffers = .lines n → c.buffer % n = 0
+  /-- What the board part says has room in the registers. -/
+  board : c.bus ≤ 2 ∧ c.pins < 2 ^ 32 ∧ c.chip < 32 ∧ c.divider < 8 ∧ c.fixes.length ≤ 4 ∧
+    ∀ f ∈ c.fixes, f.register < 32 ∧ f.ask < 2 ^ 16 ∧ f.keep < 2 ^ 16 ∧ f.set < 2 ^ 16
+
+/-- What the design registers have to say: the queues have no gap, bit 23 of the sixth is long addresses, and the
+controller reads no further ahead than there is room. -/
+def Config.Agrees (c : Config) (registers : Nat → Nat) : Prop :=
+  (∀ q, 1 ≤ q → q < 16 → (bit (registers design) q ↔ q < c.queues)) ∧
+    (c.wide = true → bit (registers design) 23) ∧
+    (∀ receives, Gem.ahead (registers design10) receives ≤ c.ahead) ∧
+    c.clears = bit (registers design1) 23 ∧ c.hasPins = bit (registers design1) 9 ∧
+    c.bus = (if bits (registers design1) 25 3 = 4 then 2 else if bits (registers design1) 25 3 = 2 then 1 else 0)
+
+/-- The registers that `Config.Agrees` reads. -/
+def capabilities : List Nat := [design, design1, design10]
+
+/-- What the caller can ask of a network port. -/
+inductive Job where
+  /-- Put the next frame that comes in into this buffer. -/
+  | receive (buffer : Span)
+  /-- Send this frame. The controller adds its checksum. -/
+  | send (frame : Span)
+  deriving DecidableEq
+
+/-- What the controller says of a frame that came in, in the second word of a descriptor. -/
+def claim (word : Nat) : Ethernet.Claim := ⟨bit word 14 && bit word 15, bits word 0 13⟩
+
+/-- The GEM driver. -/
+structure Port where
+  /-- What it remembers. -/
+  State : Type
+  /-- How it starts. -/
+  start : Config → State
+  /-- One call. -/
+  step : Config → State → Input Job → State × List Action × List (News Job)
+  /-- When the caller has to call again, if no interrupt comes before. -/
+  wake : State → Nat
+  /-- How it judges a frame that came in. -/
+  accept : (buffer : Nat) → Ethernet.Claim → Option Nat
+
+/-- As one of the drivers of section 3. A wait for a frame has no limit. -/
+abbrev Port.driver (port : Port) : Driver where
+  hardware := hardware
+  Config := Config
+  Valid := Config.Valid
+  capabilities := capabilities
+  Agrees := Config.Agrees
+  memory := Config.memory
+  Request := Job
+  buffers
+    | .receive b | .send b => [b]
+  limit c
+    | .receive _ => none
+    | .send _ => some c.limit
+  State := port.State
+  start := port.start
+  step := port.step
+
+/-- What the GEM driver promises beside `Driver.Promise`. -/
+structure Port.Promise (port : Port) : Prop where
+  /-- It takes only buffers of the size that the controller was told, and only frames with a header
+  and no longer than Ethernet's largest without a tag. -/
+  sizes : ∀ (c : Config) (h : History port.driver) (job : Job) (k : Nat), c.Valid →
+    port.driver.Happens c h → .accepted k job ∈ (port.step c h.state (.submit job)).2.2 →
+      match job with
+      | .receive b => b.length = c.buffer
+      | .send f => 14 ≤ f.length ∧ f.length ≤ 1514
+  /-- What it says of a frame that came in is what the controller has just said in a descriptor, if that can be
+  accepted. A frame that was sent has the length that the caller gave it. -/
+  lengths : ∀ (c : Config) (h : History port.driver) i k job t n moved, c.Valid → port.driver.Happens c h →
+    h.Accepted k job t n → .finished k (some moved) ∈ (port.step c h.state i).2.2 →
+      match job with
+      | .receive _ => ∃ a words, i = .words a words 0 ∧ port.accept c.buffer (claim (words.getD 1 0)) = some moved
+      | .send f => moved = f.length
+  /-- It accepts frames as `Ethernet.Frame.Promise` says. -/
+  accepts : Ethernet.Frame.Promise port.accept
+  /-- While a frame is being sent, the driver asks to be called no later than at the end of its time. -/
+  wakes_in_time : ∀ (c : Config) (h : History port.driver) k job t n most, c.Valid →
+    port.driver.Happens c h → h.Accepted k job t n → port.driver.limit c job = some most →
+      k ∉ h.finished → port.wake h.state ≤ n + most
+
+end Gem
 
 end OdoDrive

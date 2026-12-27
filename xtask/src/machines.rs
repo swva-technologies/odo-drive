@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Runs the drivers on emulated machines. That for SD cards runs on two, each with a card of its own. This takes the card
-//! out while it runs, and compares it with what had to come of it. `user.rs` does the same for USB. It also makes what
+//! out while it runs, and compares it with what had to come of it. `user.rs` does the same for USB, and `network.rs` for
+//! Ethernet. It also makes what
 //! the tests on a real board need, and runs the one for the SD card on the emulated board first.
 //!
 //! One is the `xlnx-versal-virt` of any QEMU. The other is a Raspberry Pi 5, which only the QEMU of
@@ -157,7 +158,11 @@ fn program(root: &Path, real: Option<&str>) -> Option<PathBuf> {
 
 /// Makes what `docs/BOARD_TEST.md` asks for: a program for each driver as a kernel, and a card.
 pub(crate) fn board(root: &Path) -> bool {
-    for (feature, name) in [("board", "kernel_2712.img"), ("usb", "usb/kernel_2712.img")] {
+    for (feature, name) in [
+        ("board", "kernel_2712.img"),
+        ("usb", "usb/kernel_2712.img"),
+        ("net", "net/kernel_2712.img"),
+    ] {
         let kernel = root.join("target/board").join(name);
         let made = program(root, Some(feature)).is_some_and(|program| {
             let directory = kernel.parent().map_or(Ok(()), fs::create_dir_all);
@@ -235,6 +240,7 @@ pub(crate) fn both(root: &Path) -> bool {
     });
     // After those, because here a user waits for answers.
     let good = crate::user::both(&program, &work) && good;
+    let good = crate::network::both(&program, &work) && good;
     let _ = fs::remove_dir_all(&work);
     good
 }

@@ -28,17 +28,27 @@ For the USB driver there are two parts, both data:
 
 A list that names a register which is not in `dwc3::Global` is refused when it is used.
 
+For the Ethernet driver it is a `Board` of `odo-drive-net`, which is data too:
+
+| Field | Says |
+|---|---|
+| `chip` | the address of the link chip |
+| `clock` | the clock from which the controller makes the one to the link chip, in MHz |
+| `pins` | what goes into the register for the pins to the link chip |
+| `fixes` | up to 4 registers of the link chip: what is written first, which bits are then kept, and which are set |
+
 ## How to add one
 
 1. Look up in the board's device tree and in its Linux driver what the controller needs beside the standard. Read
    for facts and copy no code.
 2. If it needs nothing, use `PLAIN` and `BoardRegisters::none()`, and go to step 5.
 3. If it needs a clock or some writes, add a module to `crates/odo-drive-sd/src/board.rs` like `bcm2712`: the layout
-   of its registers and one `Board`. For USB, add one to `crates/odo-drive-usb/src/board.rs` like `rp1`.
+   of its registers and one `Board`. For USB, add one to `crates/odo-drive-usb/src/board.rs` like `rp1`,
+   and for Ethernet one to that of `odo-drive-net`.
 4. If it needs something else, such as another order of steps or a register that must be read first, it does not fit.
    Tell the maintainer. That is a new field in the configuration, with a promise about it, and not a second driver.
-5. Add the machine to `run` in `crates/odo-drive-test/src/sd_machine.rs` or `usb_machine.rs`, and to
-   `xtask/src/machines.rs` or `user.rs` if QEMU has it.
+5. Add the machine to `run` in `crates/odo-drive-test/src/sd_machine.rs`, `usb_machine.rs` or `net_machine.rs`, and to
+   `xtask/src/machines.rs`, `user.rs` or `network.rs` if QEMU has it.
 6. Name it in [`HANDOVER.md`](HANDOVER.md), with how it was tested.
 
 ## Shown on two machines
@@ -58,6 +68,14 @@ Both run the same program, byte for byte, with the same driver in it: `cargo xta
 | Controller | `qemu-xhci`, on PCI | a DWC3 | two DWC3 in RP1 |
 | Board part | none | `dwc3::PLAIN`: one register | the module `rp1`: four registers |
 | Lines of code for it | 0 | 1 | 40 |
+| Lines of proof for it | 0 | 0 | 0 |
+| Run | yes, emulated | yes, emulated | not yet |
+
+| Ethernet | Xilinx Versal | Xilinx ZynqMP | Raspberry Pi 5 |
+|---|---|---|---|
+| Controller | a GEM with 2 queues | another revision of it | `raspberrypi,rp1-gem` |
+| Board part | four values | the same | the module `rp1`: four values and two fixes |
+| Lines of code for it | 6 | 0 | 30 |
 | Lines of proof for it | 0 | 0 | 0 |
 | Run | yes, emulated | yes, emulated | not yet |
 

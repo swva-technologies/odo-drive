@@ -1,19 +1,20 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Plan
 
-The order of work for version 0.1.6 and after. Steps run in order, and each starts when the one before is
+The order of work for version 0.1.7 and after. Steps run in order, and each starts when the one before is
 merged. The numbers are the order.
 
-**Status: step 4 is merged. The drivers for SD cards and for USB are proved, and each runs on two emulated
-machines. Neither has run on a real board. Step 5 is next.**
+**Status: step 4 is merged, and step 5 is under review. All three drivers are proved, and each runs on two emulated
+machines. None has run on a real board.**
 
 | Step | Result | Status |
 |---|---|---|
 | 1 | Rules, threat model, plan and theorem statements | merged |
 | 2 | The shared part: memory, the general theorem, register access, gates | merged |
 | 3 | SD card on SDHCI, the pilot. It is measured | merged |
-| 4 | USB on xHCI: hubs, keyboards and mice | under review |
-| 5 | Ethernet on the Cadence GEM family | |
+| 4 | USB on xHCI: hubs, keyboards and mice | merged |
+| 5 | Ethernet on the Cadence GEM family | under review |
+| 6 | The modes of SD cards at 1.8 volts (decision D32) | |
 
 ## The three layers
 
@@ -139,7 +140,7 @@ Decision D33 says what the layout is. Names, statements and proofs stay as they 
 |---|---|---|
 | L.1 | The shared units: `Memory`, `Words`, `Actions`, `Confined` and the test core. The gates, with a list of the modules that have not moved | merged |
 | L.2 | The SD card: `Sdhci/Driver` and `Sdhci/Judge`. The build learns to link a core from two modules | merged |
-| L.3 | `Hardware` and `Promises`, after step 4 is merged, which changes both. The list is then empty and goes. `CLAUDE.md` states the rule, and `docs/LEAN_LAYOUT.md` describes it | under review |
+| L.3 | `Hardware` and `Promises`, after step 4 is merged, which changes both. The list is then empty and goes. `CLAUDE.md` states the rule, and `docs/LEAN_LAYOUT.md` describes it | merged |
 
 ## Step 4: USB
 
@@ -193,7 +194,7 @@ The test fails if a key takes more than 20,000. A driver with nothing to do does
 
 | Row | Work | Needs |
 |---|---|---|
-| 5.1 | Read the chapter on Ethernet of RP1's data sheet, and on the board how many queues the controller has and how it says that receiving has stopped. If `Gem.hardware` is wrong, the maintainer hears it first | |
+| 5.1 | What the controller does, from Linux, from QEMU's model and from what its registers say. RP1's data sheet agrees with the board part, but does not describe the controller's own registers: it names Cadence's guide for them, which was not read. How many queues the board has the driver reads itself. Whether receiving can stop late is a part of the board test | |
 | 5.2 | The core that judges the controller | 5.1 |
 | 5.3 | Rings, frames and the link, with proof of `Driver.Promise`, `Gem.Port.Promise` and `Ethernet.Frame.Promise` | 5.2 |
 | 5.4 | `odo-drive-net`, with the board part for the link chip and the clock | 5.3 |
@@ -202,16 +203,50 @@ The test fails if a key takes more than 20,000. A driver with nothing to do does
 
 No offloads. Another Ethernet controller would keep the small interface to the caller. It is not built.
 
+**What it measured.** Instructions under QEMU, `cargo xtask image`, on 27 December 2026. They are no times.
+
+| Work of the core for a frame, with long addresses | Compiled from Lean | Written in Rust |
+|---|---|---|
+| Take a buffer for a frame that comes in | 202 | 235 |
+| From the interrupt until that frame is handed over | 557 | 420 |
+| Take a frame to send | 239 | 281 |
+| From the interrupt until it is over | 703 | 487 |
+
+| The whole driver, for a frame that comes in | Instructions | The bare accesses, with their addresses checked |
+|---|---|---|
+| One at a time | 2,007 | 189 |
+| Four at once | 1,539 for each | 130 for each |
+
+The test fails if the core takes more than half as many again as the Rust version.
+
+| Size | |
+|---|---|
+| Machine code of the cores | 8,260 bytes with their constants |
+| The cores in Lean | 687 lines |
+| What they have to do, in Lean: the specifications and the hardware | 954 lines |
+| Proofs: that the specifications keep the promises, and that the cores are the specifications | 3,073 and 2,272 lines |
+| The driver in Rust, with its registers and board part | 569 lines |
+
+**What this says.**
+
+- **The core is about as good as Rust,** and has no loop at all. Most of a frame's 1,500 to 2,000 instructions are not the core's:
+  they go into reading the list and into carrying it out. If the load on the board is too high, that is the place to look at.
+- **What the driver may be told was too narrow.** The model from step 1 did not know that these controllers read descriptors
+  ahead, past the end of a ring, and that one register holds the upper half of all addresses of rings. Linux shows both.
+  The model, the configuration and the promises say so now.
+- **Reviewing the time of a request found a gap.** A frame that was handed over after a long pause could be out of time at
+  once. No promise was broken. `submit` now looks at the clock first, and the fault is one that the gates plant.
+- **About 8 lines of proof** stand for each line of the cores, as before.
+
 ## Machines for the tests
 
-Each driver has two. All exist, so nothing has to be left out of the brief. QEMU's version for the machines
-marked "started" was 8.2.2, and their controllers' registers were read there on 26 December 2026.
+Each driver has two. All exist, so nothing has to be left out of the brief.
 
 | Driver | First machine | Second machine | Seen |
 |---|---|---|---|
 | SD card | `raspi5b` of `swva-technologies/rpi5_machine` | `xlnx-versal-virt`, SDHCI version 3 with ADMA2 and long addresses | both, with this driver |
 | USB | `virt` with `qemu-xhci` on PCI | `xlnx-versal-virt`, an xHCI inside a DWC3 as in RP1 | both, with this driver |
-| Ethernet | `xlnx-versal-virt`, GEM with two queues and long addresses | `xlnx-zcu102`, another revision of it, on Cortex-A53 | both started |
+| Ethernet | `xlnx-versal-virt`, GEM with two queues and long addresses | `xlnx-zcu102`, another revision of it, on Cortex-A53 | both, with this driver |
 
 Cards on `virt` with `sdhci-pci` add a controller that has short addresses only.
 
@@ -262,7 +297,7 @@ in Odo's pull request #43, at commit `4531bc9`. They were not yet on its `main`.
 
 | Question | Closes in |
 |---|---|
-| How long a request takes, and whether the two drivers work on a real Raspberry Pi 5 | `docs/BOARD_TEST.md` |
+| How long a request takes, and whether the three drivers work on a real Raspberry Pi 5 | `docs/BOARD_TEST.md` |
 | Whether each of RP1's USB controllers has its two ports for USB 2 before the one for USB 3 | `docs/BOARD_TEST.md` |
-| How the driver learns that a GEM stopped receiving | 5.1 |
-| How many queues RP1's GEM has | 5.1 |
+| Whether a GEM can still write a frame after it says that receiving is off | `docs/BOARD_TEST.md`. RP1's data sheet does not say it |
+| How many queues RP1's GEM has, and how far it reads ahead | `docs/BOARD_TEST.md` |

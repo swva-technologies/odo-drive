@@ -84,4 +84,52 @@ theorem Trace.word_apart {t : Trace} {a last x v : Nat} {words : List Nat}
     Trace.Word (.store a words last :: t) x v ↔ Trace.Word t x v := by
   rw [Trace.Word, ite_eq_right (by omega)]
 
+@[simp] theorem word_write {t : Trace} {r v x y : Nat} : Trace.Word (.write r v :: t) x y ↔ t.Word x y := .rfl
+@[simp] theorem word_read {t : Trace} {r v x y : Nat} : Trace.Word (.read r v :: t) x y ↔ t.Word x y := .rfl
+@[simp] theorem word_load {t : Trace} {a f x y : Nat} {ws : List Nat} :
+    Trace.Word (.load a ws f :: t) x y ↔ t.Word x y := .rfl
+@[simp] theorem word_board {t : Trace} {r v x y : Nat} : Trace.Word (.board r v :: t) x y ↔ t.Word x y := .rfl
+
+/-- Every word may hold something. -/
+theorem word_exists (t : Trace) (x : Nat) : ∃ v, t.Word x v := by
+  induction t with
+  | nil => exact ⟨0, trivial⟩
+  | cons e t ih =>
+    cases e with
+    | store a ws last =>
+      by_cases h : a ≤ x ∧ x < a + 4 * ws.length ∧ (x - a) % 4 = 0
+      · have : (x - a) / 4 < ws.length := by omega
+        exact ⟨ws[(x - a) / 4], by rw [Trace.Word, ite_eq_left h]; exact List.getElem?_eq_getElem this⟩
+      · obtain ⟨v, h'⟩ := ih; exact ⟨v, by rw [Trace.Word, ite_eq_right h]; exact h'⟩
+    | write | read | load | board => exact ih
+
+/-! ## What was written -/
+
+@[simp] theorem wrote_write {t : Trace} {r v x y : Nat} : Trace.Wrote (.write r v :: t) x y ↔ t.Wrote x y := .rfl
+@[simp] theorem wrote_read {t : Trace} {r v x y : Nat} : Trace.Wrote (.read r v :: t) x y ↔ t.Wrote x y := .rfl
+@[simp] theorem wrote_load {t : Trace} {a f x y : Nat} {ws : List Nat} :
+    Trace.Wrote (.load a ws f :: t) x y ↔ t.Wrote x y := .rfl
+
+theorem wrote_same {t : Trace} {a last k v : Nat} {ws : List Nat} (h : ws[k]? = some v) :
+    Trace.Wrote (.store a ws last :: t) (a + 4 * k) v := by
+  have hk : k < ws.length := (List.getElem?_eq_some_iff.mp h).1
+  rw [Trace.Wrote, ite_eq_left (by omega), show (a + 4 * k - a) / 4 = k by omega]; exact h
+
+theorem wrote_other {t : Trace} {a last x v : Nat} {ws : List Nat} (hx : x < a ∨ a + 4 * ws.length ≤ x) :
+    Trace.Wrote (.store a ws last :: t) x v ↔ t.Wrote x v := by
+  rw [Trace.Wrote, ite_eq_right (by omega)]
+
+/-! ## Lists of actions -/
+
+/-- What some actions add to the trace. -/
+def added (actions : List Action) : Trace := (actions.filterMap Action.event).reverse
+
+@[simp] theorem added_nil : added [] = [] := rfl
+
+theorem added_cons (a : Action) (l : List Action) : added (a :: l) = added l ++ a.event.toList := by
+  unfold added; rw [List.filterMap_cons]; cases a.event <;> simp
+
+theorem added_append (l l' : List Action) : added (l ++ l') = added l' ++ added l := by
+  unfold added; rw [List.filterMap_append, List.reverse_append]
+
 end OdoDrive

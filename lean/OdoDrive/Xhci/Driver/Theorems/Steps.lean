@@ -61,7 +61,7 @@ theorem Good.gives_up (g : Good c s t time loans) (n : Nat) : ∃ loans', Says c
     have hr : s.phase = running := Decidable.byContradiction fun e => by have := g.idle e; omega
     obtain ⟨x, h1, h2, h3⟩ := (has_busy hm).mp (g.lanes _ (by omega))
     refine ⟨loans.set (4 * s.slot) (some { x with over := true }), ?_, ?_, rfl, rfl, rfl, rfl, rfl, rfl⟩
-    · rw [h3.ticket]; exact .ends _ x none h1 h2 nofun .nil
+    · rw [h3.ticket]; exact .ends (d := driver) _ x none h1 h2 nofun .nil
     · exact { now := g.now, kept := g.kept, told := g.told, ports := g.ports
               cycles := ⟨g.cycles.1, fun k => by rw [set_lane]; split; exact g.cycles.2 _; exact g.cycles.2 _⟩
               idle := fun _ => rfl, still := g.still, zero := g.zero
@@ -216,7 +216,7 @@ theorem says_freed {k : Nat} {e : Event} (hl : (s.lanes k).Has c t k (loans k))
     · rw [ite_eq_left h5]
       obtain ⟨x, h1, h3, h4⟩ := (has_dead h5).mp hl
       rw [h4.ticket]
-      exact .returns k x h1 h3 (d x h1 h4) .nil
+      exact .returns (d := driver) k x h1 h3 (d x h1 h4) .nil
     · rw [ite_eq_right h5, Loans.set_same ((has_none h2 h5).mp hl)]; exact .nil
 
 /-- One more lane is closed after the controller stood still. -/

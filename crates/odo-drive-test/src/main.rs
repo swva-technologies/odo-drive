@@ -4,11 +4,12 @@
 //! It runs on the host and as a bare-metal program under QEMU, and does the same in both:
 //!
 //! * replays what the specification of the action lists says against the linked cores (`lists`);
-//! * does the same for the SD card driver and its judge (`sd`), and for the USB driver's (`usb`);
+//! * does the same for the drivers of SD cards (`sd`), of USB (`usb`) and of Ethernet (`net`), with their judges;
 //! * carries out lists on a machine that answers each read with another value, and checks each step
 //!   (`hostile`);
 //! * runs the whole SD card driver with controllers and cards that lie, stall and go away (`sd_hostile`);
-//! * does the same with the whole USB driver, controllers and devices (`usb_hostile`);
+//! * does the same with the whole USB driver, controllers and devices (`usb_hostile`), and with the whole Ethernet
+//!   driver (`net_hostile`);
 //! * uses registers and shared memory in ordinary memory, and outside of it (`memory`).
 //!
 //! The bare-metal form also reads a register of QEMU's machine that changes with each read, and counts
@@ -18,10 +19,19 @@
 
 #[cfg(target_os = "none")]
 mod bare_metal;
+mod constant;
 mod dice;
 mod hostile;
 mod lists;
 mod memory;
+mod net;
+mod net_hostile;
+#[cfg(target_os = "none")]
+mod net_machine;
+mod net_measure;
+#[cfg(target_os = "none")]
+mod net_packets;
+mod net_written;
 mod sd;
 mod sd_hostile;
 #[cfg(target_os = "none")]
@@ -38,24 +48,32 @@ mod vectors;
 mod written;
 
 /// Runs everything that both forms do. The answer is how many vectors agreed: of lists, of the SD card driver, of
-/// the driver of an xHCI controller, and of USB devices.
-fn all() -> Result<[usize; 4], vectors::Failure> {
+/// the driver of an xHCI controller, of USB devices, and of the Ethernet driver.
+fn all() -> Result<[usize; 5], vectors::Failure> {
     let agreed = lists::replay::<lists::Linked>()?;
     lists::replay::<lists::Written>()?;
     hostile::check()?;
     memory::check()?;
     sd_hostile::check()?;
     usb_hostile::check()?;
-    Ok([agreed, sd::replay()?, usb::controller()?, usb::devices()?])
+    net_hostile::check()?;
+    Ok([
+        agreed,
+        sd::replay()?,
+        usb::controller()?,
+        usb::devices()?,
+        net::replay()?,
+    ])
 }
 
 /// Says how many vectors agreed.
-fn say(out: &mut impl core::fmt::Write, agreed: [usize; 4]) {
+fn say(out: &mut impl core::fmt::Write, agreed: [usize; 5]) {
     let of = [
         "lists of actions",
         "SD card driver",
         "driver of an xHCI controller",
         "hubs, keyboards and mice",
+        "Ethernet driver",
     ];
     for (of, agreed) in of.into_iter().zip(agreed) {
         let _ = writeln!(out, "{of}: {agreed} vectors agree with the specification");
@@ -70,6 +88,7 @@ fn main() -> Result<(), vectors::Failure> {
     // Nothing is counted here, but both versions have to do the same.
     sd_measure::measure(&mut String::new(), || 0)?;
     usb_measure::measure(&mut String::new(), || 0)?;
+    net_measure::measure(&mut String::new(), || 0)?;
     println!("hostile devices, registers and shared memory: as they should be");
     Ok(())
 }

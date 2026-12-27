@@ -86,45 +86,57 @@ impl Machine {
 
     /// Runs the program on it.
     fn run(&self, program: &Path, work: &Path) -> Result<(), String> {
-        let said = |error: std::io::Error| error.to_string();
-        let (name, program) = (self.name, program.display());
-        let monitor = work.join(name);
         let mut command = Command::new("timeout");
         command.args(["60", "qemu-system-aarch64"]);
         // The only thread has to find time to take a device out while the processor waits.
-        command.args(["-accel", "tcg,thread=single", "-display", "none"]);
+        command.args(["-accel", "tcg,thread=single"]);
         command.args(self.arguments.split_whitespace());
+        let first = format!("usb-kbd,id=key,bus={},port={}", self.bus, self.port);
+        command.args(["-device", &first]);
+        let program = program.display().to_string();
         if self.kernel {
-            command.args(["-kernel", &program.to_string()]);
+            command.args(["-kernel", &program]);
         } else {
             command.args(["-device", &format!("loader,cpu-num=0,file={program}")]);
         }
-        let first = format!("usb-kbd,id=key,bus={},port={}", self.bus, self.port);
-        command.args(["-device", &first, "-serial", "none"]);
-        command.args(["-chardev", "stdio,id=out", "-monitor"]);
-        command.arg(format!("unix:{},server=on,wait=off", monitor.display()));
-        command.arg("-semihosting-config");
-        command.arg(format!("enable=on,target=native,chardev=out,arg={name}"));
-        let mut child = command
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .spawn()
-            .map_err(|error| format!("QEMU did not start: {error}"))?;
-        let mut well = false;
-        for line in BufReader::new(child.stdout.take().ok_or("no output")?).lines() {
-            let line = line.map_err(said)?;
-            println!("{name}: {line}");
-            well = line == "all is well";
-            for one in self.orders(&line) {
-                order(&monitor, &one).map_err(said)?;
-            }
+        converse(self.name, command, work, |line| self.orders(line))
+    }
+}
+
+/// Runs a program that asks for things, and does what `orders` says at each line. It has to end with the line
+/// "all is well".
+pub(crate) fn converse(
+    name: &str,
+    mut command: Command,
+    work: &Path,
+    orders: impl Fn(&str) -> Vec<String>,
+) -> Result<(), String> {
+    let said = |error: std::io::Error| error.to_string();
+    let monitor = work.join(name);
+    command.args(["-display", "none", "-serial", "none"]);
+    command.args(["-chardev", "stdio,id=out", "-monitor"]);
+    command.arg(format!("unix:{},server=on,wait=off", monitor.display()));
+    command.arg("-semihosting-config");
+    command.arg(format!("enable=on,target=native,chardev=out,arg={name}"));
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("QEMU did not start: {error}"))?;
+    let mut well = false;
+    for line in BufReader::new(child.stdout.take().ok_or("no output")?).lines() {
+        let line = line.map_err(said)?;
+        println!("{name}: {line}");
+        well = line == "all is well";
+        for one in orders(&line) {
+            order(&monitor, &one).map_err(said)?;
         }
-        let status = child.wait().map_err(said)?;
-        if status.success() && well {
-            Ok(())
-        } else {
-            Err(format!("the program failed: {status}"))
-        }
+    }
+    let status = child.wait().map_err(said)?;
+    if status.success() && well {
+        Ok(())
+    } else {
+        Err(format!("the program failed: {status}"))
     }
 }
 

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Threat model
 
-The shared part and the drivers for SD cards and for USB are built. This says what the drivers protect, from whom, and where
+The shared part and the three drivers are built. This says what the drivers protect, from whom, and where
 the proofs stop.
 
 ## What is protected
@@ -42,7 +42,8 @@ Each is a named assumption and a part of the statements' meaning. None is an axi
 
 A3 has one weak point known now. The Cadence GEM has a bit that says whether sending goes on, and this
 project has found none for receiving. `Gem.hardware` takes a switch that reads back as off
-for the end of receiving. Step 5 has to test this on the board.
+for the end of receiving. The driver waits for that, and then for the bit that says that nothing is sent any more. The
+[test on the board](BOARD_TEST.md) looks for a late write. If there is one, this driver must not be used there.
 
 ## Two promises are a little less than the brief asked
 
@@ -85,6 +86,20 @@ for the end of receiving. Step 5 has to test this on the board.
   number of its device, and the number is never used again.
 - **Set-up takes turns.** One device is set up at a time, and one that does not answer is given up after a limit of the
   caller's. Until then others wait.
+
+## The Ethernet driver
+
+- **The length of a frame** comes from the controller, in 13 bits. A frame counts only if it is whole, has at least a header
+  and is no longer than its buffer. The controller was told the size of the buffers, too.
+- **One bit is trusted to end a transfer** (A3): the one in the descriptor. A controller that lies there writes to a buffer
+  that the caller has back.
+- **The controller reads more than it needs.** Newer ones fetch some descriptors ahead, past the end of a ring. They say in
+  a register how many, and the driver keeps so much room behind its rings. A controller that says less than it does reads what
+  follows the memory for rings: this is part of A1. It would only read there, and what it found it would not use.
+- **Queues that nobody uses** each get a ring of one descriptor without a buffer. The controller says how many queues it has.
+- **The link chip** can say anything. It decides about the speed and about whether there is a link, and nothing else.
+- **A flood of frames** keeps the driver busy for as long as buffers for receiving are there. One call handles each buffer once
+  at most, unless the caller hands over new ones. How many it hands over is the caller's to say.
 
 ## What is not covered
 

@@ -116,6 +116,7 @@ const CORE: &str = "lean/OdoDrive/Usb/Configuration/Impl.lean";
 const WRITER: &str = "lean/OdoDriveTest/Writer/Impl.lean";
 const DRIVER: &str = "crates/odo-drive-sd/src/driver.rs";
 const USB_DRIVER: &str = "crates/odo-drive-usb/src/driver.rs";
+const NET_DRIVER: &str = "crates/odo-drive-net/src/driver.rs";
 const CARRY: &str = "crates/odo-drive-core/src/carry.rs";
 const REGISTERS: &str = "crates/odo-drive-core/src/registers.rs";
 const SHARED: &str = "crates/odo-drive-core/src/shared.rs";
@@ -425,6 +426,38 @@ const FAULTS: &[Fault] = &[
         "At.again (if left = 0 then 0 else 1)",
         Gate::Host,
         "Refinement",
+    ),
+    replaced(
+        "a frame whose time runs before it is handed over",
+        NET_DRIVER,
+        "        if now > self.memory[word::NOW] {",
+        "        if now == 1 {",
+        Gate::Host,
+        "a good controller failed",
+    ),
+    replaced(
+        "frames' buffers given back before the controller has stopped",
+        "crates/odo-drive-net/src/cores.rs",
+        "hear(if kind == 3 {",
+        "hear(if kind == 4 {",
+        Gate::Host,
+        "news of a request that is not open",
+    ),
+    replaced(
+        "a frame given back before its buffer is refreshed",
+        NET_DRIVER,
+        "let answer = carry_out(self.memory, &mut self.machine);\n                if answer.is_ok() {\n                    note(self.memory);\n                }",
+        "note(self.memory);\n                let answer = carry_out(self.memory, &mut self.machine);",
+        Gate::Host,
+        "a frame came back before its buffer was refreshed",
+    ),
+    replaced(
+        "a register of a network controller that is missing",
+        "crates/odo-drive-net/src/registers.rs",
+        "0x440..=0x458 | 0x480..=0x498 |",
+        "0x440..=0x458 |",
+        Gate::Machines,
+        "net-versal: the program failed",
     ),
     replaced(
         "a doorbell in another place",

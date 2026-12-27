@@ -377,4 +377,76 @@ theorem promises (d : Driver) (all_ : ∀ c h, d.Valid c → d.Happens c h → �
 
 end Book
 
+/-! ## The news of one call -/
+
+/-- This news follows, and changes the loans in this way. Tickets that are given out are at least `n`. -/
+inductive Says (d : Driver) (c : d.Config) (t : Trace) (time : Nat) : Nat → Loans d.Request → List (News d.Request) → Nat → Loans d.Request → Prop where
+  /-- Nothing. -/
+  | nil {n : Nat} {l : Loans d.Request} : Says d c t time n l [] n l
+  /-- A request was taken. -/
+  | takes {n n' : Nat} {l l' : Loans d.Request} {rest : List (News d.Request)} (key ticket : Nat) (q : d.Request) : l key = none →
+      n ≤ ticket → (∀ s ∈ d.buffers q, ∃ b ∈ (d.memory c).grant.buffers, s.Within b) → (d.buffers q).Pairwise Span.Apart →
+      (∀ j x, l j = some x → ∀ s ∈ d.buffers q, ∀ s' ∈ d.buffers x.request, s.Apart s') →
+      Says d c t time (ticket + 1) (l.set key (some ⟨ticket, q, t, time, false⟩)) rest n' l' →
+      Says d c t time n l (.accepted ticket q :: rest) n' l'
+  /-- One was refused. -/
+  | refuses {n n' : Nat} {l l' : Loans d.Request} {rest : List (News d.Request)} (q : d.Request) : Says d c t time n l rest n' l' →
+      Says d c t time n l (.refused q :: rest) n' l'
+  /-- One is over. -/
+  | ends {n n' : Nat} {l l' : Loans d.Request} {rest : List (News d.Request)} (key : Nat) (x : Loan d.Request) (moved : Option Nat) :
+      l key = some x → x.over = false →
+      (∀ m, moved = some m → m ≤ ((d.buffers x.request).map (·.length)).sum ∧ x.Free d t) →
+      Says d c t time n (l.set key (some { x with over := true })) rest n' l' →
+      Says d c t time n l (.finished x.ticket moved :: rest) n' l'
+  /-- Its buffers come back. -/
+  | returns {n n' : Nat} {l l' : Loans d.Request} {rest : List (News d.Request)} (key : Nat) (x : Loan d.Request) :
+      l key = some x → x.over = true → x.Free d t → Says d c t time n (l.set key none) rest n' l' →
+      Says d c t time n l (.returned x.ticket :: rest) n' l'
+
+theorem said_cons {c : d.Config} {n : Nat} {l : Loans d.Request} (x : Said d.Request) (a b : List (Said d.Request))
+    (h : Book d c (a.reverse ++ x :: b) n l) : Book d c ((x :: a).reverse ++ b) n l := by
+  have e : (x :: a).reverse ++ b = a.reverse ++ x :: b := by simp
+  exact e ▸ h
+
+theorem Says.book {c : d.Config} {t : Trace} {time n n' : Nat} {l l' : Loans d.Request} {news : List (News d.Request)}
+    (h : Says d c t time n l news n' l') {said : List (Said d.Request)} (b : Book d c said n l) :
+    Book d c ((news.map fun x => ⟨t, time, x⟩).reverse ++ said) n' l' := by
+  induction h generalizing said with
+  | nil => exact b
+  | takes key ticket q h1 h2 h3 h4 h5 _ ih =>
+    exact said_cons _ _ _ (ih (Book.takes key ticket q t time b h1 h2 h3 h4 h5))
+  | refuses q _ ih =>
+    exact said_cons _ _ _ (ih (Book.refuses q t time b))
+  | ends key x moved h1 h2 h3 _ ih =>
+    exact said_cons _ _ _ (ih (Book.ends key x moved t time b h1 h2 h3))
+  | returns key x h1 h2 h3 _ ih =>
+    exact said_cons _ _ _ (ih (Book.returns key x t time b h1 h2 h3))
+
+theorem Says.append {c : d.Config} {t : Trace} {time n n' n'' : Nat} {l l' l'' : Loans d.Request} {a b : List (News d.Request)}
+    (h : Says d c t time n l a n' l') (h' : Says d c t time n' l' b n'' l'') : Says d c t time n l (a ++ b) n'' l'' := by
+  induction h with
+  | nil => exact h'
+  | takes key ticket q h1 h2 h3 h4 h5 _ ih => exact .takes key ticket q h1 h2 h3 h4 h5 (ih h')
+  | refuses q _ ih => exact .refuses q (ih h')
+  | ends key x moved h1 h2 h3 _ ih => exact .ends key x moved h1 h2 h3 (ih h')
+  | returns key x h1 h2 h3 _ ih => exact .returns key x h1 h2 h3 (ih h')
+
+theorem Loans.set_set {R : Type} (l : Loans R) (key : Nat) (x y : Option (Loan R)) :
+    (l.set key x).set key y = l.set key y := by
+  funext k; unfold Loans.set; split <;> rfl
+
+theorem Loans.set_same {R : Type} {l : Loans R} {key : Nat} {x : Option (Loan R)} (h : l key = x) : l.set key x = l := by
+  funext k; unfold Loans.set; split
+  · next e => rw [e, h]
+  · rfl
+
+/-- A request is over, and its buffers come back at once. -/
+theorem says_closed {c : d.Config} {t : Trace} {time n : Nat} {l : Loans d.Request} {key : Nat} {x : Loan d.Request}
+    {moved : Option Nat} (h : l key = some x) (h1 : x.over = false) (h2 : x.Free d t)
+    (h3 : ∀ m, moved = some m → m ≤ ((d.buffers x.request).map (·.length)).sum) :
+    Says d c t time n l [.finished x.ticket moved, .returned x.ticket] n (l.set key none) := by
+  refine .ends key x moved h h1 (fun m e => ⟨h3 m e, h2⟩) ?_
+  refine .returns (x := { x with over := true }) key (Loans.set_self ..) rfl h2 ?_
+  rw [Loans.set_set]; exact .nil
+
 end OdoDrive

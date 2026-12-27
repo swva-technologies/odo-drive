@@ -44,6 +44,11 @@ impl Vectors {
         Self::new(include_str!(concat!(env!("OUT_DIR"), "/usb.vectors")))
     }
 
+    /// The vectors of the driver of a GEM.
+    pub(crate) fn gem() -> Self {
+        Self::new(include_str!(concat!(env!("OUT_DIR"), "/gem.vectors")))
+    }
+
     fn new(text: &'static str) -> Self {
         Self {
             numbers: text.split_ascii_whitespace(),

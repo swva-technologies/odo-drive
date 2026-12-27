@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
-import OdoDrive
+import OdoDrive.Promises.Spec
 
 /-!
 # Checks of the definitions that the promises use
@@ -70,8 +70,9 @@ example : Xhci.Config.Valid
   ⟨memory_valid, by decide, by decide, by decide, ⟨⟨0, by decide, by decide⟩, by decide⟩, by decide,
     ⟨_, rfl, by decide, by decide⟩, by simp [memory], fun n h => by cases h; decide⟩
 
-example : Gem.Config.Valid ⟨memory, true, 2, 64, 64, 1536, 1000⟩ :=
-  ⟨memory_valid, by decide, by simp [memory], by decide, by decide, by decide⟩
+example : Gem.Config.Valid ⟨memory, true, 2, 8, true, 2, true, 1, 1, 5, [⟨0x18, 0x7007, 0xffff, 0x8107⟩], 64, 64, 1536, 42, 1000⟩ :=
+  ⟨memory_valid, by decide, by simp [memory], by decide, by decide, by decide, by decide,
+    ⟨_, rfl, by decide, by decide, by decide, by decide, fun n h => by cases h; decide⟩, by decide⟩
 
 -- A GEM's descriptors may not share cache lines that need care.
 example (c : Gem.Config) (h : c.memory.rings = .lines 64) : ¬ c.Valid := fun v => by
@@ -213,16 +214,16 @@ example : ¬ Gem.hardware.Confined grant
     by simp [Trace.Register, Gem.receiveRing, Gem.control, Gem.receiveHigh, Gem.dma],
     by simp [Trace.Register, Gem.dma, Gem.receiveRing, Gem.control, Gem.receiveHigh],
     by simp [Trace.Register, Gem.receiveHigh, Gem.control], by decide, rfl⟩,
-    .inl ⟨8, ⟨0x180000,
+    .inl ⟨8, 0, ⟨0x180000,
       by simp [Trace.Register, Gem.dma, Gem.receiveRing, Gem.control, Gem.receiveHigh],
-      by decide⟩, rfl⟩⟩) (by decide)
+      by decide⟩, fun _ _ => Nat.zero_le _, .inl rfl⟩⟩) (by decide)
 
 /-- A GEM that receives into one buffer. Its second queue has a ring too, of one descriptor that is
-marked as the driver's. -/
+marked as the driver's. It says that it does not read ahead. -/
 def receiving : Trace :=
   [ .write Gem.control 4, .write Gem.receiveHigh 0, .write (Gem.receiveRing 1) 4112,
     .write (Gem.receiveRing 0) 4096, .write Gem.dma 0x180000, .store 4112 [3, 0] 0,
-    .store 4096 [8194, 0] 0, .read Gem.design 2 ]
+    .store 4096 [8194, 0] 0, .read Gem.design 2, .read Gem.design10 0 ]
 
 /-- The controller begins at one of the two rings. -/
 theorem receiving_begins {p : Gem.hardware.Place} (h : Gem.hardware.Begins receiving p) :
@@ -258,7 +259,7 @@ theorem before_receiving {t : Trace} (ht : t <:+ receiving.tail) (p : Gem.hardwa
     obtain ⟨c, low, d, high, h1, h2, -⟩ := h
     have : c = 0 := by
       simp only [receiving, List.tail_cons, List.suffix_cons_iff, List.suffix_nil] at ht
-      rcases ht with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
+      rcases ht with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
         simpa [Trace.Register, Gem.control, Gem.receiveHigh, Gem.receiveRing, Gem.dma] using h1
     subst this
     simp [bit] at h2
@@ -295,23 +296,36 @@ theorem receiving_follows {p : Gem.hardware.Place} (h : Gem.hardware.Follows rec
 
 /-- So it keeps the main theorem. -/
 example : Gem.hardware.Confined grant receiving := by
-  rintro s ⟨p, hp, ⟨size, hs, rfl⟩ | ⟨first, second, high, h1, -, h3, h4⟩⟩
+  rintro s ⟨p, hp, ⟨size, n, hs, ha, hr⟩ | ⟨first, second, high, h1, -, h3, h4⟩⟩
   · obtain rfl := receiving_size hs
-    rcases receiving_follows hp with rfl | rfl <;> decide
+    have hn : n ≤ Gem.ahead 0 p.receives := ha 0 (by simp [receiving])
+    rcases receiving_follows hp with rfl | rfl <;> obtain rfl : n = 0 := Nat.le_zero.mp hn <;>
+      rcases hr with rfl | rfl <;> decide
   · obtain ⟨d, hd, h3⟩ := h3
     simp [receiving, Trace.Register, Gem.control, Gem.receiveHigh, Gem.receiveRing, Gem.dma] at hd
     subst hd
     simp [show bit 0x180000 30 = false by decide] at h3
     subst h3
     rcases receiving_follows hp with rfl | rfl <;> simp [receiving, Trace.Word] at h1 <;> subst h1
-    · obtain ⟨-, size, ⟨units, h5, h6⟩, rfl⟩ := h4
+    · obtain ⟨-, size, ⟨units, h5, h6⟩, h7⟩ := h4
       simp [receiving, Trace.Register, Gem.control, Gem.receiveHigh, Gem.receiveRing,
         Gem.dma] at h5
       subst h5
       rcases h6 with h6 | rfl
       · exact absurd h6 (by decide)
-      · decide
+      · rcases h7 with rfl | rfl <;> decide
     · exact absurd (by decide) h4.1
+
+/-- Unless nobody asked how far it reads ahead: then it may go past the end of the rings. -/
+example : ¬ Gem.hardware.Confined grant (receiving.dropLast) := fun h =>
+  absurd (h ⟨4096, 8008⟩ ⟨⟨true, 0, 4096, 4096⟩, .begins ⟨4, 4096, 0x180000, 0,
+    by simp [receiving, Trace.Register], by decide, .inl rfl,
+    fun _ => by simp [receiving, Trace.Register, Gem.receiveRing, Gem.control, Gem.receiveHigh, Gem.dma],
+    by simp [receiving, Trace.Register, Gem.dma, Gem.receiveRing, Gem.control, Gem.receiveHigh],
+    by simp [receiving, Trace.Register, Gem.receiveHigh, Gem.control], by decide, rfl⟩,
+    .inl ⟨8, 1000, ⟨0x180000,
+      by simp [receiving, Trace.Register, Gem.dma, Gem.receiveRing, Gem.control, Gem.receiveHigh],
+      by decide⟩, fun v hv => by simp [receiving, Gem.design, Gem.design10] at hv, .inl rfl⟩⟩) (by decide)
 
 /-- An xHCI controller that is started before it is told where its array of contexts is. -/
 example : ¬ Xhci.hardware.Confined grant [.write Xhci.usbCommand 1] := fun h =>
