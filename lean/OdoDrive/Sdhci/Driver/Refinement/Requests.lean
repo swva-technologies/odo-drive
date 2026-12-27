@@ -33,9 +33,9 @@ theorem total_succ (w : Nat → UInt64) (n : Nat) : total w (n + 1) = total w n 
 
 theorem plain_iff {start length line : UInt64} : plain start length line = true ↔
     1 ≤ length.toNat ∧ length.toNat ≤ 65536 ∧ start.toNat % 8 = 0 ∧ length.toNat % 8 = 0 ∧
-      start.toNat % (match OdoDrive.Sdhci.sharingOf line.toNat with | .same => 1 | .lines n => n) = 0 ∧
-      length.toNat % (match OdoDrive.Sdhci.sharingOf line.toNat with | .same => 1 | .lines n => n) = 0 := by
-  unfold plain OdoDrive.Sdhci.sharingOf
+      start.toNat % (match sharingOf line.toNat with | .same => 1 | .lines n => n) = 0 ∧
+      length.toNat % (match sharingOf line.toNat with | .same => 1 | .lines n => n) = 0 := by
+  unfold plain sharingOf
   simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, UInt64.le_iff_toNat_le, ← UInt64.toNat_inj,
     UInt64.toNat_mod, UInt64.reduceToNat]
   by_cases hl : line.toNat = 0

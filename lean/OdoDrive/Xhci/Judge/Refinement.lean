@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: MIT
+import OdoDrive.Grant.Refinement
 import OdoDrive.Xhci.Judge.Impl
 import OdoDrive.Xhci.Judge.Spec
 import OdoDrive.Xhci.Driver.Refinement.Keeps
@@ -12,7 +13,7 @@ answer.
 
 namespace OdoDrive.Core.Xhci
 
-open OdoDrive.Xhci (Config State Lane Refusal configOf stateOf laneOf judged Shaped sharingOf roof Lined)
+open OdoDrive.Xhci (Config State Lane Refusal configOf stateOf laneOf judged Shaped)
 
 variable {m : M}
 
@@ -137,51 +138,8 @@ theorem one_iff {v : UInt64} : one v = true ↔ ∃ n < 16, v.toNat = 2 ^ n := b
       2 ^ n = 512 ∨ 2 ^ n = 1024 ∨ 2 ^ n = 2048 ∨ 2 ^ n = 4096 ∨ 2 ^ n = 8192 ∨ 2 ^ n = 16384 ∨ 2 ^ n = 32768 := by decide
     exact this n hn
 
-theorem lined_iff (line start length : UInt64) :
-    lined line start length = true ↔ Lined (sharingOf line.toNat) ⟨start.toNat, length.toNat⟩ := by
-  unfold lined sharingOf
-  by_cases h : line = 0
-  · simp [h, Lined]
-  · have h' : line.toNat ≠ 0 := fun e => h (UInt64.toNat_inj.mp e)
-    rw [ite_eq_right h, ite_eq_right h']
-    simp only [Lined, Bool.and_eq_true, decide_eq_true_eq, UInt64.le_iff_toNat_le, eq_iff, UInt64.toNat_mod, UInt64.reduceToNat]
-
-theorem under_iff (start length top : UInt64) : under start length top = true ↔ start.toNat + length.toNat ≤ top.toNat := by
-  unfold under
-  simp only [Bool.and_eq_true, decide_eq_true_eq, UInt64.le_iff_toNat_le]
-  constructor
-  · rintro ⟨a, b⟩; rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr a)] at b; omega
-  · intro a; refine ⟨by omega, ?_⟩; rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr (by omega))]; omega
-
-theorem roof_toNat (b : UInt64) (h : 32 ≤ b.toNat ∧ b.toNat ≤ 64) :
-    (if b = 64 then 18446744073709289472 else (1 : UInt64) <<< b).toNat = roof b.toNat ∧ roof b.toNat ≤ 2 ^ 64 - 2 ^ 18 := by
-  unfold roof
-  by_cases c : b = 64
-  · subst c; decide
-  · have c' : b.toNat ≠ 64 := fun e => c (UInt64.toNat_inj.mp e)
-    rw [ite_eq_right c, ite_eq_right c', UInt64.toNat_shiftLeft, Nat.mod_eq_of_lt (show b.toNat < 64 by omega), Nat.shiftLeft_eq, UInt64.toNat_one,
-      Nat.one_mul]
-    have : 2 ^ b.toNat ≤ 2 ^ 63 := Nat.pow_le_pow_right (by decide) (by omega)
-    exact ⟨Nat.mod_eq_of_lt (by omega), by omega⟩
-
 theorem sound_iff (m : M) : sound m = true ↔
-    OdoDrive.Xhci.sound (OdoDrive.Xhci.memoryOf m.words) ⟨(m.words 21).toNat, (m.words 22).toNat⟩ := by
-  unfold sound OdoDrive.Xhci.sound OdoDrive.Xhci.memoryOf
-  dsimp only
-  have w : (32 ≤ m.get 12 (by decide) ∧ m.get 12 (by decide) ≤ 64) ↔ 32 ≤ (m.words 12).toNat ∧ (m.words 12).toNat ≤ 64 := by
-    rw [UInt64.le_iff_toNat_le, UInt64.le_iff_toNat_le]; rfl
-  by_cases c : 32 ≤ (m.words 12).toNat ∧ (m.words 12).toNat ≤ 64
-  rotate_left
-  · rw [ite_eq_right (fun x => c (w.mp x))]
-    simp [c]
-  rw [ite_eq_left (w.mpr c)]
-  obtain ⟨r1, r2⟩ := roof_toNat (m.get 12 (by decide)) c
-  generalize (if m.get 12 (by decide) = 64 then 18446744073709289472 else (1 : UInt64) <<< m.get 12 (by decide)) = top at r1 ⊢
-  simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, under_iff, lined_iff, r1, c, true_and, and_true]
-  refine and_congr_right fun a => and_congr_right fun b => and_congr_left fun _ => ?_
-  rw [UInt64.le_iff_toNat_le, UInt64.le_iff_toNat_le, UInt64.toNat_add, UInt64.toNat_add, Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt a (Nat.lt_of_le_of_lt r2 (by decide))),
-    Nat.mod_eq_of_lt (Nat.lt_of_le_of_lt b (Nat.lt_of_le_of_lt r2 (by decide)))]
-  rfl
+    OdoDrive.Grant.sound (OdoDrive.Xhci.memoryOf m.words) ⟨(m.words 21).toNat, (m.words 22).toNat⟩ := Grant.sound_iff _ _ _ _ _ _ _
 
 /-! ## The start -/
 
@@ -407,7 +365,7 @@ theorem judge_does (m : M) : Leaves (judge m) (judged m.words) ∧ (judge m).rou
   have gb : (OdoDrive.Xhci.memoryOf m.words).grant.buffers = [⟨(m.words 21).toNat, (m.words 22).toNat⟩] := rfl
   rw [gb]
   dsimp only
-  by_cases c6 : OdoDrive.Xhci.sound (OdoDrive.Xhci.memoryOf m.words) ⟨(m.words 21).toNat, (m.words 22).toNat⟩
+  by_cases c6 : OdoDrive.Grant.sound (OdoDrive.Xhci.memoryOf m.words) ⟨(m.words 21).toNat, (m.words 22).toNat⟩
   rotate_left
   · rw [ite_eq_left (show sound m1 = false by simpa using fun x => c6 (sd.mp x)), ite_eq_left c6]
     exact ⟨because_leaves _ .memory rfl, rd _⟩
@@ -445,9 +403,9 @@ theorem judge_does (m : M) : Leaves (judge m) (judged m.words) ∧ (judge m).rou
     exact ⟨because_leaves _ .room rfl, rd _⟩
   rw [ite_eq_right (fun x => c7 (cond.mp x)), ite_eq_right c7]
   obtain ⟨sb, s1, s2, -⟩ := c6
-  have rf := (roof_toNat (m.words 12) sb).2
-  have s1' : (m.words 8).toNat + (m.words 9).toNat ≤ roof (m.words 12).toNat := s1
-  have s2' : (m.words 21).toNat + (m.words 22).toNat ≤ roof (m.words 12).toNat := s2
+  have rf := (Grant.roof_toNat (m.words 12) sb).2
+  have s1' : (m.words 8).toNat + (m.words 9).toNat ≤ OdoDrive.Grant.roof (m.words 12).toNat := s1
+  have s2' : (m.words 21).toNat + (m.words 22).toNat ≤ OdoDrive.Grant.roof (m.words 12).toNat := s2
   have st : (m.words 8).toNat % 64 = 0 := by
     have a : (m.words 8).toNat % (4096 * (m.words 75).toNat) = 0 := by omega
     have b := Nat.dvd_of_mod_eq_zero a

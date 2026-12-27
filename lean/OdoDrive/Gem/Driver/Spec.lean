@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: MIT
 import OdoDrive.Ethernet.Frame.Spec
+import OdoDrive.Grant.Spec
 
 /-!
 # The GEM driver
@@ -512,9 +513,6 @@ that the theorem about the core is about every content that they can have.
 
 /-- How many words there are. -/
 abbrev room : Nat := 3232
-
-/-- How memory is shared. -/
-def sharingOf (n : Nat) : Sharing := if n = 0 then .same else .lines n
 
 /-- The configuration in some words. -/
 def configOf (words : Nat → UInt64) : Config where

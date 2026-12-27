@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: MIT
+import OdoDrive.Grant.Impl
 import OdoDrive.Xhci.Driver.Impl
 
 /-!
@@ -40,25 +41,10 @@ abbrev Among : Known := fun left i _ _ => left.toNat + i.toNat ≤ 32
   v = 1 || (v = 2 || (v = 4 || (v = 8 || (v = 16 || (v = 32 || (v = 64 || (v = 128 || (v = 256 || (v = 512 ||
     (v = 1024 || (v = 2048 || (v = 4096 || (v = 8192 || (v = 16384 || v = 32768))))))))))))))
 
-/-- Whether a range is made of whole lines that divide 256 bytes, if there are lines. -/
-@[inline] def lined (line start length : UInt64) : Bool :=
-  if line = 0 then true else 4 ≤ line && (256 % line = 0 && (start % line = 0 && length % line = 0))
-
-/-- Whether a range ends at a place or before. No sum is made that can go over. -/
-@[inline] def under (start length top : UInt64) : Bool := length ≤ top && start ≤ top - length
-
 /-- Whether the driver can use this memory. -/
 def sound (m : M) : Bool :=
-  let bits := m.get 12 (by decide)
-  let start := m.get 8 (by decide)
-  let length := m.get 9 (by decide)
-  let data := m.get 21 (by decide)
-  let size := m.get 22 (by decide)
-  if 32 ≤ bits ∧ bits ≤ 64 then
-    let top := if bits = 64 then 18446744073709289472 else (1 : UInt64) <<< bits
-    under start length top && (under data size top && ((start + length ≤ data || data + size ≤ start) &&
-      (lined (m.get 10 (by decide)) start length && lined (m.get 11 (by decide)) data size)))
-  else false
+  Grant.sound (m.get 12 (by decide)) (m.get 8 (by decide)) (m.get 9 (by decide)) (m.get 21 (by decide)) (m.get 22 (by decide))
+    (m.get 10 (by decide)) (m.get 11 (by decide))
 
 /-- Writes what the judge found and the driver's words at the start, but for the lanes. -/
 def prepared (m : M) (slots page pads size : UInt64) : M :=

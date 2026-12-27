@@ -1,6 +1,7 @@
 -- SPDX-License-Identifier: MIT
 import OdoDrive.Actions.Spec
 import OdoDrive.Confined.Spec
+import OdoDrive.Grant.Spec
 
 /-!
 # The SD card driver
@@ -633,9 +634,6 @@ def phases : List Phase :=
 
 /-- The phase with a number. -/
 def phaseOf (n : Nat) : Option Phase := phases.find? fun p => p.number == n
-
-/-- How memory is shared. -/
-def sharingOf (n : Nat) : Sharing := if n = 0 then .same else .lines n
 
 /-- The configuration in some words. -/
 def configOf (words : Nat → UInt64) : Config where

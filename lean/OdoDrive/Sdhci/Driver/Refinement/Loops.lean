@@ -261,7 +261,7 @@ theorem loan_kind (h : Shows m s) :
   · exact .inr rfl
 
 theorem cached_iff (m : M) : OdoDrive.Sdhci.Sharing.cached (configOf m.words).memory.buffers = true ↔ m.words 10 ≠ 0 := by
-  simp only [configOf, OdoDrive.Sdhci.sharingOf]
+  simp only [configOf, sharingOf]
   rw [ne_eq, ← UInt64.toNat_inj]
   split <;> simp_all [OdoDrive.Sdhci.Sharing.cached]
 

@@ -1,4 +1,5 @@
 -- SPDX-License-Identifier: MIT
+import OdoDrive.Grant.Spec
 import OdoDrive.Xhci.Driver.Spec
 
 /-!
@@ -44,28 +45,6 @@ def rising (top : Nat) : Nat → List Nat → Bool
   | _, [] => true
   | last, p :: ps => decide (last < p ∧ p ≤ top) && rising top p ps
 
-/-- Where a device's memory has to end, by the bits that its addresses have. The end of the 64 bits is left free, so that
-no sum in the driver goes over it. -/
-def roof (addressBits : Nat) : Nat := if addressBits = 64 then 2 ^ 64 - 2 ^ 18 else 2 ^ addressBits
-
-/-- Whether a range is made of whole lines that divide 256 bytes, if there are lines. -/
-def Lined (sharing : Sharing) (s : Span) : Prop :=
-  match sharing with
-  | .same => True
-  | .lines n => 4 ≤ n ∧ 256 % n = 0 ∧ s.start % n = 0 ∧ s.length % n = 0
-
-instance (sharing : Sharing) (s : Span) : Decidable (Lined sharing s) := by unfold Lined; split <;> infer_instance
-
-/-- Whether the driver can use this memory, for a controller that is known. -/
-def sound (m : Memory) (data : Span) : Prop :=
-  let rings := m.grant.rings
-  (32 ≤ m.addressBits ∧ m.addressBits ≤ 64) ∧ rings.start + rings.length ≤ roof m.addressBits ∧
-    data.start + data.length ≤ roof m.addressBits ∧
-    (rings.start + rings.length ≤ data.start ∨ data.start + data.length ≤ rings.start) ∧
-    Lined m.rings rings ∧ Lined m.buffers data
-
-instance (m : Memory) (data : Span) : Decidable (sound m data) := by unfold sound; infer_instance
-
 /-- Judges a controller. -/
 def judge (w : Wishes) (m : Memory) (registers : Nat → Nat) : Except Refusal Config :=
   let says := registers structural1
@@ -80,7 +59,7 @@ def judge (w : Wishes) (m : Memory) (registers : Nat → Nat) : Except Refusal C
   else if 128 < scratchpads then .error .scratchpads
   else match m.grant.buffers with
     | [data] =>
-      if ¬ sound m data then .error .memory
+      if ¬ Grant.sound m data then .error .memory
       else if m.grant.rings.length < page * scratchpads + (slots + 1) * 6144 ∨ m.grant.rings.start % page ≠ 0 ∨
           data.length < (slots + 1) * 1024 ∨ data.start % 1024 ≠ 0 then .error .room
       else .ok
