@@ -3,7 +3,7 @@
 
 ## Promises
 
-<!-- Does this change lean/OdoDrive/Promises.lean or lean/OdoDrive/Hardware/? Say what and why. -->
+<!-- Does this change lean/OdoDrive/Promises/Spec.lean or lean/OdoDrive/Hardware/? Say what and why. -->
 
 ## Checks
 

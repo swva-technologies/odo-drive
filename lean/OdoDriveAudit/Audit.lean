@@ -126,9 +126,11 @@ run_cmd do
       violations := violations.push s!"{name} is reachable from OdoDrive"
     unless mine do continue
     decls := decls ++ data.constNames
-    if name == `OdoDrive.Promises then
+    if name == `OdoDrive.Promises.Spec then
       promised := data.constNames.filter fun n =>
         (n matches .str _ "Promise") && isStructure env n
+  if promised.isEmpty then
+    violations := violations.push "no list of promises was found"
   for decl in decls do
     if let some (.axiomInfo _) := env.find? decl then
       violations := violations.push s!"{decl} is an axiom declaration"

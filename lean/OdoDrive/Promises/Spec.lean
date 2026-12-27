@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: MIT
-import OdoDrive.Hardware.Sdhci
-import OdoDrive.Hardware.Xhci
-import OdoDrive.Hardware.Gem
+import OdoDrive.Hardware.Sdhci.Spec
+import OdoDrive.Hardware.Xhci.Spec
+import OdoDrive.Hardware.Gem.Spec
 
 /-!
 # What odo-drive promises

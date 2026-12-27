@@ -118,18 +118,8 @@ names and builds only what the test needs. Nothing of it is part of a driver or 
 
 ## D33: one layout for Lean files
 
-A unit is a directory for one thing that is specified. It holds up to four files:
-
-| File | Holds | May import |
-|---|---|---|
-| `Spec` | types, definitions that a person reads, and statements | `Spec` |
-| `Impl` | the code that is linked, and only the theorems that it needs to compile, such as bounds | `Spec`, `Impl`, `Refinement` |
-| `Refinement` | the proof that the code is the specification | `Spec`, `Impl`, `Refinement` |
-| `Theorems` | all other proofs | anything |
-
-A unit leaves out the files that it has nothing for. A file of more than about 2,000 lines becomes a directory of
-the same name. Names of declarations do not depend on where they lie, so `OdoDrive.Core.Actions.next` is in
-`Actions/Impl.lean`. The audit in `lean/OdoDriveAudit/` is no unit and stays as it is.
+The files are laid out by what a reader looks for: what something does, the code that runs, the proof that they agree,
+and everything else that is proved. [LEAN_LAYOUT.md](LEAN_LAYOUT.md) has the rules.
 
 The layout elsewhere makes specifications `noncomputable`, so that nobody runs the slow form by mistake. Here the
 test vectors are made by running the specification, and Lean refuses to run such a definition. So specifications

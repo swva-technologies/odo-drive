@@ -6,8 +6,9 @@ mice.
 
 ## What to pin
 
-The commit on `main` that merges version 0.1.5. Lean 4.37.1, Rust 1.94.1, no dependencies. It holds the SD card
-driver of step 3 and the USB driver of step 4.
+The commit on `main` that merges version 0.1.6. Lean 4.37.1, Rust 1.94.1, no dependencies. It holds the SD card
+driver of step 3 and the USB driver of step 4. Before it, the modules of `Hardware` and `Promises` had other names. The
+theorems and definitions keep theirs.
 
 | | |
 |---|---|
@@ -44,7 +45,7 @@ All in the module `OdoDrive.Sdhci.Driver.Theorems.Promises`, unless another is n
 | `OdoDrive.Core.Xhci.stepper_keeps`, `judger_keeps` and `OdoDrive.Core.Usb.devices_keeps` | `OdoDrive.Xhci.Driver.Refinement.Keeps`, `OdoDrive.Xhci.Judge.Refinement`, `OdoDrive.Usb.Devices.Refinement` | the linked code answers what the specifications say, on any content of its memory, with bounded work |
 
 All of these use only `propext`, `Classical.choice` and `Quot.sound`. The list with their exact statements is
-`lean/OdoDriveAudit/Kept.lean`, and the words they use are defined in `lean/OdoDrive/Promises.lean`.
+`lean/OdoDriveAudit/Kept.lean`, and the words they use are defined in `lean/OdoDrive/Promises/Spec.lean`.
 
 ## What Odo has to do
 
@@ -92,8 +93,8 @@ In [the plan](../planning/PLAN.md), steps 3 and 4. They are instruction counts a
 
 - **Assumptions A1 to A7** of the [threat model](THREAT_MODEL.md). The one to know: when the controller says that it is
   done, it is (A3).
-- **That the files say what the standard means:** `lean/OdoDrive/Hardware/Sdhci.lean`, `Xhci.lean` beside
-  it, and the specifications.
+- **That the files say what the standard means:** `lean/OdoDrive/Hardware/Sdhci/Spec.lean`, the same for
+  `Xhci`, and the specifications.
 - **That a real board works.** The facts about the Raspberry Pi 5 come from reading Linux, and the emulated board was
   built from the same source.
 - **That a device is found.** The promises allow a driver that hears nothing. The tests show the rest.

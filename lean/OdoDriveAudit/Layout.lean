@@ -10,7 +10,8 @@ environment and never source text.
 A unit is a directory for one thing that is specified. It has up to four files: `Spec` says what the
 thing does, `Impl` is the code that is linked, `Refinement` proves that the code is the specification, and
 `Theorems` has all other proofs. A file that is too long becomes a directory of the same name, and the file
-beside that directory then only imports what is in it. The rules are in decision D33.
+beside that directory then only imports what is in it. `docs/LEAN_LAYOUT.md` describes
+the rules, and decision D33 says why.
 -/
 
 namespace OdoDriveAudit
@@ -40,24 +41,17 @@ def roleNamed? : Name → Option Role
 /-- The libraries that are made of units. -/
 def unitLibraries : List Name := [`OdoDrive, `OdoDriveTest]
 
-/-- The modules that do not lie in a unit yet, with their roles. A module leaves this list when it moves, and
-none may be added. The audit refuses an entry that is no longer there. -/
-def notMoved : List (Name × Role) :=
-  [(`OdoDrive.Hardware.Bus, .spec), (`OdoDrive.Hardware.Sdhci, .spec), (`OdoDrive.Hardware.Xhci, .spec),
-   (`OdoDrive.Hardware.Gem, .spec), (`OdoDrive.Promises, .spec)]
-
 /-- The role of a module, or `none` if it lies outside of the layout: after the library come the directories of
 the unit, then the role, and at most one part of a file that became a directory. -/
 def roleOf? (module : Name) : Option Role :=
-  if let some role := notMoved.lookup module then some role
-  else match module.components with
-    | library :: unit :: rest =>
-      if !unitLibraries.contains library || (roleNamed? unit).isSome then none
-      else match rest.dropWhile fun part => (roleNamed? part).isNone with
-        | [role] => roleNamed? role
-        | [role, part] => if (roleNamed? part).isSome then none else roleNamed? role
-        | _ => none
-    | _ => none
+  match module.components with
+  | library :: unit :: rest =>
+    if !unitLibraries.contains library || (roleNamed? unit).isSome then none
+    else match rest.dropWhile fun part => (roleNamed? part).isNone with
+      | [role] => roleNamed? role
+      | [role, part] => if (roleNamed? part).isSome then none else roleNamed? role
+      | _ => none
+  | _ => none
 
 /-- Whether a module with the first role may import one with the second. -/
 def Role.mayImport : Role → Role → Bool
@@ -72,9 +66,6 @@ def isHardware (module : Name) : Bool := (`OdoDrive.Hardware).isPrefixOf module
 def layoutFaults (env : Environment) : Array String := Id.run do
   let mut faults : Array String := #[]
   let modules := env.header.moduleNames.zip env.header.moduleData
-  for (name, _) in notMoved do
-    unless env.header.moduleNames.contains name do
-      faults := faults.push s!"{name} has moved, so it has to leave the list of those that have not"
   for (name, data) in modules do
     unless unitLibraries.contains name.getRoot do continue
     -- The root of the library imports every module and has nothing of its own.
