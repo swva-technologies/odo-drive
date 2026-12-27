@@ -3,7 +3,7 @@
 
 QEMU shows that the driver talks to a controller as the standard says. It cannot show timing, the electrical
 side, caches, or a write that comes late. These tests are for a Raspberry Pi 5, and nobody has run them yet.
-There is one for the SD card and one for USB.
+There is one for the SD card, one for USB and one for Ethernet.
 
 ## The SD card
 
@@ -95,10 +95,36 @@ from its own SD slot, because the USB sockets are part of the test.
 Try both ports of the controller, and a keyboard that is older than 2005 if there is one. Still to measure: the time from
 a key to its event, and the load of a mouse that moves without a pause. Both need a caller with interrupts and caches.
 
+## Ethernet
+
+This one loses nothing. It needs the serial cable, a network cable, and a network with somebody who hands out addresses and
+answers pings, as the router of any home does. **Use a network of your own.** The program asks for an address, sends pings to
+whoever gave it, and 200 requests for an address to everybody.
+
+1. `cargo xtask board` makes `target/board/net/kernel_2712.img`. Put it on an SD card as for USB, beside the same
+   `config.txt`, with `pciex4_reset=0`.
+2. Plug in the network cable and turn the Pi on.
+
+| Line | Means |
+|---|---|
+| `the controller was refused`, after a reason | the controller says something of itself that was not expected. `Queues` may mean that the way to RP1 is not open |
+| `there is no link` | no cable, or the link chip is still in its reset or has no clock. The firmware may leave it so. Then starting once from the network, which makes the firmware use the port, tells which |
+| `nobody hands out addresses` | frames do not get through in one direction, or the network has no such service |
+| `Link { … }: 300 pings …` | every byte came back as it was sent. Some may be lost, up to one in 50 |
+| `take the cable out`, `put the cable back` | **do so within a minute** |
+| `a ping came back as something else` | a frame was damaged. Try another cable, and tell the maintainer if it stays |
+| `the controller was stopped 50 times, after … frames had come, and never wrote later` | the late write, assumption A3. If no frame had come, the test showed nothing |
+| `a write came after the end` | **the driver must not be used on this board,** and the maintainer has to know |
+| `all is well` | the end |
+
+Try it at 1000, 100 and 10 Mbit/s, if there is a switch that can be set. Still to measure, with a caller that has interrupts and
+caches: the time and the processor load of frames of 60 and of 1,514 bytes in each direction, and how many are lost.
+
 ## What is not known of this board
 
 Read in Raspberry Pi's Linux and not seen: that the controller says the same of itself as in QEMU's model, that its clock
 runs at 200 MHz when the firmware is done, that interrupt 273 shows as pending to a program at EL2, and that the
 slot has power without anybody asking for it. For USB: that the firmware leaves the way
 to RP1 open, that the registers are at `0x1f00200000`, that RP1 finds the main memory at `0x1000000000`, and that each
-controller has its two ports for USB 2 before the one for USB 3.
+controller has its two ports for USB 2 before the one for USB 3. For Ethernet: that the registers are at `0x1f00100000`, that the link chip is out of its reset, how many
+queues the controller has, and how it shows that receiving has stopped.

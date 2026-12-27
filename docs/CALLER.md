@@ -64,6 +64,36 @@ theorems hold only if the duties are kept.
 - **Not the driver's:** the power of the sockets, the way to the controller such as PCI, the layout of the keyboard,
   the repeating of a key that is held, the lights of a keyboard, and who may hear a key.
 
+## The Ethernet driver
+
+`odo_drive_net::Driver` is the whole interface. All times are in microseconds, from a clock of the caller's.
+
+1. Turn the controller off (duty C1): write 0 to Network Control, and wait until bit 3 of Transmit Status is clear. Release
+   the link chip from its reset, and let its clocks run.
+2. Make a `Device` of `odo-drive-core`: the registers with the layout `Gem`, memory for rings of `rings_length` bytes,
+   and one range for frames. The rings begin at a multiple of 16 and the frames at one of 64. Neither goes over a multiple
+   of 4 GiB. The memory for rings is uncached unless the device snoops, see "Caches".
+3. `Driver::new` reads three registers and says whether the controller can be served, or why not. It takes the board part
+   and the `Settings`: how many requests can wait in each direction, the size of a buffer, and how long sending may
+   take. Its `Memory` of 3,232 words is the caller's, and no device may reach it.
+4. Call `poll` at once, then at every interrupt and at the time that `wake` names. `link` says when there is a link.
+5. While there is one, `submit` hands over buffers. The memory for frames is divided into shares of the size of a buffer. One
+   to receive is a whole share. A frame to send lies in one share, has 14 to 1,514 bytes and no checksum. `Finished` says how
+   it ended, with the length, and `Returned` gives the buffer back.
+
+- **When the link goes or something fails,** every request ends as failed, and the buffers come back once the controller has
+  stopped. The driver then looks for a link by itself. Hand over buffers again when `link` names one.
+- **A frame that is sent well** has left the controller. Whether anybody got it is not known.
+- **A link that goes** is noticed within about a second.
+- **Everything is received,** also what is for others. The caller looks at the addresses. A frame with a wrong checksum
+  is dropped by the controller.
+- **Without buffers for receiving** frames are lost, as on any network.
+- **Not the driver's:** the network addresses, the reset of the link chip, its clocks and its power, and who may send what.
+
+**Not served:** the GEM in AMD's Zynq-7000 and in Microchip's older chips, if receiving has to be turned off and on again
+when no buffer was left. Linux does that for them. Boards whose clock for sending has to be changed for each speed work only
+at the speed for which the clock is set.
+
 ## Caches
 
 Descriptors ("rings") and data buffers are separate, because they need different care on a machine whose
@@ -107,5 +137,8 @@ sheet. None of it was checked on a board.
   ports for USB 2, and one for USB 3 after them. RP1's data sheet gives each 64 device slots
   and four interrupters. The registers that select host mode lie behind the standard ones.
 - **Ethernet.** `raspberrypi,rp1-gem` with a separate link chip at address 1 of its management bus. A GPIO of
-  RP1 holds the link chip in reset; releasing it is the caller's. How many queues this GEM has, and
-  whether it reports long addresses, has to be read from the board before step 5.
+  RP1 holds the link chip in reset; releasing it is the caller's: GPIO 32, low for 5 milliseconds, then high. The
+  registers are at `0x40100000` in RP1, and the interrupt is number 6. The controller's clock is RP1's system clock of 200 MHz,
+  the one for sending has 125 MHz and follows the speed by itself, and the link chip offers all its speeds by itself after
+  a reset. How many queues this GEM has, how far it reads ahead and whether it takes long addresses, the driver reads
+  itself, and refuses what it cannot serve.

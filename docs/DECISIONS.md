@@ -46,6 +46,13 @@ technical choice made while planning; the maintainer can change any of them. Num
 | D38 | The register numbers in the proofs name a part and a place in it. Rust reads once where the controller has its parts | Default |
 | D39 | The hostile test holds good devices to be heard only while the controller tells the truth. Memory is checked always | Default |
 | D40 | What makes a DWC3 a host is a list of bits that Rust changes once, before the driver starts. No core decides it, because no register of it leads to memory | Default |
+| D41 | The memory for frames is one range, divided into shares of one size. A frame that comes in gets a whole share, and one that goes out lies in one | Default |
+| D42 | The GEM's rings and its frames each lie within one block of 4 GiB, and behind the rings there is room for all that the controller reads ahead | Default |
+| D43 | GEM controllers with up to 8 queues are served. Where the registers of further ones are is not known | Default |
+| D44 | After a failure, a frame that is not sent in time or a link that goes, every request ends, the controller is stopped, and the driver starts it again by itself | Default |
+| D45 | While frames wait to be sent, the driver tells the controller again each millisecond. It looks at the descriptors at each call and does not rely on what an interrupt says | Default |
+| D46 | The driver asks the link chip once a second whether there is a link, by the registers that every such chip has. What one chip needs beside them is data of the board part: up to four fixes, done before each new link | Default |
+| D47 | The Ethernet driver is tested in QEMU's own network, by addresses that it hands out and pings that it answers. The same program works at any home network with a real board | Default |
 
 ## D7: a core that lists actions
 
@@ -142,3 +149,21 @@ faster where nobody waits, and the proof of who owns a buffer much longer.
 A controller that said something that was not so can have another idea of its rings than the driver, also when it tells
 the truth from then on. The driver can only notice this by a limit of time. What is held in every case is what the
 promises say: no address outside, no buffer read early or lent twice, no key that goes up without having gone down.
+
+## D41: shares
+
+Two buffers of one ring must not overlap. The SD card driver compares each buffer with every other, which is dear. With
+shares one look tells whether a buffer is free, and the core has no loop. The price is that a caller cannot hand over a
+buffer from anywhere: Odo copies frames between its own shares and a guest anyway.
+
+## D42: blocks of 4 GiB
+
+A GEM has one register for the upper half of the addresses of all rings of one direction. Nothing says whether it counts
+on into the upper half at the end of a block. So the model of the hardware lets it do either, and memory within one block
+makes both the same.
+
+## D45: a kick can be lost
+
+The driver tells the controller that there is something to send by a bit. If the controller has just found nothing more
+to send, it may miss that. Linux has such a rule for some of these controllers. Telling again costs one write each
+millisecond, and only while frames wait. So it is done for all, and no list of faulty versions is needed.
