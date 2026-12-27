@@ -221,11 +221,11 @@ The test fails if the core takes more than half as many again as the Rust versio
 
 | Size | |
 |---|---|
-| Machine code of the cores | 8,200 bytes with their constants |
-| The cores in Lean | 681 lines |
-| What they have to do, in Lean: the specifications and the hardware | 948 lines |
-| Proofs: that the specifications keep the promises, and that the cores are the specifications | 2,998 and 2,242 lines |
-| The driver in Rust, with its registers and board part | 564 lines |
+| Machine code of the cores | 8,260 bytes with their constants |
+| The cores in Lean | 687 lines |
+| What they have to do, in Lean: the specifications and the hardware | 954 lines |
+| Proofs: that the specifications keep the promises, and that the cores are the specifications | 3,073 and 2,272 lines |
+| The driver in Rust, with its registers and board part | 569 lines |
 
 **What this says.**
 
