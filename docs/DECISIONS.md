@@ -36,7 +36,7 @@ technical choice made while planning; the maintainer can change any of them. Num
 | D28 | A flush asks the card until it has stored everything. It fails if anything went wrong since the last flush, even if the request that it hit has said so | Default |
 | D29 | The driver counts the cards that it saw, by what they say of themselves. So a caller can tell that the card is another one | Default |
 | D30 | The driver takes its grant from the machine that carries out its actions. `Machine` and `Cache` say what memory there is and how large a cache line is, so the two cannot differ | Default |
-| D31 | The emulated Raspberry Pi 5 is built from source, from one pinned commit of `rpi5_machine`. Its build may use Git, Make, Ninja, a C compiler, Python 3 and the headers of GLib, Pixman and libfdt | Default |
+| D31 | The emulated Raspberry Pi 5 is built from source, from one pinned commit of `rpi5_machine`. Its build may use Git, Make, Ninja, a C compiler, Python 3 and the headers of GLib, Pixman, libfdt and libslirp | Default |
 | D32 | After the SD card pilot, USB is next and is built in the same way. The modes of SD cards at 1.8 volts come after Ethernet | Maintainer |
 | D33 | Every Lean file is the `Spec`, `Impl`, `Refinement` or `Theorems` file of a unit, as in all of the maintainer's Lean projects. Specifications can still be run | Maintainer |
 | D34 | The USB driver has two cores. One drives the controller, the other knows the devices and gives it orders that have no address in them | Default |

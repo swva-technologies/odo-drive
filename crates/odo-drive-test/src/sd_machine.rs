@@ -54,6 +54,12 @@ pub(crate) const fn pending(distributor: usize, number: usize) -> (usize, u32) {
     (distributor + 0x200 + id / 32 * 4, 1 << (id % 32))
 }
 
+/// The register of a Raspberry Pi 5's chip RP1 that shows interrupt `number` of the devices in it, as section 6.1 of
+/// its data sheet says.
+pub(crate) const fn raised(number: usize) -> (usize, u32) {
+    (0x1f_0010_8108 + number / 32 * 4, 1 << (number % 32))
+}
+
 /// Runs everything on the machine with this name. `false` if it has no controller that is known here.
 pub(crate) fn run(name: &str, out: &mut impl Write) -> Result<bool, Failure> {
     // The Raspberry Pi 5 of `rpi5_machine`, with the board part of its chip.
