@@ -433,12 +433,16 @@ theorem moves {t : Trace} (z : c.Sizes) {p q : Place} (h : Prepared c t p) (m : 
     · rw [m, e1]
     · rw [m, e1]; omega
 
-/-- **What it may touch lies in the memory that the driver was given.** -/
-theorem touches {t : Trace} (z : c.Sizes) {p : Place} {s : Span} (h : Prepared c t p) (m : hardware.Touches t p s) :
-    c.memory.grant.Covers s := by
+/-- Nothing, some whole descriptors, or a part of a buffer. -/
+def Parts (c : Config) (s : Span) : Prop :=
+  s.length = 0 ∨ (∃ i n, s = ⟨c.place i, c.entry * (1 + n)⟩ ∧ s.Within c.memory.grant.rings) ∨ ∃ b ∈ c.memory.grant.buffers, s.Within b
+
+/-- What it may touch. -/
+theorem touches_parts {t : Trace} (z : c.Sizes) {p : Place} {s : Span} (h : Prepared c t p) (m : hardware.Touches t p s) :
+    Parts c s := by
   obtain ⟨⟨hq, hr, i, hi, he⟩, told, f, aim⟩ := h
   have en : 8 ≤ c.entry := by rcases z.entry.1 with h | h <;> omega
-  have none : s.length = 0 → c.memory.grant.Covers s := fun h => .inl (.inl h)
+  have none : s.length = 0 → Parts c s := .inl
   rcases m with ⟨size, n, hs, hn, hrun⟩ | ⟨a, b, h', h1, h2, h3, m⟩
   · obtain rfl := aim.size z hs
     obtain ⟨w, w1, w2⟩ := told.ahead
@@ -447,19 +451,19 @@ theorem touches {t : Trace} (z : c.Sizes) {p : Place} {s : Span} (h : Prepared c
     have ge : c.entry * 1 ≤ c.entry * (1 + n) := Nat.mul_le_mul_left _ (by omega)
     rw [← he] at in_
     rcases runs_in hrun (by omega) in_.2 z.block (by omega) with rfl | h
-    · exact .inl (.inr ⟨by simp only; omega, in_.2⟩)
+    · exact .inr (.inl ⟨i, n, by rw [he], .inr ⟨by simp only; omega, in_.2⟩⟩)
     · exact none h
   · obtain ⟨-, -, r, hr1, hr2, hr3, hr4⟩ := z.data
     have ok := f i hi.small a b h' (he ▸ h1) (he ▸ h2) (he ▸ aim.high z h3)
     have bf := z.buffer
     -- A buffer in a share.
     have inside : ∀ {x l k}, k < c.shares → Runs x l s → (c.share k).start ≤ x → x + l ≤ (c.share k).start + c.buffer →
-        l ≠ 0 → c.memory.grant.Covers s := by
+        l ≠ 0 → Parts c s := by
       intro x l k hk hrun h1 h2 h0
       obtain ⟨e1, e2⟩ := share_place hk
       rcases runs_in hrun (start := c.data) (length := r.length) (by omega) (by omega) hr4 (by omega) with rfl | h
       · obtain ⟨b, hb, w⟩ := z.covers hk
-        exact .inr ⟨b, hb, within_trans (b := c.share k) (.inr ⟨h1, h2⟩) w (by show c.buffer ≠ 0; omega)⟩
+        exact .inr (.inr ⟨b, hb, within_trans (b := c.share k) (.inr ⟨h1, h2⟩) w (by show c.buffer ≠ 0; omega)⟩)
       · exact none h
     unfold Okay at ok
     unfold Config.Own at hi
@@ -496,6 +500,14 @@ theorem touches {t : Trace} (z : c.Sizes) {p : Place} {s : Span} (h : Prepared c
       · subst hi
         rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega)] at ok
         exact absurd ok.1 own
+
+/-- **What it may touch lies in the memory that the driver was given.** -/
+theorem touches {t : Trace} (z : c.Sizes) {p : Place} {s : Span} (h : Prepared c t p) (m : hardware.Touches t p s) :
+    c.memory.grant.Covers s := by
+  rcases touches_parts z h m with h | ⟨_, _, _, h⟩ | h
+  · exact .inl (.inl h)
+  · exact .inl h
+  · exact .inr h
 
 /-- What was prepared stays so. -/
 theorem stays {e : Event} {t : Trace} {p : Place} (ha : Allows c e t) (h : Prepared c t p) : Prepared c (e :: t) p :=

@@ -92,6 +92,8 @@ structure Good (c : Config) (s : State) (t : Trace) (time : Nat) (loans : Loans 
   told : Told c t
   /-- The places in the rings are places. -/
   small : (s.receive < c.receives ∧ s.receiving ≤ c.receives) ∧ s.send < c.sends ∧ s.sending ≤ c.sends
+  /-- The buffers were all free when a ticket was given out that is not in the future. -/
+  young : s.since ≤ s.serial
   /-- Requests are open only while the controller runs, or until it has stopped. -/
   idle : s.phase ≠ halting → s.phase ≠ running → s.receiving = 0 ∧ s.sending = 0
   /-- A controller that is to stop was told so. -/
@@ -308,6 +310,7 @@ theorem Good.moves (g : Good c s t time loans) (k : Keeps c P t t') (hp : ∀ ke
   kept := k.kept g.kept
   told := k.told g.told
   small := by rw [e.receive, e.receiving, e.send, e.sending]; exact g.small
+  young := by rw [e.since, e.serial]; exact g.young
   idle h h' := by rw [e.receiving, e.sending]; exact idle h h'
   stops := stops
   partly := partly

@@ -81,7 +81,7 @@ theorem Good.fails (z : c.Sizes) (g : Good c s t time loans) (hp : s.phase ≠ h
       exact ⟨fine_stops z, fine_other z (.inr ⟨0, by decide, rfl⟩), trivial, nofun⟩
     have e : Same s (fail c s).1 := ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
     exact {
-      now := g.now, kept := k.kept g.kept, told := k.told g.told, small := g.small
+      now := g.now, kept := k.kept g.kept, told := k.told g.told, small := g.small, young := g.young
       idle := fun h => absurd rfl h
       stops := fun _ => ⟨fun v hv => by
         have hv : Register (.write (disable 0) 0xffff_ffff :: .write control talks :: t) control v := hv
@@ -149,7 +149,7 @@ theorem Good.halts (z : c.Sizes) (g : Good c s t time loans) (v : Nat) :
         have shut : ∀ key, ¬ Open c { s with receiving := 0, sending := 0 } key := open_empty ⟨rfl, rfl⟩ sm.1.1 sm.2.1
         exact {
           now := g.now, kept := k.kept g'.kept, told := k.told g'.told
-          small := ⟨⟨sm.1.1, Nat.zero_le _⟩, sm.2.1, Nat.zero_le _⟩
+          small := ⟨⟨sm.1.1, Nat.zero_le _⟩, sm.2.1, Nat.zero_le _⟩, young := Nat.le_refl _
           idle := fun _ _ => ⟨rfl, rfl⟩, stops := nofun, partly := nofun, pointed := nofun, runs := nofun
           open_ := fun key h => absurd h (shut key)
           shut := fun key _ => by
@@ -183,7 +183,7 @@ theorem Good.restarts (g : Good c s t time loans) (z : c.Sizes) (hp : s.phase = 
   exact {
     now := g.now, kept := g.kept, told := g.told
     small := ⟨⟨by show 0 < _; omega, g.small.1.2⟩, by show 0 < _; omega, g.small.2.2⟩
-    idle := g.idle, stops := fun h => ⟨(g.stops h).told, (g.stops h).knows⟩
+    young := g.young, idle := g.idle, stops := fun h => ⟨(g.stops h).told, (g.stops h).knows⟩
     partly := g.partly, pointed := g.pointed, runs := g.runs
     open_ := fun key h => absurd h (o2 key)
     shut := fun key _ => g.shut key (o1 key)
