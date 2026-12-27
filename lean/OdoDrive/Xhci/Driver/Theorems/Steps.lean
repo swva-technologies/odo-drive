@@ -127,7 +127,7 @@ theorem Good.gives_up (g : Good c s t time loans) (n : Nat) : ∃ loans', Says c
       command := ⟨(by rintro (h | h) <;> cases h), nofun⟩ }, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 theorem allows_command {v : Nat} (h : bit v 0 = false) : Allows c (.write usbCommand v) t :=
-  ⟨.inr rfl, fun _ e => by rw [h] at e; cases e⟩
+  ⟨.inr rfl, fun _ e => (by rw [h] at e; cases e), fun e => absurd e (by decide)⟩
 
 /-- Lanes do not notice what does not touch their rings. -/
 theorem Lane.Has.moves {k : Nat} {l : Lane} {x : Option (Loan Work)} (h : l.Has c t k x) (more : t <:+ t')

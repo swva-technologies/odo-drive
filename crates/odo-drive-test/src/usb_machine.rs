@@ -19,7 +19,7 @@ use odo_drive_usb::{
     data_length, dwc3, registers, rings_length, Act, Board, Button, Driver, Event, Limits, Memory,
 };
 
-use crate::sd_machine::{address, now, pending, Counting, Lent};
+use crate::sd_machine::{address, now, pending, raised, Counting, Lent};
 use crate::vectors::{ensure, Failure};
 
 /// The most devices on any of these machines.
@@ -85,27 +85,66 @@ pub(crate) fn run(name: &str, out: &mut impl Write) -> Result<bool, Failure> {
         };
         (place, board)
     } else if name.contains("usb-rp1") {
-        // The first of the two, as a processor of a Raspberry Pi 5 sees it when the firmware has left the way to
+        // The first of the two, or on the emulated board also the second, as a processor of a Raspberry Pi 5 sees it when the firmware has left the way to
         // the chip RP1 open. The driver's own checks find out if it has not: then every register reads as ones.
-        const FIRST: usize = 0x1f_0020_0000;
+        let (start, number) = if name.contains("second") {
+            (0x1f_0030_0000, 36)
+        } else {
+            (0x1f_0020_0000, 31)
+        };
+        let emulated = name.contains("emulated");
         // SAFETY: these are the global registers of this DWC3, and nothing else uses them.
         let global = unsafe {
-            BoardRegisters::new(address(FIRST + dwc3::START), dwc3::LENGTH, dwc3::Global)
+            BoardRegisters::new(address(start + dwc3::START), dwc3::LENGTH, dwc3::Global)
         };
         dwc3::prepare(&global, dwc3::rp1::BITS).map_err(|_| Failure("no global registers", 0))?;
         let place = Place {
-            registers: (FIRST, dwc3::START),
-            pending: None,
+            registers: (start, dwc3::START),
+            pending: emulated.then_some(raised(number)),
             above: 0x10_0000_0000,
             bits: 40,
-            patience: 60_000_000,
+            patience: if emulated { PATIENCE } else { 60_000_000 },
         };
-        (place, dwc3::rp1::BOARD)
+        let ports = ports(start).ok_or(Failure("no ports for USB 2", 0))?;
+        let _ = writeln!(out, "the ports for USB 2: {ports:?}");
+        let board = Board {
+            ports,
+            ..dwc3::rp1::BOARD
+        };
+        (place, board)
     } else {
         return Ok(false);
     };
     on(&place, &board, out)?;
     Ok(true)
+}
+
+/// The two ports for USB 2, as the controller itself names them in its Supported Protocol capabilities (section 7.2 of
+/// the xHCI standard). `None` if it says anything else.
+fn ports(start: usize) -> Option<&'static [u8]> {
+    // SAFETY: these are capabilities of a controller, and reading them changes nothing.
+    let read = |offset| unsafe { address(start + offset).cast::<u32>().read_volatile() };
+    let mut at = (read(0x10) >> 16) as usize * 4;
+    // The list is short, and each step goes on by at least one word.
+    for _ in 0..32 {
+        if at == 0 || at + 12 > dwc3::START {
+            return None;
+        }
+        let head = read(at);
+        if head & 0xff == 2 && head >> 24 == 2 {
+            return match read(at + 8) & 0xffff {
+                0x0201 => Some(&[1, 2]),
+                0x0202 => Some(&[2, 3]),
+                _ => None,
+            };
+        }
+        let next = (head >> 8 & 0xff) as usize * 4;
+        if next == 0 {
+            return None;
+        }
+        at += next;
+    }
+    None
 }
 
 /// Where the controller's registers go on QEMU's `virt`, whose window for such devices begins there.

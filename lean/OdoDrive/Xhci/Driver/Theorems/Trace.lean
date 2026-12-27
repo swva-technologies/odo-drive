@@ -53,7 +53,7 @@ def Ring (i : Nat) : Prop := 160 ≤ i ∧ i < 192
 
 /-- An action that the driver may take while the controller runs, if it writes only these cells. -/
 def Fine (c : Config) (P : Nat → Prop) : Action → Prop
-  | .write r v => r ≠ usbCommand ∧ Aim c r v
+  | .write r v => (r ≠ usbCommand ∧ ¬ OfTable r) ∧ Aim c r v
   | .store at_ ws last => last = 3 ∧ ∃ i a b d e, i < c.cells ∧ at_ = c.base + 16 * i ∧
       ws = [a, b, d, e] ∧ Okay c i a b d e ∧ P i ∧ ¬ Ring i
   | _ => True
@@ -89,14 +89,17 @@ theorem keeps_read {c : Config} {P : Nat → Prop} {t : Trace} {r v : Nat} : Kee
   ⟨List.suffix_cons _ _, fun h => ⟨trivial, h⟩, Told.more, fun _ => register_read.mp, fun _ => id,
     fun _ _ _ h => h.more (by simp), fun _ _ _ _ => id⟩
 
+/-- A register is written that does not let the controller run. If it says where a table is, all has to be prepared. -/
+theorem keeps_write {c : Config} {P : Nat → Prop} {t : Trace} {r v : Nat} (h : r ≠ usbCommand) (ha : Aim c r v)
+    (early : OfTable r → Early c (.write r v :: t)) : Keeps c P t (.write r v :: t) := by
+  refine ⟨List.suffix_cons _ _, fun k => ⟨⟨.inl ha, fun e => absurd e h, early⟩, k⟩, Told.more, fun w hw => ?_,
+    fun _ => id, fun _ _ _ h => h.more (by simp), fun _ _ _ _ => id⟩
+  rwa [register_write (.inl h), ite_eq_right h] at hw
+
 theorem keeps_action {c : Config} {P : Nat → Prop} {t : Trace} {a : Action} (h : Fine c P a) :
     Keeps c P t (a.event.toList ++ t) := by
   cases a with
-  | write r v =>
-    refine ⟨List.suffix_cons _ _, fun k => ⟨⟨.inl h.2, fun e => absurd e h.1⟩, k⟩, Told.more, fun w hw => ?_,
-      fun _ => id, fun _ _ _ h => h.more (by simp), fun _ _ _ _ => id⟩
-    rw [show Option.toList (Action.write r v).event ++ t = .write r v :: t from _root_.rfl, register_write (.inl h.1), ite_eq_right h.1] at hw
-    exact hw
+  | write r v => exact keeps_write h.1.1 h.2 fun e => absurd e h.1.2
   | store at_ ws last =>
     obtain ⟨rfl, i, a, b, d, e, hi, rfl, rfl, ok, hp, hr⟩ := h
     have ha : Allows c (.store (c.base + 16 * i) [a, b, d, e] 3) t := ⟨_root_.rfl, i, a, b, d, e, hi, _root_.rfl, _root_.rfl, ok⟩

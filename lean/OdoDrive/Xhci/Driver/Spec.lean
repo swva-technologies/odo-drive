@@ -281,14 +281,18 @@ def Config.event (c : Config) (turn : Nat) : Nat := c.base + 2560 + 16 * turn
 
 /-! ## The start -/
 
-/-- Told to the controller when the memory is filled. The last write lets it run. -/
+/-- Told to the controller when the memory is filled. The last write lets it run.
+
+Some controllers read the table of segments when the low half of its address is written, others with the high half, and before
+they run. So the address is there before the table has a segment, and then both halves are written once more. -/
 def begin (c : Config) (s : State) : Answer :=
   ({ s with phase := starting, cycle := 1, turn := 0, lap := 1, look := c.ports.length },
     [.write configure c.slots,
       .write arrayLow (low c.base), .write arrayHigh (high c.base),
       .write commandLow (low (c.base + 2048) + 1), .write commandHigh (high (c.base + 2048)),
-      .write (segments 0) 1,
       .write dequeueLow (low (c.event 0)), .write dequeueHigh (high (c.event 0)),
+      .write (tableHigh 0) (high (c.base + 2112)), .write (tableLow 0) (low (c.base + 2112)),
+      .write (segments 0) 1,
       .write (tableLow 0) (low (c.base + 2112)), .write (tableHigh 0) (high (c.base + 2112)),
       .write management 3, .write usbCommand 5, .read usbStatus], [])
 

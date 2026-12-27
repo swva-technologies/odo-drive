@@ -335,6 +335,15 @@ example : ¬ Xhci.hardware.Confined grant [.write Xhci.usbCommand 1] := fun h =>
     0, by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.configure], by decide⟩)
     (by decide)
 
+/-- One that is told of a segment before the address of its table is whole. It does not run yet, but a DWC3 reads the table. -/
+example : ¬ Xhci.hardware.Confined grant [.write (Xhci.tableLow 0) 64, .write (Xhci.segments 0) 1] := fun h =>
+  absurd (h ⟨64, 16⟩ ⟨.table 0 64, .begins ⟨.inr ⟨_, _, _, rfl, .inr (.inl rfl)⟩, by decide,
+    ⟨1, by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.tableLow, Xhci.segments], by decide⟩,
+    64, 0, by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.tableLow, Xhci.segments],
+    by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.tableLow, Xhci.tableHigh, Xhci.segments], by decide⟩,
+    1, by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.tableLow, Xhci.segments], by decide⟩)
+    (by decide)
+
 /-! ## Ways to break a promise while reporting that all is well -/
 
 /-- A frame longer than its buffer. -/

@@ -1,21 +1,24 @@
 // SPDX-License-Identifier: MIT
-//! Runs the USB driver on two emulated machines, and plays the user: it presses keys, moves the mouse, and takes
+//! Runs the USB driver on three emulated machines, and plays the user: it presses keys, moves the mouse, and takes
 //! devices out and puts them in, when the program asks for it.
 //!
-//! One is QEMU's `virt` with an xHCI controller on PCI. The other is `xlnx-versal-virt`, whose controller sits
-//! inside of a DWC3 as on the Raspberry Pi 5, and takes only two devices.
+//! One is QEMU's `virt` with an xHCI controller on PCI. Another is `xlnx-versal-virt`, whose controller sits
+//! inside of a DWC3 and takes only two devices. The third is the emulated Raspberry Pi 5, with each of the two
+//! controllers in its chip RP1.
 
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use crate::machines::order;
+use crate::machines::{order, raspi5b, PI};
 
 /// A machine, and where the user plugs things in.
 struct Machine {
     name: &'static str,
     /// What QEMU gets for it, without the program.
     arguments: &'static str,
+    /// Whether it is the emulated Raspberry Pi 5, which no other QEMU has.
+    pi: bool,
     /// Whether the program is a kernel there. Otherwise a device loads it.
     kernel: bool,
     /// The bus of the controller.
@@ -28,13 +31,14 @@ struct Machine {
     behind: &'static str,
 }
 
-/// Both of them.
-const MACHINES: [Machine; 2] = [
+/// All of them.
+const MACHINES: [Machine; 4] = [
     Machine {
         name: "usb-virt",
         // The card reader is there to be left alone.
         arguments: "-machine virt,highmem=off -cpu cortex-a76 -m 128M -nic none \
              -device qemu-xhci,id=x,addr=1 -device usb-ccid,bus=x.0,port=4",
+        pi: false,
         kernel: true,
         bus: "x.0",
         port: "2",
@@ -44,11 +48,32 @@ const MACHINES: [Machine; 2] = [
     Machine {
         name: "usb-versal",
         arguments: "-machine xlnx-versal-virt -m 2G",
+        pi: false,
         kernel: false,
         bus: "usb-bus.0",
         port: "1",
         hubs: &["1"],
         behind: "1.2",
+    },
+    Machine {
+        name: "usb-rp1-emulated-first",
+        arguments: PI,
+        pi: true,
+        kernel: false,
+        bus: "usb-bus.0",
+        port: "2",
+        hubs: &["1", "1.3"],
+        behind: "1.3.8",
+    },
+    Machine {
+        name: "usb-rp1-emulated-second",
+        arguments: PI,
+        pi: true,
+        kernel: false,
+        bus: "usb-bus.1",
+        port: "1",
+        hubs: &["2", "2.3"],
+        behind: "2.3.8",
     },
 ];
 
@@ -87,7 +112,11 @@ impl Machine {
     /// Runs the program on it.
     fn run(&self, program: &Path, work: &Path) -> Result<(), String> {
         let mut command = Command::new("timeout");
-        command.args(["60", "qemu-system-aarch64"]);
+        command.arg("60").arg(if self.pi {
+            raspi5b()
+        } else {
+            "qemu-system-aarch64".into()
+        });
         // The only thread has to find time to take a device out while the processor waits.
         command.args(["-accel", "tcg,thread=single"]);
         command.args(self.arguments.split_whitespace());
@@ -149,8 +178,8 @@ pub(crate) fn converse(
     }
 }
 
-/// Runs the program on both machines at once.
-pub(crate) fn both(program: &Path, work: &Path) -> bool {
+/// Runs the program on all machines at once.
+pub(crate) fn all(program: &Path, work: &Path) -> bool {
     std::thread::scope(|scope| {
         let runs = MACHINES.map(|machine| {
             scope.spawn(move || {
@@ -161,6 +190,6 @@ pub(crate) fn both(program: &Path, work: &Path) -> bool {
                 result.is_ok()
             })
         });
-        runs.map(|run| run.join().unwrap_or(false)) == [true; 2]
+        runs.map(|run| run.join().unwrap_or(false)) == [true; 4]
     })
 }

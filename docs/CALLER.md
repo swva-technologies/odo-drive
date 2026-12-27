@@ -136,7 +136,9 @@ sheet. None of it was checked on a board.
   below that. The slot's power, its 1.8 V supply and the pin that detects a card are outside of the
   controller: the caller's.
 - **USB.** Two Synopsys DWC3 controllers. The board's four sockets hang from them without a hub between, so each has two
-  ports for USB 2, and one for USB 3 after them. RP1's data sheet gives each 64 device slots
+  ports for USB 2, and one for USB 3. The board part says that this one comes last, but in the emulated board it comes
+  first. So take the numbers from the controller: its Supported Protocol capabilities, section 7.2 of the xHCI standard. A
+  wrong number costs only that nothing is heard at a port. RP1's data sheet gives each 64 device slots
   and four interrupters. The registers that select host mode lie behind the standard ones.
 - **Ethernet.** `raspberrypi,rp1-gem` with a separate link chip at address 1 of its management bus. A GPIO of
   RP1 holds the link chip in reset; releasing it is the caller's: GPIO 32, low for 5 milliseconds, then high. The

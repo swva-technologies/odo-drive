@@ -20,8 +20,13 @@ use crate::{root, TARGET};
 const REPOSITORY: &str = "https://github.com/swva-technologies/rpi5_machine";
 /// Which one.
 const COMMIT: &str = "0da91e0bed29cffecbc5b3642f91acfb1f062237";
-/// What that QEMU has: the machine, the device that loads a program, and what every build of it needs.
-const DEVICES: &str = "CONFIG_RASPI5=y\nCONFIG_GENERIC_LOADER=y\nCONFIG_ARM_GICV5=y\n";
+/// The emulated Raspberry Pi 5, for QEMU. It starts as the firmware leaves a real one with `pciex4_reset=0`: with the
+/// way to the chip RP1 open.
+pub(crate) const PI: &str = "-machine raspi5b,pcie2-preinit=on -m 4G";
+/// What that QEMU has: the machine, the device that loads a program, what every build of it needs, and what the user of USB
+/// puts in.
+const DEVICES: &str = "CONFIG_RASPI5=y\nCONFIG_GENERIC_LOADER=y\nCONFIG_ARM_GICV5=y\n\
+     CONFIG_USB_HID=y\nCONFIG_USB_HUB=y\n";
 /// How it is configured: nothing that the test does not use.
 const CONFIGURE: &str = "--target-list=aarch64-softmmu --disable-docs --disable-user \
      --without-default-features --enable-tcg --enable-fdt=system --enable-slirp --enable-hmp --without-default-devices \
@@ -248,7 +253,7 @@ pub(crate) fn both(root: &Path) -> bool {
         runs.map(|run| run.join().unwrap_or(false)) == [true; 3]
     });
     // After those, because here a user waits for answers.
-    let good = crate::user::both(&program, &work) && good;
+    let good = crate::user::all(&program, &work) && good;
     let good = crate::network::all(&program, &net, &work) && good;
     let _ = fs::remove_dir_all(&work);
     good

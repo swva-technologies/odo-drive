@@ -74,8 +74,6 @@ card's name.
 
 ## USB
 
-**Do not run it yet.** The driver has a fault with this controller: step 6 of [the plan](../planning/PLAN.md).
-
 This one loses nothing. It needs the serial cable, a USB keyboard, a USB mouse, and one or two hubs. The Pi has to start
 from its own SD slot, because the USB sockets are part of the test.
 
@@ -90,6 +88,7 @@ from its own SD slot, because the USB sockets are part of the test.
 |---|---|
 | `the registers are nowhere` or `no global registers` | the way to RP1 is not open |
 | `the controller was refused`, after a reason | the controller says something of itself that was not expected |
+| `the ports for USB 2: …` | the numbers that the controller gives its ports. **Write them down:** the board part says 1 and 2, the emulated board 2 and 3 |
 | `no key was heard` | no keyboard was found at this socket, or it does not know the boot protocol |
 | `another act` | something else was heard than what was asked for. It may have been the user |
 | `all is well` | the end |

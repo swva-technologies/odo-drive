@@ -128,14 +128,23 @@ def New (t : Trace) (at_ : Nat) (words : List Nat) : Prop :=
 /-- The interrupters a controller can have. -/
 def interrupters : Nat := 1024
 
-/-- What an xHCI controller follows. `hardware` adds when it is done. -/
+/-- One of the registers that say where an interrupter's table of segments is was just written. -/
+def Names (t : Trace) (interrupter : Nat) : Prop :=
+  ∃ r v before, t = .write r v :: before ∧
+    (r = segments interrupter ∨ r = tableLow interrupter ∨ r = tableHigh interrupter)
+
+/-- What an xHCI controller follows. `hardware` adds when it is done.
+
+It begins when it runs, but some do not wait for that with a table of segments. The controller in a DWC3 reads it as soon as the
+low half of its address is written, with the high half that is there. Others do so with the high half. So any
+write to these registers may make a controller read the table, unless it has no segments. -/
 def walk : Hardware where
   Place := Place
-  Begins t p := Runs t ∧ match p with
-    | .array a => Aims t arrayLow arrayHigh 6 a
-    | .command a cycle => Aims t commandLow commandHigh 6 a ∧
+  Begins t p := match p with
+    | .array a => Runs t ∧ Aims t arrayLow arrayHigh 6 a
+    | .command a cycle => Runs t ∧ Aims t commandLow commandHigh 6 a ∧
         ∃ v, Register t commandLow v ∧ bit v 0 = cycle
-    | .table i a => i < interrupters ∧ (∃ n, Register t (segments i) n ∧ bits n 0 16 ≠ 0) ∧
+    | .table i a => (Runs t ∨ Names t i) ∧ i < interrupters ∧ (∃ n, Register t (segments i) n ∧ bits n 0 16 ≠ 0) ∧
         Aims t (tableLow i) (tableHigh i) 6 a
     | _ => False
   Moves t p q := match p, q with

@@ -215,6 +215,65 @@ theorem register_added {l : List Action} (h : ∀ a ∈ l, ∃ r v, a = .write r
         · injection hw with e'; exact e (by first | exact e' | exact e'.symm)
         · exact h2 w hw
 
+/-- The registers that say where the table of segments is are written in an order that is right for a controller that reads
+the table with the low half of its address, for one that reads it with the high half, and for one that waits. -/
+theorem keeps_table {P : Nat → Prop} (told : Told c t) (filled : Filled c t) (held : Held c t)
+    (none : ∀ i, i < interrupters → ∀ v, Register t (segments i) v → v = 0) :
+    Keeps c P t (added [.write (tableHigh 0) (high (c.base + 2112)),
+      .write (tableLow 0) (low (c.base + 2112)), .write (segments 0) 1,
+      .write (tableLow 0) (low (c.base + 2112)), .write (tableHigh 0) (high (c.base + 2112))] ++ t) := by
+  have a1 : Aim c (tableHigh 0) (high (c.base + 2112)) := by aims
+  have a2 : Aim c (tableLow 0) (low (c.base + 2112)) := by aims
+  have a3 : Aim c (segments 0) 1 := by aims
+  have goes : ∀ {t : Trace} {r v : Nat}, r ≠ usbCommand → Aim c r v → Held c t → Held c (.write r v :: t) := by
+    intro t r v hr ha h r' v' hr' h'
+    rw [register_write (.inl hr)] at h'
+    split at h'
+    · next e => subst e h'; exact .inl ha
+    · exact h r' v' hr' h'
+  -- As long as nobody has a segment, nothing is read.
+  have nothing : ∀ {t : Trace}, (∀ i, i < interrupters → ∀ v, Register t (segments i) v → v = 0) → Early c t :=
+    fun h i hi n hn h0 => by rw [h i hi n hn] at h0; exact absurd rfl h0
+  have other : ∀ {t : Trace} {r v : Nat}, r ≠ usbCommand → (∀ i, r ≠ segments i) →
+      (∀ i, i < interrupters → ∀ v, Register t (segments i) v → v = 0) →
+      ∀ i, i < interrupters → ∀ v', Register (.write r v :: t) (segments i) v' → v' = 0 := by
+    intro t r v hr hs h i hi v' h'
+    rw [register_write (.inl hr), ite_eq_right (hs i)] at h'
+    exact h i hi v' h'
+  have ne1 : ∀ i, tableHigh 0 ≠ segments i := fun i => by unfold tableHigh segments; omega
+  have ne2 : ∀ i, tableLow 0 ≠ segments i := fun i => by unfold tableLow segments; omega
+  have n1 := other (v := high (c.base + 2112)) (by decide) ne1 none
+  have n2 := other (v := low (c.base + 2112)) (by decide) ne2 n1
+  have h2 := goes (by decide) a2 (goes (by decide) a1 held)
+  have h3 := goes (by decide) a3 h2
+  have h4 := goes (by decide) a2 h3
+  have h5 := goes (by decide) a1 h4
+  -- Then the first has one, and both halves of its address are there.
+  have first : ∀ i, i < interrupters → ∀ v, Register (.write (segments 0) 1 :: .write (tableLow 0) (low (c.base + 2112)) ::
+      .write (tableHigh 0) (high (c.base + 2112)) :: t) (segments i) v → bits v 0 16 ≠ 0 → i = 0 := by
+    intro i hi v hv h0
+    rw [register_write (.inl (by decide))] at hv
+    split at hv
+    · next e => unfold segments at e; omega
+    · rw [n2 i hi v hv] at h0; exact absurd rfl h0
+  have w1 : Keeps c P t _ := keeps_write (by decide) a1 fun _ => nothing n1
+  have w2 := w1.trans (keeps_write (by decide) a2 fun _ => nothing n2)
+  have w3 := w2.trans (keeps_write (by decide) a3 fun _ i hi v hv h0 =>
+    ⟨first i hi v hv h0, told.more.more.more, filled, h3,
+      fun v hv => by simpa [register_write, tableLow, tableHigh, segments, usbCommand] using hv,
+      fun v hv => by simpa [register_write, tableLow, tableHigh, segments, usbCommand] using hv⟩)
+  have w4 := w3.trans (keeps_write (by decide) a2 fun _ i hi v hv h0 =>
+    ⟨first i hi v (by rwa [register_write (.inl (by decide)), ite_eq_right (ne2 i)] at hv) h0, told.more.more.more.more, filled, h4,
+      fun v hv => by simpa [register_write, tableLow, tableHigh, segments, usbCommand] using hv,
+      fun v hv => by simpa [register_write, tableLow, tableHigh, segments, usbCommand] using hv⟩)
+  exact w4.trans (keeps_write (by decide) a1 fun _ i hi v hv h0 =>
+    ⟨first i hi v (by
+        rw [register_write (.inl (by decide)), ite_eq_right (ne1 i)] at hv
+        rwa [register_write (.inl (by decide)), ite_eq_right (ne2 i)] at hv) h0,
+      told.more.more.more.more.more, filled, h5,
+      fun v hv => by simpa [register_write, tableLow, tableHigh, segments, usbCommand] using hv,
+      fun v hv => by simpa [register_write, tableLow, tableHigh, segments, usbCommand] using hv⟩)
+
 /-- **The controller is let go,** after all of its memory was filled and all of its registers were set. -/
 theorem Good.lets_go (g : Good c s t time loans) (hp : s.phase = filling) (hk : ¬ s.step < c.fills) :
     Good c (begin c s).1 (added (begin c s).2.1 ++ t) time loans ∧
@@ -226,35 +285,61 @@ theorem Good.lets_go (g : Good c s t time loans) (hp : s.phase = filling) (hk : 
     have : c.cells = 4 * s.step := by rw [hs]; unfold Config.cells Config.fills; omega
     unfold Filled; rw [this]; exact h2
   have room : 192 ≤ 4 * s.step := by rw [hs]; unfold Config.fills; omega
-  -- All writes but the last.
-  obtain ⟨l, hl⟩ : ∃ l : List Action, l = [.write configure c.slots,
+  -- All writes but the last. Those about the table of segments come between the others.
+  obtain ⟨l1, hl1⟩ : ∃ l : List Action, l = [.write configure c.slots,
       .write arrayLow (low c.base), .write arrayHigh (high c.base),
       .write commandLow (low (c.base + 2048) + 1), .write commandHigh (high (c.base + 2048)),
-      .write (segments 0) 1,
-      .write dequeueLow (low (c.event 0)), .write dequeueHigh (high (c.event 0)),
-      .write (tableLow 0) (low (c.base + 2112)), .write (tableHigh 0) (high (c.base + 2112)),
-      .write management 3] := ⟨_, rfl⟩
-  have fine : ∀ a ∈ l, Fine c (fun _ => False) a := by
-    rw [hl]
+      .write dequeueLow (low (c.event 0)), .write dequeueHigh (high (c.event 0))] := ⟨_, rfl⟩
+  obtain ⟨l2, hl2⟩ : ∃ l : List Action, l = [.write (tableHigh 0) (high (c.base + 2112)),
+      .write (tableLow 0) (low (c.base + 2112)), .write (segments 0) 1,
+      .write (tableLow 0) (low (c.base + 2112)), .write (tableHigh 0) (high (c.base + 2112))] := ⟨_, rfl⟩
+  obtain ⟨l, hl⟩ : ∃ l : List Action, l = l1 ++ (l2 ++ [.write management 3]) := ⟨_, rfl⟩
+  have fine1 : ∀ a ∈ l1, Fine c (fun _ => False) a := by
+    rw [hl1]
     simp only [List.forall_mem_cons, Fine]
     refine ⟨⟨by decide, by aims⟩, ⟨by decide, by aims⟩, ⟨by decide, by aims⟩, ⟨by decide, ?_⟩, ⟨by decide, by aims⟩,
-      ⟨by decide, by aims⟩, ⟨by decide, aim_other (by simp)⟩, ⟨by decide, aim_other (by simp)⟩, ⟨by decide, by aims⟩,
-      ⟨by decide, by aims⟩, ⟨by decide, by aims⟩, nofun⟩
+      ⟨by decide, aim_other (by simp)⟩, ⟨by decide, aim_other (by simp)⟩, nofun⟩
     refine ⟨?_, ?_, ?_, fun _ => ⟨1, by decide, rfl⟩, ?_, ?_, ?_, ?_⟩ <;> intro h
     all_goals try exact absurd h (by decide)
     intro hi e; simp only [commandLow, segments, interrupters] at e hi; omega
-  have k := keeps_actions (t := t) fine
+  have fine3 : Fine c (fun _ => False) (.write management 3) := ⟨by decide, by aims⟩
+  have writes1 : ∀ a ∈ l1, ∃ r v, a = .write r v ∧ r ≠ usbCommand := by
+    rw [hl1]; simp only [List.forall_mem_cons]
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, nofun⟩ <;> exact ⟨_, _, rfl, by decide⟩
+  have zero := g.zero (by rw [hp]; decide) (by rw [hp]; decide)
+  have k1 := keeps_actions (t := t) fine1
+  have k2 : Keeps c (fun _ => False) (added l1 ++ t) (added l2 ++ (added l1 ++ t)) := by
+    rw [hl2]
+    refine keeps_table (k1.told g.told) (k1.filled _ full) (fun r v hr h => ?_) fun i hi v h => ?_
+    · rcases register_added writes1 h with h | h
+      · exact .inl (fine1 _ h).2
+      · exact .inr (zero r v hr h.1)
+    · rcases register_added writes1 h with h | h
+      · refine absurd ?_ (fine1 _ h).1.2
+        unfold segments; unfold interrupters at hi; unfold OfTable; omega
+      · exact zero _ v (by unfold segments usbCommand; omega) h.1
+  have k : Keeps c (fun _ => False) t (added l ++ t) := by
+    have k3 := (k1.trans k2).trans (keeps_actions (l := [.write management 3]) (by simpa using fine3))
+    rw [hl, added_append, added_append]
+    simpa only [List.append_assoc] using k3
+  have aims : ∀ a ∈ l, ∃ r v, a = .write r v ∧ r ≠ usbCommand ∧ Aim c r v := by
+    intro a ha
+    rw [hl] at ha
+    rcases List.mem_append.mp ha with h | h
+    · obtain ⟨r, v, rfl, hr⟩ := writes1 a h
+      exact ⟨r, v, rfl, hr, (fine1 _ h).2⟩
+    · rw [hl2] at h
+      simp only [List.cons_append, List.nil_append, List.mem_cons, List.not_mem_nil, or_false] at h
+      rcases h with rfl | rfl | rfl | rfl | rfl | rfl <;> exact ⟨_, _, rfl, by decide, by aims⟩
   have aimed : ∀ r v, r ≠ usbCommand → Register (added l ++ t) r v → Aim c r v := by
     intro r v hr h
-    have writes : ∀ a ∈ l, ∃ r v, a = .write r v ∧ r ≠ usbCommand := by
-      rw [hl]; simp only [List.forall_mem_cons]
-      refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, nofun⟩ <;> exact ⟨_, _, rfl, by decide⟩
-    rcases register_added writes h with h | ⟨h, hn⟩
-    · exact (fine _ h).2
+    rcases register_added (fun a ha => have ⟨r, v, e, hr, _⟩ := aims a ha; ⟨r, v, e, hr⟩) h with h | ⟨h, hn⟩
+    · obtain ⟨_, _, e, -, ha⟩ := aims _ h
+      injection e with e1 e2; subst e1 e2; exact ha
     · -- It was not written, so it is still zero, and none of those that lead to an address.
       have h0 := g.zero (by rw [hp]; decide) (by rw [hp]; decide) r v hr h
       subst h0
-      rw [hl] at hn
+      rw [hl, hl1, hl2] at hn
       refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
       · rintro rfl; exact absurd (by simp) (hn c.slots)
       · rintro rfl; exact absurd (by simp) (hn (low c.base))
@@ -267,12 +352,12 @@ theorem Good.lets_go (g : Good c s t time loans) (hp : s.phase = filling) (hk : 
         by_cases h0 : i = 0
         · subst h0; exact absurd (by simp) (hn 1)
         · rw [ite_eq_right h0]
-  have shape : added (begin c s).2.1 ++ t = .write usbCommand 5 :: (added l ++ t) := by rw [hl]; rfl
+  have shape : added (begin c s).2.1 ++ t = .write usbCommand 5 :: (added l ++ t) := by rw [hl, hl1, hl2]; rfl
   rw [shape]
   constructor
   · refine g.begins_phase hw (g.shut.2 (by rw [hp]; decide) (by rw [hp]; decide)) rfl hw rfl (Nat.le_refl 1)
       (by simp only [begin]; decide)
-      ⟨⟨.inr rfl, fun _ _ => ⟨by decide, k.told g.told, k.filled _ full, aimed⟩⟩, k.kept g.kept⟩ (k.told g.told).more
+      ⟨⟨.inr rfl, fun _ _ => ⟨by decide, k.told g.told, k.filled _ full, aimed⟩, fun e => absurd e (by decide)⟩, k.kept g.kept⟩ (k.told g.told).more
       (fun h => absurd h (by simp only [begin]; decide)) (fun h => by cases h) (fun _ => k.filled _ full)
   · refine ⟨by decide, by decide, fun j hj => ?_⟩
     rw [ite_eq_right (by omega)]
