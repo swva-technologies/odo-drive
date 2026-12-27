@@ -19,7 +19,7 @@ use crate::{root, TARGET};
 /// Where the Raspberry Pi 5 is from.
 const REPOSITORY: &str = "https://github.com/swva-technologies/rpi5_machine";
 /// Which one.
-const COMMIT: &str = "0da91e0bed29cffecbc5b3642f91acfb1f062237";
+const COMMIT: &str = "1d0ec36d9c65b69f7af04ee0f5b581c91e05dcb1";
 /// The emulated Raspberry Pi 5, for QEMU. It starts as the firmware leaves a real one with `pciex4_reset=0`: with the
 /// way to the chip RP1 open.
 pub(crate) const PI: &str = "-machine raspi5b,pcie2-preinit=on -m 4G";

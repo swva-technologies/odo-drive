@@ -212,12 +212,15 @@ fn on(place: &Place, board: &Board, out: &mut impl Write) -> Result<(), Failure>
         calls: 0,
         heard: [None; 16],
         count: 0,
+        late: (0, 0),
     };
     script(&mut caller, out)
 }
 
 /// The keys that the user presses, by the HID Usage Tables: A, B, 5 and the left Shift.
-const KEYS: [u8; 4] = [4, 5, 34, 225];
+const KEYS: [u8; 4] = [KEY_A, 5, 34, 225];
+/// The key that the user presses until it is heard.
+const KEY_A: u8 = 4;
 /// How long the user of an emulated machine waits before pressing a key again that was not heard, in microseconds.
 /// That is longer than `cargo xtask machines` holds a key.
 const PATIENCE: u64 = 3_000_000;
@@ -280,7 +283,8 @@ fn script<M: Machine>(caller: &mut Caller<'_, M>, out: &mut impl Write) -> Resul
     let third = typed(caller, out, a)?;
     ensure(third > mouse, "two devices have the same number", 2)?;
 
-    // Nobody does anything: then there is no reason to call.
+    // Nobody does anything: then there is no reason to call. First the user may still press A again.
+    ensure(caller.event(500_000)?.is_none(), "an act of nobody", 1)?;
     let (since, calls) = (now(), caller.calls);
     ensure(caller.event(2_000_000)?.is_none(), "an act of nobody", 0)?;
     let idle = caller.calls - calls;
@@ -311,11 +315,12 @@ fn typed<M: Machine>(
     out: &mut impl Write,
     key: u8,
 ) -> Result<u64, Failure> {
-    for _ in 0..4 {
+    for before in 0..4 {
         say(out, "press a");
         if let Some(event) = caller.event(caller.patience)? {
             ensure(event.act == Act::KeyDown(key), "another key", 0)?;
             caller.expect(event.device, Act::KeyUp(key))?;
+            caller.late = (event.device, 2 * before);
             return Ok(event.device);
         }
     }
@@ -324,7 +329,7 @@ fn typed<M: Machine>(
 
 /// Has the user move the mouse until it is ready, and says which one it is.
 fn moved<M: Machine>(caller: &mut Caller<'_, M>, out: &mut impl Write) -> Result<u64, Failure> {
-    for _ in 0..4 {
+    for before in 0..4 {
         say(out, "move the mouse 5 to the right and 3 up");
         if let Some(event) = caller.event(caller.patience)? {
             // A person does not move it so exactly.
@@ -333,6 +338,7 @@ fn moved<M: Machine>(caller: &mut Caller<'_, M>, out: &mut impl Write) -> Result
                 _ => false,
             };
             ensure(right, "another way", 0)?;
+            caller.late = (event.device, before);
             return Ok(event.device);
         }
     }
@@ -348,6 +354,8 @@ struct Caller<'a, M> {
     /// What was heard and not looked at yet.
     heard: [Option<Event>; 16],
     count: usize,
+    /// The device that the user was asked for more than once, and how many acts of that may still come.
+    late: (u64, usize),
 }
 
 impl<M: Machine> Caller<'_, M> {
@@ -390,13 +398,30 @@ impl<M: Machine> Caller<'_, M> {
     /// The next act, if there is one before so much time is over.
     fn event(&mut self, patience: u64) -> Result<Option<Event>, Failure> {
         let since = now();
-        while self.count == 0 && now() - since < patience {
-            self.turn()?;
+        loop {
+            while self.count == 0 && now() - since < patience {
+                self.turn()?;
+            }
+            let event = self.heard[0].take();
+            self.heard.rotate_left(1);
+            self.count = self.count.saturating_sub(1);
+            if !event.is_some_and(|event| self.is_late(event)) {
+                return Ok(event);
+            }
         }
-        let event = self.heard[0].take();
-        self.heard.rotate_left(1);
-        self.count = self.count.saturating_sub(1);
-        Ok(event)
+    }
+
+    /// Whether this is an answer to what the user was asked again. A slow user does the same twice, and the second
+    /// time comes when the program has gone on.
+    fn is_late(&mut self, event: Event) -> bool {
+        let (device, left) = &mut self.late;
+        let again = matches!(
+            event.act,
+            Act::KeyDown(KEY_A) | Act::KeyUp(KEY_A) | Act::Moved(..)
+        );
+        let late = *left > 0 && event.device == *device && again;
+        *left -= usize::from(late);
+        late
     }
 
     /// Whether the user is a person at a real board.

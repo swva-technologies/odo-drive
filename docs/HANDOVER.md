@@ -68,7 +68,7 @@ device with true bus addresses, cache operations or uncached memory, interrupts,
 
 | Controller | Board | Tested |
 |---|---|---|
-| SDHCI 3.00 or later with ADMA2 | Raspberry Pi 5, `brcm,bcm2712-sdhci` | on the emulated board of `rpi5_machine` at commit `0da91e0`. **Not on a real one** |
+| SDHCI 3.00 or later with ADMA2 | Raspberry Pi 5, `brcm,bcm2712-sdhci` | on the emulated board of `rpi5_machine` at commit `1d0ec36`. **Not on a real one** |
 | the same | Xilinx Versal | on QEMU's `xlnx-versal-virt`, version 8.2.2. Not on a real one |
 | xHCI, at the speeds of USB 1 and 2 | none | on QEMU's `virt` with `qemu-xhci`, version 8.2.2 |
 | the same, inside a DWC3 | Xilinx Versal | on QEMU's `xlnx-versal-virt`. Not on a real one |

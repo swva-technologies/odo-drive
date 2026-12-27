@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Runs the USB driver on three emulated machines, and plays the user: it presses keys, moves the mouse, and takes
+//! Runs the USB driver on emulated machines, and plays the user: it presses keys, moves the mouse, and takes
 //! devices out and puts them in, when the program asks for it.
 //!
 //! One is QEMU's `virt` with an xHCI controller on PCI. Another is `xlnx-versal-virt`, whose controller sits
@@ -157,13 +157,17 @@ pub(crate) fn converse(
         .spawn()
         .map_err(|error| format!("QEMU did not start: {error}"))?;
     let (mut well, mut once) = (false, false);
+    // Without the monitor QEMU has ended. What the program said before that says why, so it is read to its end.
+    let mut refused = None;
     for line in BufReader::new(child.stdout.take().ok_or("no output")?).lines() {
         let line = line.map_err(said)?;
         let line = line.trim();
         println!("{name}: {line}");
         well = line == "all is well";
         for one in orders(line) {
-            order(&monitor, &one).map_err(said)?;
+            if let Err(error) = order(&monitor, &one) {
+                refused.get_or_insert(format!("\"{one}\" was not carried out: {error}"));
+            }
         }
         // The program itself says "all is well" once, and what runs it on a board once more.
         if board && (line == "it failed" || well && std::mem::replace(&mut once, true)) {
@@ -171,10 +175,10 @@ pub(crate) fn converse(
         }
     }
     let status = child.wait().map_err(said)?;
-    if status.success() && well {
-        Ok(())
-    } else {
-        Err(format!("the program failed: {status}"))
+    match refused {
+        None if status.success() && well => Ok(()),
+        None => Err(format!("the program failed: {status}")),
+        Some(refused) => Err(format!("the program failed: {status}, and {refused}")),
     }
 }
 
