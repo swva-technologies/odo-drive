@@ -68,6 +68,8 @@ technical choice made while planning; the maintainer can change any of them. Num
 | D60 | An event that says that the command ring stands still, when nobody asked for that, is a failure of the controller | Default |
 | D61 | After the driver stopped a command, it waits for Command Ring Stopped (code 24) before it says where the ring goes on. Command Aborted (code 25) only ends the command | Default |
 | D62 | The SD card driver refuses a buffer that lies across a multiple of 128 MiB, for every controller. The caller cuts it | Maintainer |
+| D63 | After the Raspberry Pi 5 come the Pi 4 and then every other 64-bit Raspberry Pi, in the order of [the plan for the family](../planning/RASPBERRY_PI.md). The 32-bit ones are not served | Maintainer |
+| D64 | The wired network of the Pi 2 and Pi 3, which is a USB device, is served as the last of these steps. USB then has more than hubs, keyboards and mice | Maintainer |
 
 ## D7: a core that lists actions
 
