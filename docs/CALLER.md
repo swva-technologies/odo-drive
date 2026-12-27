@@ -18,6 +18,7 @@ theorems hold only if the duties are kept.
 | C8 | Treat what is in a buffer as hostile |
 | C9 | When a driver says that its controller did not stop, cut the controller's power or reset it by other means before that memory is used for anything else |
 | C10 | When a driver answers with a `Fault`, stop the device by other means and start the driver again. The proofs rule a fault out, so one means that a duty was not kept or that the Rust part has a bug |
+| C11 | If an SD card's slot was called `Switched`: after `Driver::new` and after each call, give the slot what `Driver::supply` says, before the next call. `Off` is no power and signals at 3.3 volts. If the slot is `Fixed`, hand over a card whose signals are at 3.3 volts |
 
 ## The SD card driver
 
@@ -26,8 +27,8 @@ theorems hold only if the duties are kept.
 1. Make a `Device` of `odo-drive-core`: the registers with the layout `Sdhci`, those of the board part, the memory
    for descriptors and up to 15 ranges for buffers, each with its `Cache`. Memory for descriptors of 1,536 bytes is
    enough for the most buffers that a request can have.
-2. `Driver::new` reads two registers and says whether the controller can be served, or why not. Its `Memory`
-   of 1,432 words is the caller's, and no device may reach it.
+2. `Driver::new` reads three registers and says whether the controller can be served, or why not. It takes a `Slot`,
+   which says whether the slot can be switched. Its `Memory` of 1,432 words is the caller's, and no device may reach it.
 3. Call `poll` at once, then at every interrupt and at the time that `wake` names. A new card is found
    by itself, and `card` says when it is ready. Without a card the driver looks again every second.
 4. `submit` hands over a request. `Heard::finished` says how it ended. Its buffers belong to the
@@ -37,9 +38,16 @@ theorems hold only if the duties are kept.
   names, or until the next call, whichever the caller likes. Nothing is lost: the driver looks at the controller itself.
 - **A card that is pulled out** is noticed at the next request, which fails. A caller that hears of it earlier, from
   the slot's own pin, can send a flush.
+- **Signals at 1.8 volts** (`Slot::Switched`). A card that can runs in SDR104, at up to 208 MHz, or in SDR50, at up to
+  100 MHz. Every start of a card then begins without power for 50 milliseconds. The card gets power and signals of the right
+  level by duty C11, and has up to 10 milliseconds to settle each time. If that is not kept, or the card or the wires
+  do not bear it, the driver goes back to 3.3 volts after three tries. A controller that switches the slot by its own
+  Power Control and Host Control 2 needs no help: then C11 is kept by doing nothing.
+- **A card that firmware left at 1.8 volts** does not answer at 3.3. With a `Fixed` slot, cut its power before the first
+  call. With a `Switched` one the driver asks for that itself.
 - **After a failure** the driver starts the card again. `Card::number` tells whether it is still the same one. What a
   failed write left on the card is not known.
-- **Not the driver's:** the slot's power, the pin that detects a card, and who may read or write which block.
+- **Not the driver's:** the switches of the slot, the pin that detects a card, and who may read or write which block.
 
 ## The USB driver
 
@@ -133,8 +141,9 @@ sheet. None of it was checked on a board.
 - **Caches.** No device tree file for the board says `dma-coherent`, so no device is taken to snoop.
 - **SD card.** `brcm,bcm2712-sdhci` has its standard registers and, apart from them, a block of the
   board's own. Linux keeps the card's clock at 400 kHz or above, because register writes may get lost
-  below that. The slot's power, its 1.8 V supply and the pin that detects a card are outside of the
-  controller: the caller's.
+  below that. The slot's power, the level of its signals and the pin that detects a card are outside of the
+  controller: the caller's. They are pins 4, 3 and 5 of the block that the device tree calls `gio_aon`, with registers at
+  `0x107d517c00`. Pin 4 is high for power, and pin 3 is high for 1.8 volts, which Linux gives 5 milliseconds to settle.
 - **USB.** Two Synopsys DWC3 controllers. The board's four sockets hang from them without a hub between, so each has two
   ports for USB 2, and one for USB 3. The board part says that this one comes last, but in the emulated board it comes
   first. So take the numbers from the controller: its Supported Protocol capabilities, section 7.2 of the xHCI standard. A

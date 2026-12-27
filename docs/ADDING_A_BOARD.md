@@ -14,6 +14,9 @@ For the SD card driver it is a `Board` of `odo-drive-sd`, which is data:
 | `clock` | the controller's clock in MHz, if the controller does not say it or says it wrongly. Otherwise 0 |
 | `writes` | up to 8 registers of the board and what each gets, after every reset of the controller |
 
+Whether the slot can be switched is not in it. The caller says so with a `Slot`, because it is the one that switches. A new
+board needs the two switches in its caller: that for the power, and that for signals at 1.8 volts.
+
 If there are `writes`, the board part also names these registers, with a `Layout` of its own. They are not the
 controller's registers and have another type. An action for one cannot reach the other, so no board part can give the
 controller an address. What stays an assumption is that none of these registers changes where the controller
@@ -59,7 +62,7 @@ For the Ethernet driver it is a `Board` of `odo-drive-net`, which is data too:
 | Board part | the module `bcm2712`: a clock and two registers | `PLAIN` |
 | Lines of code for it | 40 | 0 |
 | Lines of proof for it | 0 | 0 |
-| In the test program | its addresses and its interrupt | the same |
+| In the test program | its addresses, its interrupt and the two pins of its slot | its addresses and its interrupt: the controller switches the slot |
 
 Both run the same program, byte for byte, with the same driver in it: `cargo xtask machines`.
 

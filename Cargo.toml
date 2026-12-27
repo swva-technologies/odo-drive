@@ -7,7 +7,7 @@ resolver = "2"
 members = ["crates/odo-drive-core", "crates/odo-drive-sd", "crates/odo-drive-usb", "crates/odo-drive-net", "crates/odo-drive-test", "xtask"]
 
 [workspace.package]
-version = "0.1.9"
+version = "0.1.10"
 edition = "2021"
 rust-version = "1.94"
 repository = "https://github.com/swva-technologies/odo-drive"

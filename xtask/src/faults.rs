@@ -397,6 +397,22 @@ const FAULTS: &[Fault] = &[
         "a register that is not there",
     ),
     replaced(
+        "a slot that is not told to change its signals",
+        DRIVER,
+        "2 => Supply::Low,",
+        "2 => Supply::High,",
+        Gate::Host,
+        "a command at another level than the slot's",
+    ),
+    replaced(
+        "a slot that is asked for what it cannot do",
+        DRIVER,
+        "(slot == Slot::Switched).into()",
+        "1",
+        Gate::Host,
+        "a slot has to do what it or the controller cannot",
+    ),
+    replaced(
         "a core that differs from its specification",
         "lean/OdoDrive/Sdhci/Driver/Spec.lean",
         "def moment : Nat := 100",
@@ -483,6 +499,14 @@ const FAULTS: &[Fault] = &[
         "(PIN_SELECT, 1)",
         Gate::Machines,
         "the board part was not written",
+    ),
+    replaced(
+        "a board whose signals stay at 3.3 volts",
+        "crates/odo-drive-test/src/sd_machine.rs",
+        "Supply::Low => (1 << 4, 1 << 3)",
+        "Supply::Low => (1 << 4, 0)",
+        Gate::Machines,
+        "raspi5b: the program failed",
     ),
     replaced(
         "a controller's memory for descriptors at another address",

@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Plan
 
-The order of work for version 0.1.9 and after. Steps run in order, and each starts when the one before is
+The order of work for version 0.1.10 and after. Steps run in order, and each starts when the one before is
 merged. The numbers are the order.
 
-**Status: step 6 is under review. All three drivers are proved, and each runs on at least two emulated machines and on the
+**Status: step 7 is under review. All three drivers are proved, and each runs on at least two emulated machines and on the
 emulated Raspberry Pi 5. None has run on a real board.**
 
 | Step | Result | Status |
@@ -14,8 +14,8 @@ emulated Raspberry Pi 5. None has run on a real board.**
 | 3 | SD card on SDHCI, the pilot. It is measured | merged |
 | 4 | USB on xHCI: hubs, keyboards and mice | merged |
 | 5 | Ethernet on the Cadence GEM family | merged |
-| 6 | USB in a DWC3: the order in which a controller learns where its events go | under review |
-| 7 | The modes of SD cards at 1.8 volts (decision D32) | |
+| 6 | USB in a DWC3: the order in which a controller learns where its events go | merged |
+| 7 | The modes of SD cards at 1.8 volts (decision D32) | under review |
 
 ## The three layers
 
@@ -89,8 +89,7 @@ than half as many instructions again as its Rust version.
 | 3.9 | Not built: a check of sorted buffers, for requests with very many. Only if Odo asks for it | 3.7 |
 
 It runs at 3.3 volts, up to 50 MHz and four wires, which the bus limits to 25 MB/s (decision D19). The
-modes at 1.8 volts are a step of their own, after the pilot is measured. They need a real board, because
-QEMU's cards do not offer them.
+modes at 1.8 volts are step 7.
 
 **What it measured.** Instructions under QEMU, `cargo xtask image`, on 26 December 2026. They are no times.
 
@@ -131,7 +130,7 @@ many as the Rust version.
   devices, each with an invariant of its own, before any of its code is written.
 
 **The maintainer decided on 26 December 2026:** USB comes next, built in the same way. The 1.8 volt modes come after
-Ethernet. They need a board on which the pilot has run first.
+Ethernet.
 
 ## Beside the steps: the layout of the Lean files
 
@@ -264,13 +263,47 @@ memory lies at such an address, as far as is known. On other boards there may be
 segment, and both halves are written once more. At each of these writes a controller finds either no segment or the right
 address. QEMU's `virt` reads the table with the high half, a DWC3 with the low one, and both work.
 
+## Step 7: SD cards at 1.8 volts
+
+| Row | Work | Needs |
+|---|---|---|
+| 7.1 | A card in QEMU that takes 1.8 volts, and a slot that is switched: `rpi5_machine` | |
+| 7.2 | The promises about the slot, two more commands, and the third register that the judge reads | |
+| 7.3 | The driver as a specification: the cut, the change of the signals, the speeds, the tuning, and the way back after three failures, with proof | 7.2 |
+| 7.4 | Its core and proof | 7.3 |
+| 7.5 | `Slot` and `Driver::supply` in `odo-drive-sd` | 7.4 |
+| 7.6 | Tests: both machines at SDR104, a card pulled out there, a slot that does not switch, hostile cards and controllers | 7.1, 7.5 |
+| 7.7 | The board test, with a round at 1.8 volts | 7.6 |
+| 7.8 | Not built: tuning again while the card runs (decision D55). Only if the board test shows that it is needed | |
+| 7.9 | Not built: DDR50, and more current for the card (decision D53). Only if Odo asks for it | |
+
+**What was seen.** On both machines the card starts at 3.3 volts, and in the next round at 1.8 volts in SDR104. It reads and writes
+there, is taken out and put back, and after requests that fail it goes back to 3.3 volts.
+
+**What only a real board can show:** that the pins switch the slot, that the times suffice, that tuning finds the right moment,
+that the wires carry 200 MHz, and how much faster it is.
+
+**What it measured.** Instructions under QEMU, `cargo xtask image`, on 27 December 2026. They are no times. A request takes what it
+took before, within 3 in 100: the modes matter only when a card starts.
+
+| Size of the SD card driver now | |
+|---|---|
+| Machine code of the core | 9,824 bytes, and 224 bytes of constants |
+| The core in Lean | 805 lines |
+| What it has to do, in Lean: the specification and the hardware | 1,495 lines |
+| Proofs: that the specification keeps the promises, and that the core is the specification | 2,357 and 3,598 lines |
+| The driver in Rust, with its registers and board parts | 599 lines |
+
+**What this says.** The proof that no address leaves the lent memory did not change: the new steps move no block by themselves.
+The proof found one slip in the code, which waited for the wrong sign after the block for tuning.
+
 ## Machines for the tests
 
 Each driver has at least two. All exist, so nothing has to be left out of the brief.
 
 | Driver | First machine | Second machine | Seen |
 |---|---|---|---|
-| SD card | `raspi5b` of `swva-technologies/rpi5_machine` | `xlnx-versal-virt`, SDHCI version 3 with ADMA2 and long addresses | both, with this driver |
+| SD card | `raspi5b` of `swva-technologies/rpi5_machine` | `xlnx-versal-virt` of the same QEMU, SDHCI version 3 with ADMA2 and long addresses | both, with this driver |
 | USB | `virt` with `qemu-xhci` on PCI | `xlnx-versal-virt`, an xHCI inside a DWC3 as in RP1 | both, with this driver. Also on `raspi5b`, with each of the two controllers in its chip RP1 |
 | Ethernet | `xlnx-versal-virt`, GEM with two queues and long addresses | `xlnx-zcu102`, another revision of it, on Cortex-A53 | both, with this driver. Also on `raspi5b`, in its chip RP1 |
 
@@ -283,7 +316,7 @@ board got into the driver. They do not show that it works on other silicon. The 
 |---|---|
 | all | the caches always agree with the devices, so a missing cache operation or barrier does not show. A test counts them instead |
 | all | a device answers at once, so races are rare. The hostile devices bring them |
-| SDHCI | cards never offer 1.8 volts, the clock does nothing, a transfer is over at once, and the Raspberry Pi's own registers only keep what was written |
+| SDHCI | a card at 1.8 volts and a slot that switches are in `rpi5_machine` only. The signals have no timing, so tuning always succeeds and any speed works. The clock does nothing, a transfer is over at once, and the Raspberry Pi's own registers only keep what was written |
 | xHCI in Versal | only 2 device slots. So there is one hub there, and the mouse takes the keyboard's place. On `virt` there are two hubs in a row |
 | DWC3 | its own registers mostly just hold what was written |
 | GEM | the link chip is simple, and there is no delay between a clock change and its effect |
@@ -324,6 +357,7 @@ in Odo's pull request #43, at commit `4531bc9`. They were not yet on its `main`.
 | Question | Closes in |
 |---|---|
 | How long a request takes, and whether the three drivers work on a real Raspberry Pi 5 | `docs/BOARD_TEST.md` |
+| Whether an SD card runs at 1.8 volts, how fast it is, and whether the controller has to be tuned again as it warms up | `docs/BOARD_TEST.md` |
 | Whether each of RP1's USB controllers has its two ports for USB 2 before the one for USB 3. In the emulated one they come after it. The controller says it itself, and the test reads it there | `docs/BOARD_TEST.md` |
 | Whether a GEM can still write a frame after it says that receiving is off | `docs/BOARD_TEST.md`. RP1's data sheet does not say it |
 | How many queues RP1's GEM has, and how far it reads ahead | `docs/BOARD_TEST.md` |
