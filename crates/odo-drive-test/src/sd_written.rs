@@ -59,6 +59,7 @@ fn usable(state: &[u64], buffers: &[u64], bytes: u64) -> Option<bool> {
     for (i, b) in buffers.chunks_exact(2).enumerate() {
         let (start, length) = (b[0], b[1]);
         let whole = line == 0 || start.is_multiple_of(line) && length.is_multiple_of(line);
+        let whole = whole && start % (128 << 20) + length <= 128 << 20;
         let good = (1..=65536).contains(&length) && start % 8 == 0 && length % 8 == 0 && whole;
         let mut ranges = ranges.chunks_exact(2);
         let inside = ranges

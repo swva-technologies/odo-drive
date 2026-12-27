@@ -142,10 +142,12 @@ theorem reading_follows {address : Nat} {p : Sdhci.hardware.Place}
 example : Sdhci.hardware.Confined grant (reading 8192 0x02000023) := by
   rintro s ⟨p, hp, ht⟩
   obtain rfl := reading_follows hp
-  rcases ht with rfl | ⟨w, a, hr, -, -, rfl⟩
+  rcases ht with rfl | ⟨w, a, hr, -, -, hs⟩
   · decide
   · obtain ⟨rfl, rfl⟩ := reading_entry hr
-    decide
+    rcases hs with rfl | hs
+    · decide
+    · exact absurd (by unfold Sdhci.Unbroken; decide) hs
 
 /-- The controller does begin at the entry, whatever is in it. -/
 theorem reading_starts (address word : Nat) :
@@ -167,7 +169,14 @@ theorem reading_touches (address word : Nat) (hv : bit word 0) (ha : bits word 4
     Sdhci.hardware.MayTouch (reading address word) ⟨address, Sdhci.lengthOf word⟩ :=
   ⟨_, .begins (reading_starts address word), .inr ⟨word, address,
     ⟨address, 0, by simp [reading, Trace.Word], by simp [reading, Trace.Word], by simp,
-      by simp [wide]⟩, hv, ha, rfl⟩⟩
+      by simp [wide]⟩, hv, ha, .inl rfl⟩⟩
+
+/-- What an entry across a multiple of 128 MiB leads to is not known. So it breaks every grant that is not all memory,
+even if the bytes that it names are lent: here the last 256 bytes before the line and the first 256 after it. -/
+example : ¬ Sdhci.hardware.Confined ⟨⟨4096, 4096⟩, [⟨0x7ff0000, 0x20000⟩]⟩ (reading 0x7ffff00 0x02000023) := fun h =>
+  absurd (h ⟨0, 8⟩ ⟨_, .begins (reading_starts 0x7ffff00 0x02000023), .inr ⟨0x02000023, 0x7ffff00,
+    ⟨0x7ffff00, 0, by simp [reading, Trace.Word], by simp [reading, Trace.Word], by simp, by simp [wide]⟩,
+    by decide, by decide, .inr (by unfold Sdhci.Unbroken; decide)⟩⟩) (by decide)
 
 /-- An address outside breaks it. -/
 example : ¬ Sdhci.hardware.Confined grant (reading 0 0x02000023) := fun h =>

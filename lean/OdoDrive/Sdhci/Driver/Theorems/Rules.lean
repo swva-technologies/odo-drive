@@ -111,8 +111,9 @@ theorem sound_stored {c : Config} {t : Trace} {l : List Span} {last n i : Nat}
       have d2 := at_ 2 high (by simp [hw]) (by simpa [entry, hw] using h3)
       simp [descriptor, hw] at d1 d2
       unfold OdoDrive.wide; omega
-  refine ⟨by unfold bits; omega, ?_, fun h => ?_⟩
+  refine ⟨by unfold bits; omega, ?_, ?_, fun h => ?_⟩
   · rw [ha, length_read b.length.1 b.length.2 hx]; exact b.covered
+  · rw [ha, length_read b.length.1 b.length.2 hx]; exact b.unbroken
   · rw [hend (by omega)]
     show Nat.testBit _ 1 = true
     rw [Nat.testBit_eq_decide_div_mod_eq]
@@ -214,7 +215,7 @@ def rules (c : Config) (valid : c.Valid) : hardware.Rules c.memory.grant where
           unfold OdoDrive.wide; omega
   moves := by
     rintro t p q - ⟨n, i, hi, hn, rfl⟩ ⟨w, a, r, hq, -, hend, he⟩
-    obtain ⟨h1, -, h3⟩ := hn.2.2 i hi w a r
+    obtain ⟨h1, -, -, h3⟩ := hn.2.2 i hi w a r
     rw [ite_eq_right (by omega)] at he
     refine ⟨n, i + 1, Nat.lt_of_le_of_ne hi fun h => hend (h3 h), hn, ?_⟩
     obtain ⟨qe, qw⟩ := q
@@ -228,7 +229,7 @@ def rules (c : Config) (valid : c.Valid) : hardware.Rules c.memory.grant where
     obtain ⟨m, hm, k⟩ := entries_stay h hn
     exact ⟨m, i, by omega, k, rfl⟩
   touches := by
-    rintro t p s - ⟨n, i, hi, hn, rfl⟩ (rfl | ⟨w, a, r, -, -, rfl⟩)
+    rintro t p s - ⟨n, i, hi, hn, rfl⟩ (rfl | ⟨w, a, r, -, -, rfl | h⟩)
     · refine .inl (.inr ?_)
       have ht := valid.table.2.1
       have h2 : (i + 1) * (if c.wide then 12 else 8) ≤ c.entries * (if c.wide then 12 else 8) :=
@@ -238,6 +239,7 @@ def rules (c : Config) (valid : c.Valid) : hardware.Rules c.memory.grant where
       simp only
       omega
     · exact (hn.2.2 i hi w a r).2.1
+    · exact absurd (hn.2.2 i hi w a r).2.2.1 h
   stores := by
     rintro a words last t ⟨rfl, l, -, h1, rfl, -⟩
     refine .inr ⟨Nat.le_refl _, Nat.add_le_add_left ?_ _⟩

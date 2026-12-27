@@ -43,7 +43,8 @@ For the Ethernet driver it is a `Board` of `odo-drive-net`, which is data too:
 ## How to add one
 
 1. Look up in the board's device tree and in its Linux driver what the controller needs beside the standard. Read
-   for facts and copy no code.
+   for facts and copy no code. Look also in the list of [controllers that do not follow their standard](SOURCES.md): the
+   theorems do not hold for those.
 2. If it needs nothing, use `PLAIN` and `BoardRegisters::none()`, and go to step 5.
 3. If it needs a clock or some writes, add a module to `crates/odo-drive-sd/src/board.rs` like `bcm2712`: the layout
    of its registers and one `Board`. For USB, add one to `crates/odo-drive-usb/src/board.rs` like `rp1`,

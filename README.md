@@ -2,7 +2,7 @@
 # odo-drive
 
 Proved device drivers for [Odo](https://github.com/swva-technologies/odo), a virtual machine monitor
-for the seLe4n microkernel. Version `0.1.11`, MIT license.
+for the seLe4n microkernel. Version `0.1.12`, MIT license.
 
 **Status: the drivers for SD cards, for USB hubs, keyboards and mice, and for Ethernet are proved, and each runs on two
 emulated machines or more, one of them a Raspberry Pi 5. None has run on a real board.**
@@ -41,6 +41,7 @@ was given for that device, whatever the device, the cable, the card or the netwo
 | [`docs/LEAN_LAYOUT.md`](docs/LEAN_LAYOUT.md) | how the Lean files are laid out, and where a new declaration goes |
 | [`docs/ADDING_A_BOARD.md`](docs/ADDING_A_BOARD.md) | how to serve another board |
 | [`docs/BOARD_TEST.md`](docs/BOARD_TEST.md) | the tests on a real Raspberry Pi 5 |
+| [`docs/SOURCES.md`](docs/SOURCES.md) | what the models of the controllers were compared with |
 | [`docs/DECISIONS.md`](docs/DECISIONS.md) | decisions and their reasons |
 | [`CLAUDE.md`](CLAUDE.md) | the rules, for people and agents |
 

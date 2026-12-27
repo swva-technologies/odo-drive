@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Plan
 
-The order of work for version 0.1.11 and after. Steps run in order, and each starts when the one before is
+The order of work for version 0.1.12 and after. Steps run in order, and each starts when the one before is
 merged. The numbers are the order.
 
-**Status: step 8 is under review. All three drivers are proved, and each runs on at least two emulated machines and on the
+**Status: step 9 is under review. All three drivers are proved, and each runs on at least two emulated machines and on the
 emulated Raspberry Pi 5. None has run on a real board.**
 
 | Step | Result | Status |
@@ -16,7 +16,8 @@ emulated Raspberry Pi 5. None has run on a real board.**
 | 5 | Ethernet on the Cadence GEM family | merged |
 | 6 | USB in a DWC3: the order in which a controller learns where its events go | merged |
 | 7 | The modes of SD cards at 1.8 volts (decision D32) | merged |
-| 8 | Three gaps in the shared statements: stores under the controller's eyes, a context at zero, unknown registers | under review |
+| 8 | Three gaps in the shared statements: stores under the controller's eyes, a context at zero, unknown registers | merged |
+| 9 | The models compared with Linux and QEMU, and the multiple of 128 MiB | under review |
 
 ## The three layers
 
@@ -313,6 +314,13 @@ Odo found three things that the shared statements left open. The SD card and Eth
 **What this says.** No whole address that a driver wrote lay outside of its memory. The main theorem holds as before, and now also
 for a context at zero. The proof found two places in the USB driver that could write to memory of its own that the controller might still use. A
 review found that the driver, the model and the test had the codes 24 and 25 mixed up. A proof cannot show that: it says what follows from the model.
+
+## Step 9: the models against outside sources
+
+| Row | Work | Needs |
+|---|---|---|
+| 9.1 | Every number and every order in `Hardware/`, the drivers, the board parts and the hostile tests, compared with Linux and QEMU: [`docs/SOURCES.md`](../docs/SOURCES.md) | |
+| 9.2 | The multiple of 128 MiB in the model of the SD card's controller, in the driver, its core and the tests (decision D62) | 9.1 |
 
 ## Machines for the tests
 

@@ -6,7 +6,7 @@ Ethernet.
 
 ## What to pin
 
-The commit on `main` that merges version 0.1.11. Lean 4.37.1, Rust 1.94.1, no dependencies. It holds the drivers for SD
+The commit on `main` that merges version 0.1.12. Lean 4.37.1, Rust 1.94.1, no dependencies. It holds the drivers for SD
 cards, USB and Ethernet.
 
 | | |
@@ -58,6 +58,15 @@ All in the module `OdoDrive.Sdhci.Driver.Theorems.Promises`, unless another is n
 
 All of these use only `propext`, `Classical.choice` and `Quot.sound`. The list with their exact statements is
 `lean/OdoDriveAudit/Kept.lean`, and the words they use are defined in `lean/OdoDrive/Promises/Spec.lean`.
+
+## New in 0.1.12
+
+**The SD card driver refuses a buffer that lies across a multiple of 128 MiB,** by the addresses that the device uses (decision D62). A
+caller that can have such a buffer cuts it there in two. Some controllers do not go across such a line, and before this the
+theorem left that out. `Sdhci.hardware` and the linked code of this driver changed for it. No call of the Rust interface and no
+statement in `Promises/Spec.lean` did. The USB and Ethernet drivers are as before.
+
+All numbers in the models were compared with Linux and QEMU: [`SOURCES.md`](SOURCES.md).
 
 ## New in 0.1.11
 
@@ -114,7 +123,7 @@ at 1.8:
   outside;
 - requests that must be refused; a card taken out and put back; reads stopped halfway.
 
-Beside that, 8,950 answers of the specification were compared with the linked code, and 700 controllers that lie, stall or
+Beside that, 9,450 answers of the specification were compared with the linked code, and 700 controllers that lie, stall or
 go away were played against the whole driver. Every address that they got was compared with what was lent,
 and every command had to find the slot at the level of the controller.
 
@@ -122,7 +131,7 @@ and every command had to find the slot at the level of the controller.
 up to 32 at others. On both machines a script typed, held keys together, moved the mouse, and took out and put back
 keyboards, mice and hubs, also while keys were held.
 
-Beside that, 31,130 answers of the specifications were compared with the linked code, and the whole driver met 3,000
+Beside that, 30,730 answers of the specifications were compared with the linked code, and the whole driver met 3,000
 controllers with random devices behind them. In half of these the controller lied too. Every address was followed as a
 controller does it, and compared with what was lent. In the others every good device had to be heard as it was. The test
 that runs each time has 100 of them.

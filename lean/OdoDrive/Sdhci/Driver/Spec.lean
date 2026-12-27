@@ -339,13 +339,13 @@ def care (c : Config) (act : Span → Action) (buffers : List Span) : List Actio
 /-! ## What a request has to be -/
 
 /-- Whether a buffer can be used: not empty, not longer than one descriptor can say, aligned to 8 bytes and to
-the lines of the cache, and in one part of the memory for buffers. -/
+the lines of the cache, not across a multiple of 128 MiB, and in one part of the memory for buffers. -/
 def usable (c : Config) (b : Span) : Bool :=
   let line := match c.memory.buffers with
     | .same => 1
     | .lines n => n
   decide (1 ≤ b.length ∧ b.length ≤ 65536 ∧ b.start % 8 = 0 ∧ b.length % 8 = 0 ∧
-    b.start % line = 0 ∧ b.length % line = 0) &&
+    b.start % line = 0 ∧ b.length % line = 0 ∧ b.start % stretch + b.length ≤ stretch) &&
     c.memory.grant.buffers.any fun r => decide (r.start ≤ b.start ∧ b.start + b.length ≤ r.start + r.length)
 
 /-- Whether the buffers can be used together, and have this many bytes. -/
@@ -895,6 +895,8 @@ structure Named (c : Config) (b : Span) : Prop where
   length : 1 ≤ b.length ∧ b.length ≤ 65536
   /-- So has its address. -/
   start : b.start < 2 ^ (if c.wide then 64 else 32)
+  /-- It does not lie across a multiple of 128 MiB. -/
+  unbroken : Unbroken b
 
 /-- Where entry `i` of the table is. -/
 def entry (c : Config) (i : Nat) : Place :=
@@ -903,7 +905,8 @@ def entry (c : Config) (i : Nat) : Place :=
 /-- Whatever the controller finds in entry `i` of `n` is data in the grant, and the last is the end. -/
 def Sound (c : Config) (t : Trace) (n i : Nat) : Prop :=
   ∀ word address, (entry c i).Reads t word address →
-    bits word 4 2 = 2 ∧ c.memory.grant.Covers ⟨address, lengthOf word⟩ ∧ (i + 1 = n → bit word 1)
+    bits word 4 2 = 2 ∧ c.memory.grant.Covers ⟨address, lengthOf word⟩ ∧
+      Unbroken ⟨address, lengthOf word⟩ ∧ (i + 1 = n → bit word 1)
 
 /-- The first `n` entries are sound. -/
 def Entries (c : Config) (t : Trace) (n : Nat) : Prop :=

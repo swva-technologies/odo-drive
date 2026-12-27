@@ -101,6 +101,13 @@ def Place.Reads (t : Trace) (p : Place) (word address : Nat) : Prop :=
 /-- How many bytes the entry with this first word names. Zero stands for 65,536. -/
 def lengthOf (word : Nat) : Nat := if bits word 16 16 = 0 then 65536 else bits word 16 16
 
+/-- How far a controller goes with the bytes of one entry: 128 MiB. The standard has no such limit, but the
+controllers of Synopsys do, and Linux never gives them an entry that lies across a multiple of it. -/
+def stretch : Nat := 134217728
+
+/-- These bytes do not lie across a multiple of `stretch`. -/
+def Unbroken (s : Span) : Prop := s.start % stretch + s.length ≤ stretch
+
 /-- The controller shows that no data are on their way any more. `hardware` uses it twice. -/
 def Over (e : Event) (t : Trace) : Prop :=
   -- Transfer Complete, which was cleared after the command before this one.
@@ -131,7 +138,8 @@ def hardware : Hardware where
       q.entry = if bits word 4 2 = 3 then address else p.entry + p.size
   Touches t p s := s = ⟨p.entry, p.size⟩ ∨
     ∃ word address, p.Reads t word address ∧ bit word 0 ∧ bits word 4 2 = 2 ∧
-      s = ⟨address, lengthOf word⟩
+      -- What a controller does with an entry that lies across a multiple of `stretch` is not known.
+      (s = ⟨address, lengthOf word⟩ ∨ ¬ Unbroken ⟨address, lengthOf word⟩)
   Writes _ := False
   Owner _ _ _ _ := False
   Done e t _ := Over e t

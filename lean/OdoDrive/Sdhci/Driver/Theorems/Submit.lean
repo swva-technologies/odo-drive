@@ -20,8 +20,8 @@ theorem usable_inside {c : Config} {b : Span} (h : usable c b = true) :
 
 theorem usable_named {c : Config} (valid : c.Valid) {b : Span} (h : usable c b = true) : Named c b := by
   simp only [usable, Bool.and_eq_true, List.any_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨h1, h2, -⟩, r, hr, h3, h4⟩ := h
-  refine ⟨.inr ⟨r, hr, .inr ⟨h3, h4⟩⟩, ⟨h1, h2⟩, ?_⟩
+  obtain ⟨⟨h1, h2, -, -, -, -, h5⟩, r, hr, h3, h4⟩ := h
+  refine ⟨.inr ⟨r, hr, .inr ⟨h3, h4⟩⟩, ⟨h1, h2⟩, ?_, h5⟩
   have hb := valid.memory.reached r (.tail _ hr)
   cases hw : c.wide with
   | false =>

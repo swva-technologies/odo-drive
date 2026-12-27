@@ -32,7 +32,7 @@ Each is a named assumption and a part of the statements' meaning. None is an axi
 
 | | Assumption | What would show it false |
 |---|---|---|
-| A1 | The controller touches only what `lean/OdoDrive/Hardware/` says for its kind, in the sizes that its own registers state. The registers listed there as `Known` do no more to memory than it says | a controller that follows a pointer the file does not name |
+| A1 | The controller touches only what `lean/OdoDrive/Hardware/` says for its kind, in the sizes that its own registers state. The registers listed there as `Known` do no more to memory than it says | a controller that follows a pointer the file does not name. [`SOURCES.md`](SOURCES.md) says what the files were compared with |
 | A2 | It follows addresses as the driver wrote them. It does not follow one that it wrote into shared memory itself | the same |
 | A3 | When it says that it finished with a buffer or has stopped, it no longer touches that memory. A write that was on its way has arrived before the word that reports it | a late write, for which `docs/BOARD_TEST.md` has a test |
 | A4 | A board's own registers do not change what the controller follows | a board part that writes such a register |
