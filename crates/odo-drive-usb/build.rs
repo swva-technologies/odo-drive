@@ -46,6 +46,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         proofs: &[
             "OdoDrive.Xhci.Driver.Refinement",
             "OdoDrive.Xhci.Judge.Refinement",
+            "OdoDrive.Usb.Configuration.Refinement",
+            "OdoDrive.Usb.Devices.Refinement",
         ],
     }
     .link()
