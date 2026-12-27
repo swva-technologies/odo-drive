@@ -655,4 +655,69 @@ def step (s : Words) : Words :=
   else if s 48 = 3 then stay (controller s a b)
   else s
 
+/-! ## As one of the machines of the promises -/
+
+/-- An act from its word. -/
+def actOf (w : UInt64) : Act :=
+  if w / 65536 = 1 then .move (byteOf w 0).toInt8.toInt (byteOf w 1).toInt8.toInt
+  else if w / 256 = 2 then .down (byteOf w 0) else .up (byteOf w 0)
+
+/-- The acts that a call left, each with its device. -/
+def told (s : Words) : List (Nat × Act) :=
+  (List.range (get s At.acts).toNat).map fun i => ((get s At.id).toNat, actOf (s (1024 + i)))
+
+/-- The words of a call, and what a device sent. -/
+def calling (s : Words) (kind : UInt64) (call data : List Nat) : Words := fun j =>
+  if j = 48 then kind
+  else if 49 ≤ j ∧ j < 53 then .ofNat (call.getD (j - 49) 0)
+  else if 896 ≤ j ∧ j < 960 then .ofNat (data.getD (j - 896) 0)
+  else s j
+
+/-- Whether the driver serves the device at this place. -/
+def serving (s : Words) (i : UInt64) : Bool := of s i Of.id ≠ 0 && !dying s i
+
+/-- The device at a place. -/
+def deviceAt (s : Words) (i : UInt64) : Device where
+  id := (of s i Of.id).toNat
+  hub := if of s i Of.parent = 0 then none else some (of s (of s i Of.parent - 1) Of.id).toNat
+  port := (i / get s At.perPort).toNat
+
+/-- The places. -/
+def places : List UInt64 := (List.range 32).map (·.toUInt64)
+
+/-- How the devices start: nothing is known but the ports, how many devices each may have, where the buffers are, and
+the time that a device gets. -/
+def Fresh (perPort limit : Nat) (s : Words) : Prop :=
+  (get s At.ports).toNat ≤ 32 ∧ 1 ≤ perPort ∧ (get s At.ports).toNat * perPort ≤ 32 ∧
+    (get s At.perPort).toNat = perPort ∧ (get s At.limit).toNat = limit ∧
+    ∀ j, j ∉ [11, 12, 13, 14] → ¬ (64 ≤ j ∧ j < 96) → s j = 0
+
+/-- The devices of a controller. News of the xHCI driver are heard as news of the device that they are about: the first
+four numbers are the words of the call, and the others are what the device sent. -/
+abbrev machine (perPort limit : Nat) : Machine where
+  State := Words
+  start := Fresh perPort limit
+  hear s d what :=
+    let s' := calling s 2 what (what.drop 4)
+    let i := speaker s (s' 49) (s' 50)
+    if i < 32 ∧ (of s i Of.id).toNat = d then (step s', told (step s')) else (s, [])
+  port s p what :=
+    if p < 32 then
+      let s' := step (calling s 1 (p :: what) [])
+      (s', told s')
+    else (s, [])
+  time s now :=
+    let s' := step (calling s 0 [min now (2 ^ 64 - 1)] [])
+    (s', told s')
+  controller s what := step (calling s 3 what [])
+  serves s := (places.filter (serving s)).map (deviceAt s)
+  setting s :=
+    let cur := get s At.cur
+    if cur ≠ 0 ∧ dying s (cur - 1) = false then
+      some ((of s (cur - 1) Of.id).toNat, (get s At.since).toNat) else none
+  view s d := (places.filter fun i => (of s i Of.id).toNat = d).flatMap fun i =>
+    (List.range 24).map fun f => (s ((place i 0).toNat + f)).toNat
+  -- Not while a device is about to leave or to come back: then the driver looks at the port again.
+  full s p := p < (get s At.ports).toNat && (unused s p.toUInt64 = 32 && (get s At.gone = 0 && get s At.back = 0))
+
 end OdoDrive.Usb.Devices

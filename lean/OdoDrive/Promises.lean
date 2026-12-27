@@ -760,6 +760,8 @@ structure Machine where
   port : State → (port : Nat) → (what : List Nat) → State × List (Nat × Act)
   /-- It is now this late. -/
   time : State → (now : Nat) → State × List (Nat × Act)
+  /-- The driver of the controller says how it is. If the controller stands still, no device is left. -/
+  controller : State → (what : List Nat) → State
   /-- The devices it serves, the one that is being set up included. -/
   serves : State → List Device
   /-- The device that is being set up, and since when. There is one at a time. -/
@@ -779,6 +781,8 @@ inductive Machine.Reaches (m : Machine) : m.State → Prop where
   | port {s : m.State} (p : Nat) (what : List Nat) : m.Reaches s → m.Reaches (m.port s p what).1
   /-- Later. -/
   | time {s : m.State} (now : Nat) : m.Reaches s → m.Reaches (m.time s now).1
+  /-- After the controller. -/
+  | controller {s : m.State} (what : List Nat) : m.Reaches s → m.Reaches (m.controller s what)
 
 /-- A device is this one, or is plugged into it, or into a hub that is, and so on. -/
 inductive Behind (devices : List Device) (top : Nat) : Nat → Prop where
@@ -814,6 +818,12 @@ structure Machine.Promise (m : Machine) (perPort limit : Nat) : Prop where
   /-- A device that does not get ready holds up the others for a limited time. -/
   setting_ends : ∀ s d since now, m.Reaches s → m.setting s = some (d, since) →
     since + limit ≤ now → ∀ since', m.setting (m.time s now).1 ≠ some (d, since')
+  /-- As time goes on, only the device that is being set up can be given up, with what is behind it. -/
+  time_keeps : ∀ s now x, m.Reaches s → x ∈ m.serves s →
+    (∀ d since, m.setting s = some (d, since) → ¬ Behind (m.serves s) d x.id) → x ∈ m.serves (m.time s now).1
+  /-- Time makes no act but the end of one: what a device held that is not served any more goes up. -/
+  time_acts : ∀ s now a, m.Reaches s → a ∈ (m.time s now).2 →
+    (∀ x ∈ m.serves s, x.id ≠ a.1) ∧ ∃ k, a.2 = .up k
 
 end Usb
 
