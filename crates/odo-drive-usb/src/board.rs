@@ -63,15 +63,16 @@ pub mod dwc3 {
     pub const PLAIN: &[Bits] = &[HOST];
 
     /// The Raspberry Pi 5: the two controllers in its RP1, by the properties that its device tree gives them.
-    /// Each has one socket, whose port for USB 2 is the first.
+    /// Between them they have the board's four sockets, so each has two ports for USB 2. The ports for USB 3 come
+    /// after those.
     pub mod rp1 {
         use super::{Bits, HOST, LINK2, LINK3, USER_CONTROL1};
         use crate::Board;
 
         /// The board part.
         pub const BOARD: Board = Board {
-            ports: &[1],
-            devices: 32,
+            ports: &[1, 2],
+            devices: 16,
         };
 
         /// The global registers.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-//! Runs the SD card driver on two emulated machines, each with a card of its own, takes the card out while it
-//! runs, and compares the card with what had to come of it. It also makes what the test on a real board needs,
-//! and runs that on the emulated board first.
+//! Runs the drivers on emulated machines. That for SD cards runs on two, each with a card of its own. This takes the card
+//! out while it runs, and compares it with what had to come of it. `user.rs` does the same for USB. It also makes what
+//! the tests on a real board need, and runs the one for the SD card on the emulated board first.
 //!
 //! One is the `xlnx-versal-virt` of any QEMU. The other is a Raspberry Pi 5, which only the QEMU of
 //! `swva-technologies/rpi5_machine` has. `cargo xtask emulator` builds that from one pinned commit.
@@ -142,11 +142,11 @@ fn look(card: &Path, room: u64) -> std::io::Result<Option<String>> {
 
 /// Builds the test program, and says where it is. The one for a real board has a directory of its own, because
 /// both have the same name.
-fn program(root: &Path, real: bool) -> Option<PathBuf> {
+fn program(root: &Path, real: Option<&str>) -> Option<PathBuf> {
     let build = format!("build --locked --release -p odo-drive-test --target {TARGET}");
     let mut build: Vec<&str> = build.split(' ').collect();
-    let target = if real {
-        build.extend(["--features", "board", "--target-dir", "target/board"]);
+    let target = if let Some(feature) = real {
+        build.extend(["--features", feature, "--target-dir", "target/board"]);
         "target/board"
     } else {
         "target"
@@ -155,18 +155,24 @@ fn program(root: &Path, real: bool) -> Option<PathBuf> {
     crate::run(root, "cargo", &build).then_some(program)
 }
 
-/// Makes what `docs/BOARD_TEST.md` asks for: the program as a kernel, and a card.
+/// Makes what `docs/BOARD_TEST.md` asks for: a program for each driver as a kernel, and a card.
 pub(crate) fn board(root: &Path) -> bool {
-    let Some(program) = program(root, true) else {
-        return false;
-    };
-    let (kernel, card) = (
-        root.join("target/board/kernel_2712.img"),
-        root.join("target/board/card.img"),
-    );
-    match fs::copy(program, &kernel).and_then(|_| make(&card)) {
+    for (feature, name) in [("board", "kernel_2712.img"), ("usb", "usb/kernel_2712.img")] {
+        let kernel = root.join("target/board").join(name);
+        let made = program(root, Some(feature)).is_some_and(|program| {
+            let directory = kernel.parent().map_or(Ok(()), fs::create_dir_all);
+            directory.and_then(|()| fs::copy(program, &kernel)).is_ok()
+        });
+        if !made {
+            eprintln!("{} could not be made", kernel.display());
+            return false;
+        }
+        println!("{}", kernel.display());
+    }
+    let card = root.join("target/board/card.img");
+    match make(&card) {
         Ok(()) => {
-            println!("{}\n{}", kernel.display(), card.display());
+            println!("{}", card.display());
             true
         }
         Err(error) => {
@@ -192,7 +198,7 @@ pub(crate) fn compare(card: &Path) -> bool {
 
 /// Runs the test program on both machines, and the one for a real board on its emulation.
 pub(crate) fn both(root: &Path) -> bool {
-    let (Some(program), Some(kernel)) = (program(root, false), program(root, true)) else {
+    let (Some(program), Some(kernel)) = (program(root, None), program(root, Some("board"))) else {
         return false;
     };
     let work = std::env::temp_dir().join(format!("odo-drive-cards-{}", std::process::id()));

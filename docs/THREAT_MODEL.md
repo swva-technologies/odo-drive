@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Threat model
 
-The shared part and the SD card driver are built. This says what the drivers protect, from whom, and where
+The shared part and the drivers for SD cards and for USB are built. This says what the drivers protect, from whom, and where
 the proofs stop.
 
 ## What is protected
@@ -66,6 +66,25 @@ for the end of receiving. Step 5 has to test this on the board.
   answer there. For any other place it ends the request with a failure.
 - **A card can keep a caller busy.** While it says that it is at work, the driver looks again every 100
   microseconds or every millisecond, until the limit of the request.
+
+## The USB driver
+
+- **Nothing that a device says becomes an address.** The core that reads descriptors and reports gives orders to the
+  other one, and an order has no address in it. The device's data are copied out of the shared memory once, and only
+  the copy is read.
+- **The controller says where its registers are.** Rust reads three such words once, when the driver is made. An access
+  outside of the registers that the caller handed over is a `Fault`. A controller that lies about them could make the
+  driver write to another register of its own, which no theorem covers. That it says the truth here is part of A1.
+- **One event is trusted to end a transfer** (A3). A controller that lies there writes to a buffer that the driver is
+  reading. The driver reads each word once, so it sees some report, and no more.
+- **A controller that lies and then stops lying** can be out of step with the driver until it is started again. That can
+  cost all of its devices, and nothing else.
+- **A hostile hub** can say that devices come and go for ever. Each port of the controller has a fixed number of devices
+  and gets its turn, so the devices at other ports go on. Those at the same port may not get in.
+- **A device can always pretend to be a keyboard** and type. Who hears a key is not decided here. Each event has the
+  number of its device, and the number is never used again.
+- **Set-up takes turns.** One device is set up at a time, and one that does not answer is given up after a limit of the
+  caller's. Until then others wait.
 
 ## What is not covered
 

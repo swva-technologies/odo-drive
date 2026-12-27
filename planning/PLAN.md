@@ -1,18 +1,18 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Plan
 
-The order of work for version 0.1.4 and after. Steps run in order, and each starts when the one before is
+The order of work for version 0.1.5 and after. Steps run in order, and each starts when the one before is
 merged. The numbers are the order.
 
-**Status: step 3 is merged. The SD card driver is proved and runs on two emulated machines. It has not run
-on a real board. Step 4 is next, and beside it the Lean files move to one layout.**
+**Status: step 4 is under review. The drivers for SD cards and for USB are proved, and each runs on two emulated
+machines. Neither has run on a real board. Step 5 is next, and before it the last Lean files move to one layout.**
 
 | Step | Result | Status |
 |---|---|---|
 | 1 | Rules, threat model, plan and theorem statements | merged |
 | 2 | The shared part: memory, the general theorem, register access, gates | merged |
 | 3 | SD card on SDHCI, the pilot. It is measured | merged |
-| 4 | USB on xHCI: hubs, keyboards and mice | next |
+| 4 | USB on xHCI: hubs, keyboards and mice | under review |
 | 5 | Ethernet on the Cadence GEM family | |
 
 ## The three layers
@@ -138,14 +138,14 @@ Decision D33 says what the layout is. Names, statements and proofs stay as they 
 | Row | Work | Status |
 |---|---|---|
 | L.1 | The shared units: `Memory`, `Words`, `Actions`, `Confined` and the test core. The gates, with a list of the modules that have not moved | merged |
-| L.2 | The SD card: `Sdhci/Driver` and `Sdhci/Judge`. The build learns to link a core from two modules | under review |
+| L.2 | The SD card: `Sdhci/Driver` and `Sdhci/Judge`. The build learns to link a core from two modules | merged |
 | L.3 | `Hardware` and `Promises`, after step 4 is merged, which changes both. The list is then empty and goes. `CLAUDE.md` states the rule, and a document describes it | |
 
 ## Step 4: USB
 
 | Row | Work | Needs |
 |---|---|---|
-| 4.1 | A correct start and transfer, step by step, keep `Confined`, as `Examples.lean` already shows for the other two | |
+| 4.1 | A correct start and transfer keep `Confined`. Shown for every one by the proof of 4.3, and the emulated controllers show that the driver does start and transfer | |
 | 4.2 | The core that judges the controller | |
 | 4.3 | Rings, contexts and commands, with proof of `Driver.Promise` for `Xhci.Host` | 4.1, 4.2 |
 | 4.4 | The readers of descriptors and reports, with proof of their promises | |
@@ -154,7 +154,40 @@ Decision D33 says what the layout is. Names, statements and proofs stay as they 
 | 4.7 | Tests on both machines: keyboard, mouse, hub, plugging in and out, and hostile devices | 4.6 |
 | 4.8 | Measurements, and the board test | 4.7 |
 
-Only hubs, and keyboards and mice of the boot protocol. A keyboard and a mouse in one device count as two.
+Only hubs, and keyboards and mice of the boot protocol. A device can be both.
+
+**What it measured.** Instructions under QEMU, `cargo xtask image`, on 27 December 2026. They are no times. The
+accesses to the device are counted, and their own instructions are not. No Rust version of these cores was written.
+
+| Work of the whole driver | Instructions | Accesses to registers, shared memory and caches |
+|---|---|---|
+| A key goes down or up | 13,188 | 26 |
+| A call when nothing has happened | 2,568 | 7 |
+| Start of the controller and of a keyboard, for 12 devices | 2,813,132 | 22,187 |
+
+The test fails if a key takes more than 20,000. A driver with nothing to do does not ask to be called.
+
+| Size | |
+|---|---|
+| Machine code of the cores | 21,320 bytes |
+| The cores in Lean | 1,592 lines |
+| What they have to do, in Lean: the specifications and the hardware | 2,009 lines |
+| Proofs: that the specifications keep the promises, and that the cores are the specifications | 6,829 and 4,251 lines |
+| The driver in Rust, with its registers and board parts | 944 lines |
+
+**What this says.**
+
+- **Two cores, and only one of them can do harm.** The first drives the controller and is the only one that names an
+  address. The second knows hubs, keyboards and mice, and gives the first orders without addresses. So the main theorem
+  does not depend on anything that is read from a device.
+- **The hostile test found what the proofs do not promise.** After a device was taken out, the driver could stop
+  noticing new ones: a round over all devices ended with a mark still set and did not ask to go on. No promise was
+  broken, because none says that a device is found. The specification, the code and the proofs are corrected, and the
+  fault is one of those that the gates plant.
+- **What was harder than planned.** The model of the controller from step 1 had a missing pair of brackets, which made
+  it allow more than the standard does. It is corrected. About 7 lines of proof stand for each line of the cores.
+- **What this means for Ethernet.** Its rings are like those of xHCI: the proof of rings and of the words in them can
+  follow the same path. Frames come much more often than keys, so its cores have to be measured against Rust again.
 
 ## Step 5: Ethernet
 
@@ -177,7 +210,7 @@ marked "started" was 8.2.2, and their controllers' registers were read there on 
 | Driver | First machine | Second machine | Seen |
 |---|---|---|---|
 | SD card | `raspi5b` of `swva-technologies/rpi5_machine` | `xlnx-versal-virt`, SDHCI version 3 with ADMA2 and long addresses | both, with this driver |
-| USB | `virt` with `qemu-xhci` on PCI | `xlnx-versal-virt`, an xHCI inside a DWC3 as in RP1 | both started |
+| USB | `virt` with `qemu-xhci` on PCI | `xlnx-versal-virt`, an xHCI inside a DWC3 as in RP1 | both, with this driver |
 | Ethernet | `xlnx-versal-virt`, GEM with two queues and long addresses | `xlnx-zcu102`, another revision of it, on Cortex-A53 | both started |
 
 Cards on `virt` with `sdhci-pci` add a controller that has short addresses only.
@@ -190,7 +223,7 @@ board got into the driver. They do not show that it works on other silicon. The 
 | all | the caches always agree with the devices, so a missing cache operation or barrier does not show. A test counts them instead |
 | all | a device answers at once, so races are rare. The hostile devices bring them |
 | SDHCI | cards never offer 1.8 volts, the clock does nothing, a transfer is over at once, and the Raspberry Pi's own registers only keep what was written |
-| xHCI in Versal | only 2 device slots. A hub with a keyboard fits, a mouse beside them does not, so that test runs on `virt` |
+| xHCI in Versal | only 2 device slots. So there is one hub there, and the mouse takes the keyboard's place. On `virt` there are two hubs in a row |
 | DWC3 | its own registers mostly just hold what was written |
 | GEM | the link chip is simple, and there is no delay between a clock change and its effect |
 | all | RP1 does not exist in QEMU, nor the PCIe bridge before it. `rpi5_machine` plans it |
@@ -229,6 +262,7 @@ in Odo's pull request #43, at commit `4531bc9`. They were not yet on its `main`.
 
 | Question | Closes in |
 |---|---|
-| How long a request takes, and whether the driver works on a real Raspberry Pi 5 | `docs/BOARD_TEST.md` |
+| How long a request takes, and whether the two drivers work on a real Raspberry Pi 5 | `docs/BOARD_TEST.md` |
+| Whether each of RP1's USB controllers has its two ports for USB 2 before the one for USB 3 | `docs/BOARD_TEST.md` |
 | How the driver learns that a GEM stopped receiving | 5.1 |
 | How many queues RP1's GEM has | 5.1 |

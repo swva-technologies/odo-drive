@@ -27,9 +27,13 @@ pub(super) fn print(byte: u8) {
     }
 }
 
-/// The name of the machine.
+/// The name of the machine: with the chip's own SD card controller, or with USB in the chip beside it.
 pub(super) fn machine(_: &mut [u8; 256]) -> &str {
-    "raspi5b"
+    if cfg!(feature = "usb") {
+        "usb-rp1"
+    } else {
+        "raspi5b"
+    }
 }
 
 /// Says how it ended, and stops for good.

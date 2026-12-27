@@ -229,7 +229,7 @@ theorem accept_does {slots page pads size : UInt64} (r : Ready m slots page pads
     rw [hb]
     simp only [prepared, shapeless, Mem.words_set, UInt64.reduceToNat]
     repeat rw [ite_eq_right (by omega)]
-  have cf : configOf ((clean b).set 57 0 (by decide)).words = 
+  have cf : configOf ((clean b).set 57 0 (by decide)).words =
         { memory := OdoDrive.Xhci.memoryOf m.words, wide := decide (32 < (m.words 12).toNat), slots := slots.toNat,
           ports := portsOf m.words, perPort := (m.words 16).toNat, context := size.toNat, page := page.toNat,
           scratchpads := pads.toNat, limit := (m.words 20).toNat } := by

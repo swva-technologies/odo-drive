@@ -4,18 +4,18 @@ version = 4
 
 [[package]]
 name = "odo-drive-core"
-version = "0.1.4"
+version = "0.1.5"
 
 [[package]]
 name = "odo-drive-sd"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "odo-drive-core",
 ]
 
 [[package]]
 name = "odo-drive-test"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "odo-drive-core",
  "odo-drive-sd",
@@ -24,11 +24,11 @@ dependencies = [
 
 [[package]]
 name = "odo-drive-usb"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "odo-drive-core",
 ]
 
 [[package]]
 name = "xtask"
-version = "0.1.4"
+version = "0.1.5"

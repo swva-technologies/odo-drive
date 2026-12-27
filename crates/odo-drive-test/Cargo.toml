@@ -17,6 +17,8 @@ odo-drive-usb = { path = "../odo-drive-usb" }
 [features]
 # For a real Raspberry Pi 5: a plain image that talks through the serial port.
 board = []
+# The same, for the test of USB and not of the SD card.
+usb = ["board"]
 
 [lints]
 workspace = true

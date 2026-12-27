@@ -50,11 +50,7 @@ extern "C" fn run() -> ! {
     // Without a command line, or on a board, everything else runs first.
     if outside::EMULATED {
         let name = outside::machine(&mut line);
-        let known = match crate::usb_machine::run(name, &mut out) {
-            Ok(false) => crate::sd_machine::run(name, &mut out),
-            known => known,
-        };
-        match known {
+        match machine(name, &mut out) {
             Ok(false) => {}
             result => finish(result.map(|_| ())),
         }
@@ -69,13 +65,21 @@ extern "C" fn run() -> ! {
             "hostile devices, registers and shared memory: as they should be"
         );
         if !outside::EMULATED {
-            return crate::sd_machine::run(outside::machine(&mut line), &mut out).map(|_| ());
+            return machine(outside::machine(&mut line), &mut out).map(|_| ());
         }
         measure(&mut out)?;
         crate::sd_measure::measure(&mut out, retired)?;
         crate::usb_measure::measure(&mut out, retired)
     });
     finish(result)
+}
+
+/// Runs a driver on the machine with this name. `false` if it is not known.
+fn machine(name: &str, out: &mut Console) -> Result<bool, Failure> {
+    match crate::usb_machine::run(name, out) {
+        Ok(false) => crate::sd_machine::run(name, out),
+        known => known,
+    }
 }
 
 /// Says what went wrong, if anything did, and stops the machine.

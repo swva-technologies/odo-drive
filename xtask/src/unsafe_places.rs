@@ -25,6 +25,8 @@ const ALLOWED: &[(&str, Option<usize>)] = &[
     // The faces of the USB driver's cores.
     ("odo-drive-usb: calls.rs", Some(1)),
     ("crates/odo-drive-usb/src/cores.rs", Some(3)),
+    // Where a controller says that its registers are.
+    ("crates/odo-drive-usb/src/registers.rs", Some(3)),
     // The test program, which is never part of a product.
     ("odo-drive-test: calls.rs", Some(1)),
     ("crates/odo-drive-test/src/lists.rs", Some(1)),
@@ -41,7 +43,7 @@ const ALLOWED: &[(&str, Option<usize>)] = &[
 /// the other.
 const BUILDS: [&str; 3] = [
     "--workspace --all-targets",
-    "-p odo-drive-test --features board --target aarch64-unknown-none-softfloat",
+    "-p odo-drive-test --features usb --target aarch64-unknown-none-softfloat",
     "-p odo-drive-core -p odo-drive-sd -p odo-drive-usb -p odo-drive-test --target aarch64-unknown-none-softfloat",
 ];
 

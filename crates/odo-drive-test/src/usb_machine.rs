@@ -35,8 +35,13 @@ struct Rings([u8; rings_length(DEVICES, 0, PAGE)]);
 struct Place {
     /// The registers of the controller, and how many bytes they have.
     registers: (usize, usize),
-    /// The register of the interrupt controller that shows whether this interrupt is raised, and its bit.
-    pending: (usize, u32),
+    /// The register of the interrupt controller that shows whether this interrupt is raised, and its bit. Without
+    /// one, the driver is called every millisecond.
+    pending: Option<(usize, u32)>,
+    /// How far the device's addresses of the main memory are above ours.
+    above: u64,
+    /// How long the user may take, in microseconds.
+    patience: u64,
     /// How many bits an address has for the device.
     bits: u64,
 }
@@ -47,7 +52,9 @@ pub(crate) fn run(name: &str, out: &mut impl Write) -> Result<bool, Failure> {
         plug_in();
         let place = Place {
             registers: (WINDOW, 0x4000),
-            pending: pending(0x0800_0000, 3 + 1),
+            pending: Some(pending(0x0800_0000, 3 + 1)),
+            above: 0,
+            patience: PATIENCE,
             bits: 64,
         };
         let board = Board {
@@ -58,7 +65,9 @@ pub(crate) fn run(name: &str, out: &mut impl Write) -> Result<bool, Failure> {
     } else if name.contains("usb-versal") {
         let place = Place {
             registers: (0xfe20_0000, dwc3::START),
-            pending: pending(0xf900_0000, 22),
+            pending: Some(pending(0xf900_0000, 22)),
+            above: 0,
+            patience: PATIENCE,
             bits: 44,
         };
         // SAFETY: these are the global registers of this DWC3, and nothing else uses them.
@@ -75,6 +84,23 @@ pub(crate) fn run(name: &str, out: &mut impl Write) -> Result<bool, Failure> {
             devices: 2,
         };
         (place, board)
+    } else if name.contains("usb-rp1") {
+        // The first of the two, as a processor of a Raspberry Pi 5 sees it when the firmware has left the way to
+        // the chip RP1 open. The driver's own checks find out if it has not: then every register reads as ones.
+        const FIRST: usize = 0x1f_0020_0000;
+        // SAFETY: these are the global registers of this DWC3, and nothing else uses them.
+        let global = unsafe {
+            BoardRegisters::new(address(FIRST + dwc3::START), dwc3::LENGTH, dwc3::Global)
+        };
+        dwc3::prepare(&global, dwc3::rp1::BITS).map_err(|_| Failure("no global registers", 0))?;
+        let place = Place {
+            registers: (FIRST, dwc3::START),
+            pending: None,
+            above: 0x10_0000_0000,
+            bits: 40,
+            patience: 60_000_000,
+        };
+        (place, dwc3::rp1::BOARD)
     } else {
         return Ok(false);
     };
@@ -114,7 +140,8 @@ fn on(place: &Place, board: &Board, out: &mut impl Write) -> Result<(), Failure>
     // have the same addresses for the device as here.
     let device = unsafe {
         let region = |start: NonNull<u8>, length| {
-            Region::new(start, start.addr().get() as u64, length).ok_or(Failure("no region", 0))
+            let address = start.addr().get() as u64 + place.above;
+            Region::new(start, address, length).ok_or(Failure("no region", 0))
         };
         let (start, length) = place.registers;
         Device {
@@ -142,6 +169,7 @@ fn on(place: &Place, board: &Board, out: &mut impl Write) -> Result<(), Failure>
     let mut caller = Caller {
         driver,
         pending: place.pending,
+        patience: place.patience,
         calls: 0,
         heard: [None; 16],
         count: 0,
@@ -151,8 +179,8 @@ fn on(place: &Place, board: &Board, out: &mut impl Write) -> Result<(), Failure>
 
 /// The keys that the user presses, by the HID Usage Tables: A, B, 5 and the left Shift.
 const KEYS: [u8; 4] = [4, 5, 34, 225];
-/// How long the user waits before pressing a key again that was not heard, in microseconds. That is longer than
-/// `cargo xtask machines` holds a key.
+/// How long the user of an emulated machine waits before pressing a key again that was not heard, in microseconds.
+/// That is longer than `cargo xtask machines` holds a key.
 const PATIENCE: u64 = 3_000_000;
 
 /// What happens on every machine. At the start there is a keyboard in one of the controller's own ports.
@@ -162,7 +190,7 @@ fn script<M: Machine>(caller: &mut Caller<'_, M>, out: &mut impl Write) -> Resul
     say(out, "press shift and 5");
     let mut heard = [None; 4];
     for one in &mut heard {
-        *one = caller.event(PATIENCE)?;
+        *one = caller.event(caller.patience)?;
     }
     let together = [
         Act::KeyDown(shift),
@@ -190,7 +218,7 @@ fn script<M: Machine>(caller: &mut Caller<'_, M>, out: &mut impl Write) -> Resul
     let since = now();
     caller.expect(first, Act::KeyUp(b))?;
     ensure(
-        now() - since < 700_000,
+        now() - since < 700_000 || caller.by_hand(),
         "the user let go before the driver did",
         0,
     )?;
@@ -224,7 +252,11 @@ fn script<M: Machine>(caller: &mut Caller<'_, M>, out: &mut impl Write) -> Resul
         (now() - since) / 1000
     );
     // Those are the ones that `Caller::turn` makes without a reason.
-    ensure(idle <= 4, "an idle driver wants to be called", idle)?;
+    ensure(
+        idle <= 4 || caller.pending.is_none(),
+        "an idle driver wants to be called",
+        idle,
+    )?;
     say(out, "all is well");
     Ok(())
 }
@@ -242,7 +274,7 @@ fn typed<M: Machine>(
 ) -> Result<u64, Failure> {
     for _ in 0..4 {
         say(out, "press a");
-        if let Some(event) = caller.event(PATIENCE)? {
+        if let Some(event) = caller.event(caller.patience)? {
             ensure(event.act == Act::KeyDown(key), "another key", 0)?;
             caller.expect(event.device, Act::KeyUp(key))?;
             return Ok(event.device);
@@ -255,8 +287,13 @@ fn typed<M: Machine>(
 fn moved<M: Machine>(caller: &mut Caller<'_, M>, out: &mut impl Write) -> Result<u64, Failure> {
     for _ in 0..4 {
         say(out, "move the mouse 5 to the right and 3 up");
-        if let Some(event) = caller.event(PATIENCE)? {
-            ensure(event.act == Act::Moved(5, -3), "another way", 0)?;
+        if let Some(event) = caller.event(caller.patience)? {
+            // A person does not move it so exactly.
+            let right = match event.act {
+                Act::Moved(x, y) => (x, y) == (5, -3) || caller.by_hand(),
+                _ => false,
+            };
+            ensure(right, "another way", 0)?;
             return Ok(event.device);
         }
     }
@@ -266,7 +303,8 @@ fn moved<M: Machine>(caller: &mut Caller<'_, M>, out: &mut impl Write) -> Result
 /// The caller's loop.
 struct Caller<'a, M> {
     driver: Driver<'a, M>,
-    pending: (usize, u32),
+    pending: Option<(usize, u32)>,
+    patience: u64,
     calls: usize,
     /// What was heard and not looked at yet.
     heard: [Option<Event>; 16],
@@ -276,17 +314,20 @@ struct Caller<'a, M> {
 impl<M: Machine> Caller<'_, M> {
     /// Waits for a reason to call, and calls.
     fn turn(&mut self) -> Result<(), Failure> {
-        let (register, bit) = self.pending;
         let raised = || {
+            let Some((register, bit)) = self.pending else {
+                return false;
+            };
             // SAFETY: reading this register of the interrupt controller changes nothing.
             unsafe { address(register).cast::<u32>().read_volatile() & bit != 0 }
         };
         let since = now();
-        let wake = self
-            .driver
-            .wake()
-            .unwrap_or(u64::MAX)
-            .min(since + 1_000_000);
+        let most = if self.pending.is_some() {
+            1_000_000
+        } else {
+            1000
+        };
+        let wake = self.driver.wake().unwrap_or(u64::MAX).min(since + most);
         let mut time = since;
         while time < wake && !raised() {
             // SAFETY: this only lets others run. QEMU takes devices out and puts them in only between the turns
@@ -319,9 +360,17 @@ impl<M: Machine> Caller<'_, M> {
         Ok(event)
     }
 
-    /// The next act has to be this one.
+    /// Whether the user is a person at a real board.
+    fn by_hand(&self) -> bool {
+        self.patience != PATIENCE
+    }
+
+    /// The next act has to be this one. A mouse in a hand also moves a little.
     fn expect(&mut self, device: u64, act: Act) -> Result<(), Failure> {
-        let event = self.event(PATIENCE)?;
+        let mut event = self.event(self.patience)?;
+        while self.by_hand() && matches!(event.map(|e| e.act), Some(Act::Moved(..))) {
+            event = self.event(self.patience)?;
+        }
         ensure(event == Some(Event { device, act }), "another act", 0)
     }
 }
