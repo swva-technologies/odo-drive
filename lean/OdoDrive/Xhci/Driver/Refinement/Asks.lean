@@ -46,8 +46,8 @@ theorem command_ends (h : Is w q m s e (OdoDrive.Xhci.contexts (configOf w) s) n
     · simp only [ite_eq_right c]
       unfold OdoDrive.Xhci.Config.input
       simp only [UInt64.toNat_add, UInt64.toNat_mul, UInt64.reduceToNat, h.c_base k, h.g_slot]; omega
-  have f1 : (6146 + m.words 44 % 2).toNat = OdoDrive.Xhci.last 6 2 s.cycle := by
-    rw [UInt64.toNat_add, hc]; unfold OdoDrive.Xhci.last; simp only [UInt64.reduceToNat]; omega
+  have f1 : (6146 + other (m.words 44 % 2)).toNat = OdoDrive.Xhci.last 6 2 (1 - s.cycle) := by
+    rw [UInt64.toNat_add, oc]; unfold OdoDrive.Xhci.last; simp only [UInt64.reduceToNat]; omega
   have f2 : (1024 * m.words 30 + m.words 44 % 2 + 16777216 * m.words 31).toNat =
       OdoDrive.Xhci.last s.kind 0 s.cycle + 2 ^ 24 * s.slot := by
     unfold OdoDrive.Xhci.last
@@ -454,6 +454,8 @@ theorem controls_ends (k : Known w) {x y setup start length : UInt64}
   have g := (((lend_is h hs K (by omega) (length := length) rfl).work (lit 5)).slot (v := x) rfl hX).due (limit_toNat h)
   obtain ⟨c1, c2⟩ := h.l_cycle' K (by omega)
   have fl := fun (a : UInt64) (hA : a.toNat < 2 ^ 31) => flags_toNat (a := a) rfl hA c1 c2
+  have fo := fun (a : UInt64) (hA : a.toNat < 2 ^ 31) =>
+    flags_toNat (a := a) rfl hA ((other_toNat (by rw [c1]; exact c2)).trans (congrArg (1 - ·) c1)) (by omega)
   have r0 := (ring0_toNat h k rfl hX (lit 0) (by decide)).1
   have r1 := (ring0_toNat h k rfl hX (d := 16) (D := 16) rfl (by decide)).2
   have r2 := (ring0_toNat h k rfl hX (d := 32) (D := 32) rfl (by decide)).2
@@ -461,8 +463,8 @@ theorem controls_ends (k : Known w) {x y setup start length : UInt64}
   obtain ⟨-, hi, -⟩ := ring_facts k hX (show 0 < 4 by decide)
   have b := bell_toNat rfl hX
   exact ((((((g.clean (t := (configOf w).share x.toNat y.toNat) (b := 512) (lit 800) sh sn.symm).store (lit 803) r3
-    ((low_toNat _).trans (congrArg _ r0)) ((high_toNat _).trans (congrArg _ r0)) (lit 0) (fl 6146 (by decide)).1
-    ⟨low_lt _, high_lt (by omega), by decide, (fl 6146 (by decide)).2⟩).store (lit 810) r2 (lit 0) (lit 0) (lit 0) (fl 4128 (by decide)).1
+    ((low_toNat _).trans (congrArg _ r0)) ((high_toNat _).trans (congrArg _ r0)) (lit 0) (fo 6146 (by decide)).1
+    ⟨low_lt _, high_lt (by omega), by decide, (fo 6146 (by decide)).2⟩).store (lit 810) r2 (lit 0) (lit 0) (lit 0) (fl 4128 (by decide)).1
     ⟨by decide, by decide, by decide, (fl 4128 (by decide)).2⟩).store (lit 817) r1 (low_toNat _) (high_toNat _) rfl (fl 68644 (by decide)).1
     ⟨low_lt _, high_lt (UInt64.toNat_lt _), by omega, (fl 68644 (by decide)).2⟩).store (lit 824) r0 (low_toNat _) (high_toNat _) (lit 8)
     (fl 198720 (by decide)).1 ⟨low_lt _, high_lt (UInt64.toNat_lt _), by decide, (fl 198720 (by decide)).2⟩).write (lit 831) b.1 (lit 1) b.2
@@ -470,7 +472,7 @@ theorem controls_ends (k : Known w) {x y setup start length : UInt64}
 
 theorem commands0_ends (k : Known w) {x y setup : UInt64}
     (h : Is w (.transfer x.toNat y.toNat (some setup.toNat) none) m s 800 [] {})
-    (hr : ¬ (s.phase ≠ 5 ∨ tickets ≤ s.serial)) {most : Nat} (hm : 827 ≤ most) :
+    (hr : ¬ (s.phase ≠ 5 ∨ tickets ≤ s.serial)) {most : Nat} (hm : 834 ≤ most) :
     Ends w (.transfer x.toNat y.toNat (some setup.toNat) none) most (commands0 m x y setup)
       (OdoDrive.Xhci.submit (configOf w) s (.transfer x.toNat y.toNat (some setup.toNat) none)) := by
   have sl := k.slots
@@ -494,17 +496,22 @@ theorem commands0_ends (k : Known w) {x y setup : UInt64}
   have g := (((lend_is h hs K (by omega) (length := 0) rfl).work (lit 5)).slot (v := x) rfl hX).due (limit_toNat h)
   obtain ⟨c1, c2⟩ := h.l_cycle' K (by omega)
   have fl := fun (a : UInt64) (hA : a.toNat < 2 ^ 31) => flags_toNat (a := a) rfl hA c1 c2
+  have fo := fun (a : UInt64) (hA : a.toNat < 2 ^ 31) =>
+    flags_toNat (a := a) rfl hA ((other_toNat (by rw [c1]; exact c2)).trans (congrArg (1 - ·) c1)) (by omega)
   have r0 := (ring0_toNat h k rfl hX (lit 0) (by decide)).1
   have r1 := (ring0_toNat h k rfl hX (d := 16) (D := 16) rfl (by decide)).2
   have r2 := (ring0_toNat h k rfl hX (d := 32) (D := 32) rfl (by decide)).2
+  have r3 := (ring0_toNat h k rfl hX (d := 48) (D := 48) rfl (by decide)).2
   obtain ⟨-, hi, -⟩ := ring_facts k hX (show 0 < 4 by decide)
   have b := bell_toNat rfl hX
-  exact (((((g.clean (t := (configOf w).share x.toNat y.toNat) (b := 512) (lit 800) sh sn.symm).store (lit 803) r2
-    ((low_toNat _).trans (congrArg _ r0)) ((high_toNat _).trans (congrArg _ r0)) (lit 0) (fl 6146 (by decide)).1
-    ⟨low_lt _, high_lt (by omega), by decide, (fl 6146 (by decide)).2⟩).store (lit 810) r1 (lit 0) (lit 0) (lit 0) (fl 69664 (by decide)).1
-    ⟨by decide, by decide, by decide, (fl 69664 (by decide)).2⟩).store (lit 817) r0 (low_toNat _) (high_toNat _) (lit 8)
-    (fl 2112 (by decide)).1 ⟨low_lt _, high_lt (UInt64.toNat_lt _), by decide, (fl 2112 (by decide)).2⟩).write (lit 824) b.1 (lit 1) b.2
-    (by decide)).finish (lit 827) (by rw [y0]; rfl) hm
+  exact ((((((g.clean (t := (configOf w).share x.toNat y.toNat) (b := 512) (lit 800) sh sn.symm).store (lit 803) r3
+    ((low_toNat _).trans (congrArg _ r0)) ((high_toNat _).trans (congrArg _ r0)) (lit 0) (fo 6146 (by decide)).1
+    ⟨low_lt _, high_lt (by omega), by decide, (fo 6146 (by decide)).2⟩).store (lit 810) r2 (lit 0) (lit 0) (lit 0) (fl 69664 (by decide)).1
+    ⟨by decide, by decide, by decide, (fl 69664 (by decide)).2⟩).store (lit 817) r1 (low_toNat _) (high_toNat _) (lit 8)
+    (fl 2112 (by decide)).1 ⟨low_lt _, high_lt (UInt64.toNat_lt _), by decide, (fl 2112 (by decide)).2⟩).store (lit 824) r0
+    ((low_toNat _).trans (congrArg _ r1)) ((high_toNat _).trans (congrArg _ r1)) (lit 0) (fl 6144 (by decide)).1
+    ⟨low_lt _, high_lt (by omega), by decide, (fl 6144 (by decide)).2⟩).write (lit 831) b.1 (lit 1) b.2
+    (by decide)).finish (lit 834) (by rw [y0]; rfl) hm
 
 theorem reports_ends (k : Known w) {x y start length : UInt64}
     (h : Is w (.transfer x.toNat y.toNat none (some ⟨start.toNat, length.toNat⟩)) m s 800 [] {})
@@ -538,6 +545,8 @@ theorem reports_ends (k : Known w) {x y start length : UInt64}
   have g := lend_is h hs K (by omega) (length := length) rfl
   obtain ⟨c1, c2⟩ := h.l_cycle' K (by omega)
   have fl := fun (a : UInt64) (hA : a.toNat < 2 ^ 31) => flags_toNat (a := a) rfl hA c1 c2
+  have fo := fun (a : UInt64) (hA : a.toNat < 2 ^ 31) =>
+    flags_toNat (a := a) rfl hA ((other_toNat (by rw [c1]; exact c2)).trans (congrArg (1 - ·) c1)) (by omega)
   have r0 := ring_toNat h k hX (show y.toNat < 4 by omega) (x := x) rfl rfl
   obtain ⟨-, hi, -⟩ := ring_facts k hX (show y.toNat < 4 by omega)
   have r1 : (base m + 4096 * x + 3072 + 64 * y + 16).toNat = (configOf w).ring x.toNat y.toNat + 16 := by
@@ -547,8 +556,8 @@ theorem reports_ends (k : Known w) {x y start length : UInt64}
     rw [UInt64.toNat_mod]; exact h.l_door K (by omega)
   have dl : (s.lanes (4 * x.toNat + y.toNat)).door < 2 ^ 32 := by have := h.l_door K (by omega); omega
   exact ((((g.clean (t := (configOf w).share x.toNat y.toNat) (b := 256) (lit 800) sh sn.symm).store (lit 803) r1
-    ((low_toNat _).trans (congrArg _ r0)) ((high_toNat _).trans (congrArg _ r0)) (lit 0) (fl 6146 (by decide)).1
-    ⟨low_lt _, high_lt (by omega), by decide, (fl 6146 (by decide)).2⟩).store (lit 810) r0 (low_toNat _) (high_toNat _) rfl (fl 1060 (by decide)).1
+    ((low_toNat _).trans (congrArg _ r0)) ((high_toNat _).trans (congrArg _ r0)) (lit 0) (fo 6146 (by decide)).1
+    ⟨low_lt _, high_lt (by omega), by decide, (fo 6146 (by decide)).2⟩).store (lit 810) r0 (low_toNat _) (high_toNat _) rfl (fl 1060 (by decide)).1
     ⟨low_lt _, high_lt (UInt64.toNat_lt _), by omega, (fl 1060 (by decide)).2⟩).write (lit 817) b.1 dr b.2
     dl).finish (lit 820) rfl hm
 

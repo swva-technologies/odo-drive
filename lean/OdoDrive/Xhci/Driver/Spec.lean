@@ -22,7 +22,7 @@ raise, and a long piece of work, such as clearing memory, is many calls.
 | 2560 | the event ring, of 32 events |
 | 3072 | the array of scratchpad pages |
 | 4096 × slot | the input context of that slot |
-| 4096 × slot + 3072 + 64 × lane | the ring of one endpoint: up to three entries and a link back |
+| 4096 × slot + 3072 + 64 × lane | the ring of one endpoint: three entries or one, and a link back |
 | 4096 × (slots + 1) + 2048 × slot | the device context of that slot |
 
 **A lane** is one endpoint of one slot: 0 is the control endpoint, 1 and 2 are endpoints that send by
@@ -326,8 +326,10 @@ def status (c : Config) (s : State) (v : Nat) : Answer :=
 /-- The last words of a ring's entry. `flags` are the bits below the type, without the cycle bit. -/
 def last (type flags cycle : Nat) : Nat := 1024 * type + flags + cycle
 
-/-- A link back to the first entry, which turns the cycle bit over. -/
-def link (at_ cycle : Nat) : List Nat := [low at_, high at_, 0, last 6 2 cycle]
+/-- The link back to the first entry, which turns the cycle bit over. It is written together with a request whose entries
+have this cycle bit, and gets the other one: that is what the controller looks for if it still stands at the link from the
+time before. After the request it stops there, because it then looks for this bit. -/
+def link (at_ cycle : Nat) : List Nat := [low at_, high at_, 0, last 6 2 (1 - cycle)]
 
 /-- Writes a command to its ring and rings the bell. `before` comes first. -/
 def command (c : Config) (s : State) (words : List Nat) (before : List Action) : State × List Action :=
@@ -392,7 +394,8 @@ def Allowed (c : Config) (s : State) (kind slot : Nat) (q : Shape) : Prop :=
 instance (c : Config) (s : State) (kind slot : Nat) (q : Shape) : Decidable (Allowed c s kind slot q) := by
   unfold Allowed; infer_instance
 
-/-- The entries of a control transfer, the first one last, since it hands over the others. -/
+/-- The entries of a control transfer, the first one last, since it hands over the others. There are always three before
+the link, so that the controller always waits at the same place. Without data the first only leads on to the next. -/
 def control (at_ cycle setup : Nat) : Option Span → List Action
   | some b =>
     [.store (at_ + 48) (link at_ cycle) 3,
@@ -400,9 +403,10 @@ def control (at_ cycle setup : Nat) : Option Span → List Action
       .store (at_ + 16) [low b.start, high b.start, b.length, last 3 (65536 + 32 + 4) cycle] 3,
       .store at_ [low setup, high setup, 8, last 2 (3 * 65536 + 64) cycle] 3]
   | none =>
-    [.store (at_ + 32) (link at_ cycle) 3,
-      .store (at_ + 16) [0, 0, 0, last 4 (65536 + 32) cycle] 3,
-      .store at_ [low setup, high setup, 8, last 2 64 cycle] 3]
+    [.store (at_ + 48) (link at_ cycle) 3,
+      .store (at_ + 32) [0, 0, 0, last 4 (65536 + 32) cycle] 3,
+      .store (at_ + 16) [low setup, high setup, 8, last 2 64 cycle] 3,
+      .store at_ [low (at_ + 16), high (at_ + 16), 0, last 6 0 cycle] 3]
 
 /-- The entries of a wait for a report. -/
 def interrupt (at_ cycle : Nat) (b : Span) : List Action :=
@@ -476,7 +480,7 @@ def transferred (c : Config) (s : State) (slot lane entry code left : Nat) : Ans
       if good ∧ lane = 0 then
         ({ s with work := 6 }.set key { l with mode := 3 }, [share], closed l.ticket moved)
       else (free.set key { l with mode := if good then 1 else 4 }, [share], closed l.ticket moved)
-    else if l.length = 0 ∧ entry = 1 then
+    else if l.length = 0 ∧ entry = 2 then
       (free.set key { l with mode := if code = 1 then 1 else 4 }, [],
         closed l.ticket (if code = 1 then some 0 else none))
     else (free.set key { l with mode := 5 }, [], [.finished l.ticket none])

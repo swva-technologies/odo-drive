@@ -275,7 +275,7 @@ theorem Good.sends (z : c.Sizes) (g : Good c s t time loans) (hr : s.phase = run
       refine .inr (.inr ⟨by omega, h4 h9, h3, ?_⟩)
       rw [h]
       exact wide_aligned 4 rfl (by decide) (by unfold Config.input; omega)
-  have lnk : Okay c 129 (low (c.base + 2048)) (high (c.base + 2048)) 0 (last 6 2 s.cycle) := by
+  have lnk : Okay c 129 (low (c.base + 2048)) (high (c.base + 2048)) 0 (last 6 2 (1 - s.cycle)) := by
     unfold Okay
     simp only [show 129 / 256 = 0 from rfl, show 129 % 256 = 129 from rfl, ite_eq_left]
     refine ⟨fun h => by omega, fun _ => .inr (.inl ⟨?_, wide_aligned 4 rfl (by decide) (by omega)⟩), fun h => by omega,

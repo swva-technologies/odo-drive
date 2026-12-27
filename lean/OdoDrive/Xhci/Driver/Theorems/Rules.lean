@@ -91,9 +91,9 @@ theorem cell_other {t : Trace} {at_ x a b d e last : Nat} {p : Nat → Nat → N
 def Config.cells (c : Config) : Nat := (c.slots + 1) * 384
 
 /-- What an entry of a ring may be that begins at `ring`, as the number `i` of four. The words of a buffer, if the
-entry has one, satisfy `data`. -/
+entry has one, satisfy `data`. A link leads to the first entry or to the second. -/
 def Entry (ring i : Nat) (data : Nat → Nat → Prop) (a b d e : Nat) : Prop :=
-  kind e = 0 ∨ kind e = 6 ∧ wide (a / 16 * 16) b = ring ∨
+  kind e = 0 ∨ kind e = 6 ∧ (wide (a / 16 * 16) b = ring ∨ wide (a / 16 * 16) b = ring + 16) ∨
     i < 3 ∧ ((kind e = 1 ∨ kind e = 3) ∧ data (wide a b) (bits d 0 17) ∨ kind e = 2 ∧ bit e 6 ∨ kind e = 4)
 
 /-- What the command may be. -/
@@ -544,10 +544,11 @@ theorem moves {t : Trace} (z : c.Sizes) {p q : Place} (h : Prepared c t p) (m : 
     split at m
     · next h6 =>
       obtain ⟨⟨x, y, hx, hy, rfl⟩, -⟩ := m
-      refine ⟨0, hl, by omega, ?_⟩
       rcases lane_okay f hs hl hi hx hy hd hr.1 with h | h | h
       · omega
-      · exact h.2
+      · rcases h.2 with h | h
+        · exact ⟨0, hl, by omega, h⟩
+        · exact ⟨1, hl, by omega, h⟩
       · omega
     · next h6 =>
       obtain ⟨x, hx⟩ := word_exists t (c.ring slot' lane + 16 * i)

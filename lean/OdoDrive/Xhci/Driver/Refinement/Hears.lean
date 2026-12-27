@@ -77,7 +77,7 @@ theorem transferred_ends (h : Is w q m s 800 [] {}) (k : Known w) {x y entry cod
           Is w q (mode (over (if E = 0 then work m 0 else m) c (of m (4 * x + y) 2 (by decide)) v) (4 * x + y) j)
             (({ s with work := if E = 0 then 0 else s.work } : State).set (4 * N + E) { s.lanes (4 * N + E) with mode := X }) 800 []
             { a := z } := fun hj hz => (over_is f (by rw [t]; exact hz)).mode K hk hj
-      by_cases c2 : (s.lanes (4 * N + E)).length = 0 ∧ T = 1
+      by_cases c2 : (s.lanes (4 * N + E)).length = 0 ∧ T = 2
       · simp only [ite_eq_left c2]
         by_cases c3 : C = 1
         · simp only [ite_eq_left c3]; exact (f2 (lit 1) rfl).quiet rfl (by omega)

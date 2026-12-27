@@ -36,7 +36,7 @@ const LINE: usize = 64;
 
 /// Memory for the device. It lies on whole cache lines.
 #[repr(C, align(64))]
-struct Lent<const BYTES: usize>([u8; BYTES]);
+pub(crate) struct Lent<const BYTES: usize>(pub(crate) [u8; BYTES]);
 
 /// The parts of a machine that a caller has to know.
 struct Place {
@@ -49,7 +49,7 @@ struct Place {
 }
 
 /// The register that shows interrupt `number` of the devices, counted from 0.
-const fn pending(distributor: usize, number: usize) -> (usize, u32) {
+pub(crate) const fn pending(distributor: usize, number: usize) -> (usize, u32) {
     let id = 32 + number;
     (distributor + 0x200 + id / 32 * 4, 1 << (id % 32))
 }
@@ -93,12 +93,12 @@ pub(crate) fn run(name: &str, out: &mut impl Write) -> Result<bool, Failure> {
 }
 
 /// A register's or memory's address on a machine without an MMU.
-fn address(address: usize) -> NonNull<u8> {
+pub(crate) fn address(address: usize) -> NonNull<u8> {
     NonNull::new(core::ptr::with_exposed_provenance_mut(address)).unwrap_or(NonNull::dangling())
 }
 
 /// Counts what the driver cleans and refreshes. The machines have no caches, so this is all there is to see.
-struct Counting<'a>(&'a core::cell::Cell<[usize; 2]>);
+pub(crate) struct Counting<'a>(pub(crate) &'a core::cell::Cell<[usize; 2]>);
 
 impl Cache for Counting<'_> {
     fn line(&self) -> u64 {
@@ -115,7 +115,7 @@ impl Cache for Counting<'_> {
 }
 
 /// The time in microseconds.
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     let (count, frequency): (u64, u64);
     // SAFETY: these registers only tell the time.
     unsafe {

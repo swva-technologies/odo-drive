@@ -195,7 +195,7 @@ theorem Good.transfers (g : Good c s t time loans) (hr : s.phase = running) {slo
       · rw [ite_eq_right h4]
         exact over _ _ _ (by split <;> decide) (by split <;> decide) (by split <;> decide) share free small
     rw [ite_eq_right h0]
-    by_cases h4 : (s.lanes (4 * slot + lane)).length = 0 ∧ entry = 1
+    by_cases h4 : (s.lanes (4 * slot + lane)).length = 0 ∧ entry = 2
     · rw [ite_eq_left h4]
       have hb : y.request.buffers = [] := by
         cases data with

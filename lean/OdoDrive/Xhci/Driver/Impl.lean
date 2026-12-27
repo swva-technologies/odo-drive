@@ -319,7 +319,7 @@ def command (m : M) (place : UInt64) (h : place.toNat ≤ 860) : M :=
   let cycle := m.get 44 (by decide) % 2
   let p := if kind = 9 ∨ kind = 10 then 0 else b + 4096 * n
   let m := (work m 1).set 44 (other cycle) (by decide)
-  let m := store m place (b + 2064) (low (b + 2048)) (high (b + 2048)) 0 (6146 + cycle) (by omega)
+  let m := store m place (b + 2064) (low (b + 2048)) (high (b + 2048)) 0 (6146 + other cycle) (by omega)
   let m := store m (place + 7) (b + 2048) (low p) (high p) 0 (1024 * kind + cycle + 16777216 * n) (by omega)
   finish (write m (place + 14) 0x30000 0 (by omega)) (place + 17)
 
@@ -456,7 +456,7 @@ def controls (m : M) (n e setup start length : UInt64) : M :=
     let end_ := later (now m) (m.get 20 (by decide))
     let m := due (slot (work (lend m key length) 5) n) end_
     let m := care m 800 6 share 512 (by decide)
-    let m := store m 803 (ring + 48) (low ring) (high ring) 0 (6146 + cycle) (by decide)
+    let m := store m 803 (ring + 48) (low ring) (high ring) 0 (6146 + other cycle) (by decide)
     let m := store m 810 (ring + 32) 0 0 0 (4128 + cycle) (by decide)
     let m := store m 817 (ring + 16) (low start) (high start) length (68644 + cycle) (by decide)
     let m := store m 824 ring (low setup) (high setup) 8 (198720 + cycle) (by decide)
@@ -473,10 +473,11 @@ def commands0 (m : M) (n e setup : UInt64) : M :=
     let end_ := later (now m) (m.get 20 (by decide))
     let m := due (slot (work (lend m key 0) 5) n) end_
     let m := care m 800 6 share 512 (by decide)
-    let m := store m 803 (ring + 32) (low ring) (high ring) 0 (6146 + cycle) (by decide)
-    let m := store m 810 (ring + 16) 0 0 0 (69664 + cycle) (by decide)
-    let m := store m 817 ring (low setup) (high setup) 8 (2112 + cycle) (by decide)
-    finish (write m 824 (0x30000 + 4 * n) 1 (by decide)) 827
+    let m := store m 803 (ring + 48) (low ring) (high ring) 0 (6146 + other cycle) (by decide)
+    let m := store m 810 (ring + 32) 0 0 0 (69664 + cycle) (by decide)
+    let m := store m 817 (ring + 16) (low setup) (high setup) 8 (2112 + cycle) (by decide)
+    let m := store m 824 ring (low (ring + 16)) (high (ring + 16)) 0 (6144 + cycle) (by decide)
+    finish (write m 831 (0x30000 + 4 * n) 1 (by decide)) 834
   else refuse m
 
 /-- The caller wants to wait for a report. -/
@@ -489,7 +490,7 @@ def reports (m : M) (n e start length : UInt64) : M :=
     let ring := base m + 4096 * n + 3072 + 64 * e
     let m := lend m key length
     let m := care m 800 6 share 256 (by decide)
-    let m := store m 803 (ring + 16) (low ring) (high ring) 0 (6146 + cycle) (by decide)
+    let m := store m 803 (ring + 16) (low ring) (high ring) 0 (6146 + other cycle) (by decide)
     let m := store m 810 ring (low start) (high start) length (1060 + cycle) (by decide)
     finish (write m 817 (0x30000 + 4 * n) door (by decide)) 820
   else refuse m
@@ -528,7 +529,7 @@ def transferred (m : M) (n e entry code left : UInt64) : M :=
       else finish (mode (if e = 0 then work m 0 else m) key (if good then 1 else 4)) 803
     else
       let m := if e = 0 then work m 0 else m
-      if length = 0 ∧ entry = 1 then
+      if length = 0 ∧ entry = 2 then
         if code = 1 then quiet (mode (over m 6 ticket 0) key 1) else quiet (mode (over m 5 ticket 0) key 4)
       else quiet (mode (over m 3 ticket 0) key 5)
   else if was = 3 ∧ entry = 2 then

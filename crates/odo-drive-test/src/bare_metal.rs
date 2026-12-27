@@ -49,7 +49,12 @@ extern "C" fn run() -> ! {
     let mut line = [0; 256];
     // Without a command line, or on a board, everything else runs first.
     if outside::EMULATED {
-        match crate::sd_machine::run(outside::machine(&mut line), &mut out) {
+        let name = outside::machine(&mut line);
+        let known = match crate::usb_machine::run(name, &mut out) {
+            Ok(false) => crate::sd_machine::run(name, &mut out),
+            known => known,
+        };
+        match known {
             Ok(false) => {}
             result => finish(result.map(|_| ())),
         }

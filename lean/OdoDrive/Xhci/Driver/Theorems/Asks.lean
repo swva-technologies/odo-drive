@@ -247,8 +247,14 @@ theorem ring_place (slot lane : Nat) : c.ring slot lane = c.base + 16 * cellOf s
 
 theorem link_entry (z : c.Sizes) {slot lane j cycle : Nat} (hc : cycle ≤ 1) (data : Nat → Nat → Prop) :
     Entry (c.ring slot lane) j data (low (c.ring slot lane)) (high (c.ring slot lane)) 0 (last 6 2 cycle) :=
-  .inr (.inl ⟨kind_of (by decide) (by omega), wide_aligned 4 rfl (by decide)
-    (by have := z.aligned.2.2; unfold Config.ring; omega)⟩)
+  .inr (.inl ⟨kind_of (by decide) (by omega), .inl (wide_aligned 4 rfl (by decide)
+    (by have := z.aligned.2.2; unfold Config.ring; omega))⟩)
+
+/-- An entry that only leads on to the next. -/
+theorem skip_entry (z : c.Sizes) {slot lane j cycle : Nat} (hc : cycle ≤ 1) (data : Nat → Nat → Prop) :
+    Entry (c.ring slot lane) j data (low (c.ring slot lane + 16)) (high (c.ring slot lane + 16)) 0 (last 6 0 cycle) :=
+  .inr (.inl ⟨kind_of (by decide) (by omega), .inr (wide_aligned 4 rfl (by decide)
+    (by have := z.aligned.2.2; unfold Config.ring; omega))⟩)
 
 /-- An entry that names the buffer. -/
 theorem data_entry {slot lane j type flags cycle : Nat} {b : Span} (hj : j < 3)
@@ -274,9 +280,9 @@ theorem shares_apart {slot lane slot' lane' : Nat} (hl : lane < 3) (hl' : lane' 
   simp only at *
   split at hb <;> split at hb' <;> omega
 
-theorem setup_entry {ring setup flags cycle : Nat} (hc : cycle ≤ 1) (hf : flags % 65536 = 64) {data : Nat → Nat → Prop} :
-    Entry ring 0 data (low setup) (high setup) 8 (last 2 flags cycle) := by
-  refine .inr (.inr ⟨by decide, .inr (.inl ⟨kind_of (by decide) (by omega), ?_⟩)⟩)
+theorem setup_entry {ring j setup flags cycle : Nat} (hj : j < 3) (hc : cycle ≤ 1) (hf : flags % 65536 = 64) {data : Nat → Nat → Prop} :
+    Entry ring j data (low setup) (high setup) 8 (last 2 flags cycle) := by
+  refine .inr (.inr ⟨hj, .inr (.inl ⟨kind_of (by decide) (by omega), ?_⟩)⟩)
   unfold bit last; rw [Nat.testBit_eq_decide_div_mod_eq, decide_eq_true_eq]; omega
 
 theorem control_fine (z : c.Sizes) {slot cycle setup : Nat} (hs : 1 ≤ slot ∧ slot ≤ c.slots) (hc : cycle ≤ 1) {data : Option Span}
@@ -287,16 +293,17 @@ theorem control_fine (z : c.Sizes) {slot cycle setup : Nat} (hs : 1 ≤ slot ∧
   | none =>
     unfold control
     simp only [List.forall_mem_cons]
-    exact ⟨lane_cell z hs (by decide) (j := 2) (by decide) (link_entry z hc _) (by omega),
-      lane_cell z hs (by decide) (j := 1) (by decide) (.inr (.inr ⟨by decide, .inr (.inr (kind_of (by decide) (by omega)))⟩)) (by omega),
-      lane_cell z hs (by decide) (j := 0) (by decide) (setup_entry hc (by decide)) (by omega), nofun⟩
+    exact ⟨lane_cell z hs (by decide) (j := 3) (by decide) (link_entry z (by omega) _) (by omega),
+      lane_cell z hs (by decide) (j := 2) (by decide) (.inr (.inr ⟨by decide, .inr (.inr (kind_of (by decide) (by omega)))⟩)) (by omega),
+      lane_cell z hs (by decide) (j := 1) (by decide) (setup_entry (by decide) hc (by decide)) (by omega),
+      lane_cell z hs (by decide) (j := 0) (by decide) (skip_entry z hc _) (by omega), nofun⟩
   | some b =>
     unfold control
     simp only [List.forall_mem_cons]
-    exact ⟨lane_cell z hs (by decide) (j := 3) (by decide) (link_entry z hc _) (by omega),
+    exact ⟨lane_cell z hs (by decide) (j := 3) (by decide) (link_entry z (by omega) _) (by omega),
       lane_cell z hs (by decide) (j := 2) (by decide) (.inr (.inr ⟨by decide, .inr (.inr (kind_of (by decide) (by omega)))⟩)) (by omega),
       lane_cell z hs (by decide) (j := 1) (by decide) (data_entry (by decide) (.inr rfl) (by omega) (hd b rfl)) (by omega),
-      lane_cell z hs (by decide) (j := 0) (by decide) (setup_entry hc (by decide)) (by omega), nofun⟩
+      lane_cell z hs (by decide) (j := 0) (by decide) (setup_entry (by decide) hc (by decide)) (by omega), nofun⟩
 
 theorem interrupt_fine (z : c.Sizes) {slot lane cycle : Nat} (hs : 1 ≤ slot ∧ slot ≤ c.slots) (hl : lane < 3) (hc : cycle ≤ 1) {b : Span}
     (hd : b.start = (c.share slot lane).start ∧ 1 ≤ b.length ∧ b.length ≤ (c.share slot lane).length) :
@@ -304,7 +311,7 @@ theorem interrupt_fine (z : c.Sizes) {slot lane cycle : Nat} (hs : 1 ≤ slot �
   have hp := ring_place (c := c) slot lane
   unfold interrupt
   simp only [List.forall_mem_cons]
-  exact ⟨lane_cell z hs hl (j := 1) (by decide) (link_entry z hc _) (by omega),
+  exact ⟨lane_cell z hs hl (j := 1) (by decide) (link_entry z (by omega) _) (by omega),
     lane_cell z hs hl (j := 0) (by decide) (data_entry (by decide) (.inl rfl) (by omega) hd) (by omega), nofun⟩
 
 theorem Holds.first {i a b d e : Nat} (h : Holds c t i [a, b, d, e]) : Holds c t i [a, b, d] := by
@@ -530,7 +537,7 @@ theorem Good.submits (z : c.Sizes) (g : Good c s t time loans)
             (by rw [show c.base + 16 * (cellOf slot 0 + if 0 = 0 then 1 else 0) = c.ring slot 0 + 16 by
               rw [hp, ite_eq_left rfl]; omega]; rfl) ?_ (by simp) (by simp)
           simp only [List.forall_mem_cons]
-          exact ⟨lane_entry z hs (by decide) (by decide) (setup_entry cy (by decide)) (by omega), fine_bell, nofun⟩)
+          exact ⟨lane_entry z hs (by decide) (by decide) (setup_entry (by decide) cy (by decide)) (by omega), fine_bell, nofun⟩)
       exact ⟨⟨_, _, l1, fun _ => (show s.fresh (4 * slot + 0) + 1 ≤ 256 * (s.serial + 1) by unfold State.fresh; omega), l2⟩,
         fun _ => tr.keeps (keeps_actions fine)⟩
     · next b =>

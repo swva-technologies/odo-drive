@@ -26,6 +26,8 @@ mod sd_hostile;
 mod sd_machine;
 mod sd_measure;
 mod sd_written;
+#[cfg(target_os = "none")]
+mod usb_machine;
 mod vectors;
 mod written;
 

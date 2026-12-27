@@ -424,8 +424,8 @@ fn read(word: u64, typed: bool) -> Act {
         return Act::Moved(low.cast_signed(), high.cast_signed());
     }
     let button = match low {
-        0 => Button::Left,
-        1 => Button::Right,
+        1 => Button::Left,
+        2 => Button::Right,
         _ => Button::Middle,
     };
     match (high == 2, typed) {
