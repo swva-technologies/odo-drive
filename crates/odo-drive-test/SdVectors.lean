@@ -74,8 +74,10 @@ def given : Dice Sparse := do
       (50, ← oneOf [0, 0, 200, 100, 800]), (52, ← oneOf [2, 2, 7, 0, 0x8000077]), (53, ← oneOf [1, 1, 1, 0, 2]),
       (64, high + 0x10000), (65, ← oneOf [1536, 1536, 64, 256, 3072])]
   if bits ≠ 32 then m := m ++ [(48, 0x112900b2 + (1 + (← below 255)) * 2 ^ 8)]
+  -- In some, a multiple of 128 MiB lies in the first range, 0x1100 bytes after its start.
+  let line ← oneOf [0, 0, 0x8000000 - 0x101100]
   for i in List.range (min ranges 15) do
-    m := m ++ [(66 + 2 * i, high + 0x100000 * (i + 1)), (67 + 2 * i, ← oneOf [0x100000, 0x10000, 0x80])]
+    m := m ++ [(66 + 2 * i, high + line + 0x100000 * (i + 1)), (67 + 2 * i, ← oneOf [0x100000, 0x10000, 0x80])]
   for i in List.range (min writes 8) do
     m := m ++ [(96 + i, (← half) * 2 ^ 32 + (← half))]
   -- Something is wrong.

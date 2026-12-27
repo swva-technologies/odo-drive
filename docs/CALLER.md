@@ -34,6 +34,8 @@ theorems hold only if the duties are kept.
 4. `submit` hands over a request. `Heard::finished` says how it ended. Its buffers belong to the
    device until `Heard::returned`, which can be later after a failure.
 
+- **No buffer may lie across a multiple of 128 MiB,** by the addresses that the device uses. The driver refuses such a request.
+  Cut the buffer there in two: the controllers of Synopsys do not go across it with one entry of their table (decision D62).
 - **The interrupt can stay raised** after a call, while the card is at work. Leave it masked until the time that `wake`
   names, or until the next call, whichever the caller likes. Nothing is lost: the driver looks at the controller itself.
 - **A card that is pulled out** is noticed at the next request, which fails. A caller that hears of it earlier, from

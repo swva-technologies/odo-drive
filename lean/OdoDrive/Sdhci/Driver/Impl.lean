@@ -494,10 +494,10 @@ def tick (m : M) (p now : UInt64) : M :=
 /-! ## Requests -/
 
 /-- Whether a buffer has a length and a place that can be used. `line` is the size of a cache line that needs
-care, or 0. -/
+care, or 0. No buffer lies across a multiple of 128 MiB. -/
 @[inline] def plain (start length line : UInt64) : Bool :=
   1 ≤ length && length ≤ 65536 && start % 8 = 0 && length % 8 = 0 &&
-    (line = 0 || start % line = 0 && length % line = 0)
+    (line = 0 || start % line = 0 && length % line = 0) && start % 134217728 + length ≤ 134217728
 
 /-- What the loop over the new buffers and the ranges for buffers knows. -/
 abbrev Looking (n ranges : UInt64) : Known := fun _ i k _ =>

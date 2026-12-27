@@ -74,8 +74,9 @@ pub enum Job<'a> {
         /// How many, at most 65535.
         blocks: u64,
         /// Where from. Each has 8 to 65536 bytes, begins and ends at a multiple of 8 bytes and of the cache
-        /// line, if the caches need care, and lies in one range of the memory for buffers. They share
-        /// nothing, and have as many bytes together as the blocks.
+        /// line, if the caches need care, and lies in one range of the memory for buffers. None lies across a
+        /// multiple of 128 MiB, by the addresses that the device uses. They share nothing, and have as many
+        /// bytes together as the blocks.
         buffers: &'a [Buffer],
     },
     /// Wait until the card has stored everything that was written, and say whether all of it was.

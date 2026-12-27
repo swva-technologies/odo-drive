@@ -67,6 +67,7 @@ technical choice made while planning; the maintainer can change any of them. Num
 | D59 | A device that got no address keeps its slot closed until the slot is given back. The controller may still use what the command named | Default |
 | D60 | An event that says that the command ring stands still, when nobody asked for that, is a failure of the controller | Default |
 | D61 | After the driver stopped a command, it waits for Command Ring Stopped (code 24) before it says where the ring goes on. Command Aborted (code 25) only ends the command | Default |
+| D62 | The SD card driver refuses a buffer that lies across a multiple of 128 MiB, for every controller. The caller cuts it | Maintainer |
 
 ## D7: a core that lists actions
 
@@ -230,3 +231,15 @@ A controller that is told to stop a command says first that the command was abor
 still, with code 24. Until the second it takes no new address for the ring. The driver up to 0.1.10 had the two mixed up. It moved
 the ring too early, and took code 24 for the end of any command. The model and the test's stand-in had the same mistake, so
 neither showed it. A review found it. The codes are those of Linux and QEMU, which agree.
+
+## D62: the multiple of 128 MiB
+
+The standard lets one entry of the table name any 64 KiB. Linux cuts an entry at each multiple of 128 MiB for the controllers of
+Synopsys (`sdhci-of-dwcmshc.c`, also for those of Nuvoton and Microchip), because they do not go across it. It does not say what such a
+controller does instead. The model had left this out, so the main theorem promised more there than is known. Now the
+model lets a controller touch anything after such an entry, and the driver never writes one.
+
+The rule holds for every controller and not by a field of the configuration, because nothing in the registers tells which ones need it.
+Among them are the two controllers in the Raspberry Pi 5's RP1 that do not serve its card slot, and those of several Rockchip
+chips. No such rule was found for the Raspberry Pi 5's card slot. The driver refuses and does not cut by itself: a request that
+is cut could need more entries than there are.

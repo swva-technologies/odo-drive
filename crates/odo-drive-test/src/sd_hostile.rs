@@ -116,6 +116,8 @@ impl Controller {
         let mut dice = Dice(seed);
         let long = dice.rarely(2);
         let base = if long { 0x10_0000_0000 } else { 0 };
+        // In some lives the first range for buffers has such a line in it, 0x1100 bytes after its start.
+        let base = base + dice.one_of([0, 0, STRETCH - 0x10_1100]);
         Self {
             manner: Manner::Good,
             until: dice.one_of([10, 100, 300, 1000, 100_000]),
@@ -231,6 +233,9 @@ impl Controller {
             });
             // Valid, and one that moves data.
             if word & 1 == 0 || word >> 4 & 3 != 2 {
+                return None;
+            }
+            if across(address, length) {
                 return None;
             }
             let lent = self.asked.as_ref()?.buffers();
@@ -561,6 +566,14 @@ struct Open {
     finished: bool,
 }
 
+/// Controllers by Synopsys take no entry that lies across a multiple of this.
+const STRETCH: u64 = 128 << 20;
+
+/// Whether these bytes lie across such a multiple.
+fn across(address: u64, length: u64) -> bool {
+    address % STRETCH + length > STRETCH
+}
+
 /// Makes a request, mostly one that can be done. Says whether it has to be refused, wherever it is on the card.
 fn request(dice: &mut Dice, ranges: [Buffer; 2], line: u64) -> (Asked, bool) {
     let blocks = dice.one_of([1, 1, 8, 8, 64, 100, 128]);
@@ -634,6 +647,7 @@ fn request(dice: &mut Dice, ranges: [Buffer; 2], line: u64) -> (Asked, bool) {
         }
         _ => false,
     };
+    let bad = bad || asked.buffers().iter().any(|b| across(b.address, b.length));
     (asked, bad)
 }
 
