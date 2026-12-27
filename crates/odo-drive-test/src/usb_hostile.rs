@@ -1,0 +1,1236 @@
+// SPDX-License-Identifier: MIT
+//! The whole USB driver against controllers and devices that lie, stall and go away.
+//!
+//! [`Controller`] stands in for registers and shared memory. It goes from the registers to the rings, from there to
+//! contexts and buffers by itself, as `OdoDrive/Hardware/Xhci.lean` says, and compares every address with the memory
+//! that the driver was given. Behind it are the devices of [`World`], and a user.
+//!
+//! In half of the lives the controller does what the standard says. Then a good device has to be heard as it is,
+//! whatever the others do. In the other lives the controller says things that are not so. Then only what the driver
+//! tells it and what the caller hears are held to the rules.
+
+use core::cell::RefCell;
+
+use odo_drive_core::{Buffer, Fault, Lines, Machine};
+use odo_drive_usb::{
+    data_length, rings_length, Act, Button, Driver, Event, Limits, Memory, Refusal, Refused,
+};
+
+use crate::dice::Dice;
+use crate::usb_world::{World, FIRST_KEYS};
+use crate::vectors::{ensure, Failure};
+
+/// The most devices that the driver may have here.
+const MOST: usize = 12;
+/// How many scratchpad pages the controller wants at most.
+const PADS: usize = 2;
+const PAGE: usize = 4096;
+const RINGS: usize = rings_length(MOST, PADS, PAGE);
+const DATA: usize = data_length(MOST);
+/// Ports of the controller that are used.
+const PORTS: usize = 3;
+
+const COMMAND: u32 = 0x1_0000;
+const STATUS: u32 = 0x1_0004;
+const COMMANDS: u32 = 0x1_0018;
+const ARRAY: u32 = 0x1_0030;
+const CONFIGURE: u32 = 0x1_0038;
+const PORT: u32 = 0x1_0400;
+const MANAGEMENT: u32 = 0x2_0020;
+const SEGMENTS: u32 = 0x2_0028;
+const TABLE: u32 = 0x2_0030;
+const DEQUEUE: u32 = 0x2_0038;
+const DOORBELL: u32 = 0x3_0000;
+
+/// How many events the driver's ring has.
+const EVENTS: u64 = 32;
+
+/// A transfer that the driver asked for.
+#[derive(Clone, Copy)]
+struct Transfer {
+    setup: u64,
+    /// Where its data go, how many bytes there may be, and the entry that says so.
+    data: Option<(u64, u32, u64)>,
+    /// Its last entry.
+    end: u64,
+    /// All of its entries.
+    entries: Buffer,
+    /// The data were sent.
+    sent: bool,
+}
+
+/// An endpoint, as the controller knows it.
+#[derive(Clone, Copy, Default)]
+struct Lane {
+    /// Its number for the doorbell, or 0.
+    number: u32,
+    next: u64,
+    cycle: u32,
+    transfer: Option<Transfer>,
+}
+
+/// A slot of the controller.
+#[derive(Clone, Copy, Default)]
+struct Slot {
+    on: bool,
+    /// Which device it is for: its place, and its number.
+    node: Option<(usize, u64)>,
+    lanes: [Lane; 3],
+}
+
+/// What the driver did with the part of a buffer that belongs to an endpoint.
+#[derive(Clone, Copy, Default)]
+struct Share {
+    /// The controller may write it.
+    lent: bool,
+    /// The entry of a ring that names it.
+    entry: u64,
+    cleaned: bool,
+    refreshed: bool,
+    /// Its words that were read since.
+    taken: u128,
+}
+
+/// The stand-in.
+pub(crate) struct Controller {
+    dice: Dice,
+    pub(crate) world: World,
+    /// It says things that are not so.
+    lying: bool,
+    /// It is not there for so many reads.
+    gone: u32,
+    base: u64,
+    line: u64,
+    context: u64,
+    pads: usize,
+    rings: [u32; RINGS / 4],
+    data: [u32; DATA / 4],
+    running: bool,
+    commands: [u32; 2],
+    array: [u32; 2],
+    slots_used: u32,
+    segments: u32,
+    table: [u32; 2],
+    dequeue: [u32; 2],
+    ports: [u32; PORTS],
+    /// Ports with news that no event has told yet.
+    news: u32,
+    /// The next command: its address and cycle bit, and whether there is one to look at.
+    command: (u64, u32, bool),
+    slots: [Slot; MOST + 1],
+    shares: [Share; 4 * (MOST + 1)],
+    /// The next event and its cycle bit.
+    event: (u64, u32),
+    /// The words of an event that the driver is reading, the last one first.
+    reading: [u32; 4],
+    /// The cycle bit of an event that is new to the driver, and how many of them it has read.
+    lap: (u32, u64),
+    pub(crate) interrupt: bool,
+    steps: usize,
+    seen: Counts,
+    wrong: Option<&'static str>,
+}
+
+/// What happened.
+#[derive(Default, Clone, Copy)]
+struct Counts {
+    commands: usize,
+    transfers: usize,
+    lies: usize,
+    aborted: usize,
+}
+
+const fn wide(words: [u32; 2]) -> u64 {
+    words[0] as u64 | (words[1] as u64) << 32
+}
+
+impl Controller {
+    pub(crate) fn new(seed: u64, each: usize) -> Self {
+        let mut dice = Dice(seed);
+        let base = dice.one_of([0, 0x10_0000_0000]);
+        Self {
+            world: World::new(each),
+            lying: seed % 2 == 1,
+            gone: 0,
+            base,
+            line: dice.one_of([0, 64]),
+            context: dice.one_of([32, 64]),
+            pads: dice.below(PADS as u64 + 1) as usize,
+            rings: [0xdead_beef; RINGS / 4],
+            data: [0; DATA / 4],
+            running: false,
+            commands: [0; 2],
+            array: [0; 2],
+            slots_used: 0,
+            segments: 0,
+            table: [0; 2],
+            dequeue: [0; 2],
+            ports: [0x2a0; PORTS],
+            news: 0,
+            command: (0, 0, false),
+            slots: [Slot::default(); MOST + 1],
+            shares: [Share::default(); 4 * (MOST + 1)],
+            event: (0, 0),
+            reading: [0; 4],
+            lap: (1, 0),
+            interrupt: false,
+            steps: 0,
+            seen: Counts::default(),
+            wrong: None,
+            dice,
+        }
+    }
+
+    fn blame(&mut self, holds: bool, what: &'static str) {
+        if !holds && self.wrong.is_none() {
+            self.wrong = Some(what);
+        }
+    }
+
+    fn memory(&self) -> Buffer {
+        Buffer {
+            address: self.base + 0x1_0000,
+            length: RINGS as u64,
+        }
+    }
+
+    fn buffer(&self) -> Buffer {
+        Buffer {
+            address: self.base + 0x8_0000,
+            length: DATA as u64,
+        }
+    }
+
+    /// The word at an address that the controller was led to.
+    fn word(&mut self, address: u64) -> u32 {
+        let place = address.checked_sub(self.memory().address);
+        let word = place.and_then(|p| self.rings.get(usize::try_from(p / 4).ok()?).copied());
+        self.blame(
+            word.is_some() && address.is_multiple_of(4),
+            "the controller was led to other memory",
+        );
+        word.unwrap_or(0)
+    }
+
+    fn pair(&mut self, address: u64) -> u64 {
+        wide([self.word(address), self.word(address.wrapping_add(4))])
+    }
+
+    /// The controller writes its own words into a part of the memory for rings, which has to be there.
+    fn scribble(&mut self, from: u64, length: u64) {
+        let memory = self.memory();
+        let inside = memory.address <= from && from + length <= memory.address + memory.length;
+        self.blame(inside, "the controller was led to other memory");
+        if inside {
+            let from = ((from - memory.address) / 4) as usize;
+            for word in &mut self.rings[from..from + length as usize / 4] {
+                *word = self.dice.next() as u32;
+            }
+        }
+    }
+
+    /// The memory of a slot's context.
+    fn device(&mut self, slot: usize) -> u64 {
+        self.pair(wide(self.array) + 8 * slot as u64)
+    }
+
+    /// The controller begins to run, and looks at what it was given.
+    fn begin(&mut self) {
+        self.running = true;
+        self.slots = [Slot::default(); MOST + 1];
+        self.command = (wide(self.commands) & !0x3f, self.commands[0] & 1, false);
+        self.blame(self.segments == 1, "another number of segments");
+        let start = self.pair(wide(self.table));
+        let length = self.word(wide(self.table) + 8);
+        let same = u64::from(length) == EVENTS && wide(self.dequeue) & !0xf == start;
+        self.blame(same, "another ring of events");
+        self.word(start);
+        self.word(start + 16 * EVENTS - 4);
+        (self.event, self.lap) = ((start, 1), (1, 0));
+        if self.pads != 0 {
+            let list = self.pair(wide(self.array));
+            for pad in 0..self.pads as u64 {
+                let page = self.pair(list + 8 * pad);
+                self.blame(page.is_multiple_of(PAGE as u64), "a page begins nowhere");
+                self.scribble(page, PAGE as u64);
+            }
+        }
+        // What is there is told anew.
+        for port in 0..PORTS {
+            self.plugged(port);
+        }
+    }
+
+    /// Everything ends at once.
+    fn stop(&mut self) {
+        self.running = false;
+        self.slots = [Slot::default(); MOST + 1];
+        self.shares.iter_mut().for_each(|s| s.lent = false);
+    }
+
+    /// A device appeared at a port, or went away.
+    fn plugged(&mut self, port: usize) {
+        let there = u32::from(self.world.there(port));
+        self.ports[port] = self.ports[port] & 0xfe_0200 | 0x2_00a0 | there;
+        self.news |= 1 << port;
+    }
+
+    /// Writes an event, if there is room.
+    fn tell(&mut self, words: [u32; 3]) -> bool {
+        let start = wide(self.dequeue) & !0x1ff;
+        let start = if self.running {
+            self.pair(wide(self.table))
+        } else {
+            start
+        };
+        let turn = (self.event.0 - start) / 16;
+        let next = start + 16 * ((turn + 1) % EVENTS);
+        if !self.running || next == wide(self.dequeue) & !0xf {
+            return false;
+        }
+        let place = ((self.event.0 - self.memory().address) / 4) as usize;
+        let last = words[2] | self.event.1;
+        self.rings[place..place + 4].copy_from_slice(&[words[0], words[1], 0, last]);
+        self.event = (next, self.event.1 ^ u32::from(turn + 1 == EVENTS));
+        self.interrupt = true;
+        true
+    }
+
+    /// The same with the third word, which has a code.
+    fn say(&mut self, entry: u64, code: u32, left: u32, last: u32) -> bool {
+        let at = self.event.0;
+        if !self.tell([entry as u32, (entry >> 32) as u32, last]) {
+            return false;
+        }
+        let place = ((at - self.memory().address) / 4) as usize;
+        self.rings[place + 2] = code << 24 | left;
+        true
+    }
+
+    /// The driver has read a whole event. What that says is over is over: assumption A3 of
+    /// `docs/THREAT_MODEL.md`.
+    fn over(&mut self, words: [u32; 4]) {
+        let [low, high, state, last] = words;
+        // One from the time before says nothing.
+        if last & 1 != self.lap.0 {
+            return;
+        }
+        self.lap.1 += 1;
+        self.lap.0 ^= u32::from(self.lap.1.is_multiple_of(EVENTS));
+        let entry = wide([low, high]) & !0xf;
+        let code = state >> 24;
+        match last >> 10 & 0x3f {
+            32 if last & 4 == 0 && !matches!(code, 14 | 15 | 26..=28) => {
+                let named = self.shares.iter_mut().filter(|s| s.entry == entry);
+                named.for_each(|s| s.lent = false);
+            }
+            33 if code == 1 => {
+                let inside = entry.wrapping_sub(self.memory().address) < RINGS as u64;
+                let command = if inside { self.word(entry + 12) } else { 0 };
+                if command >> 10 & 0x3f == 10 {
+                    self.close((command >> 24) as usize);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A slot was given back.
+    fn close(&mut self, slot: usize) {
+        if let Some(it) = self.slots.get_mut(slot) {
+            *it = Slot::default();
+            self.shares[4 * slot..4 * slot + 4]
+                .iter_mut()
+                .for_each(|s| s.lent = false);
+        }
+    }
+
+    /// Which endpoint's part of the buffers an address is in: four times the slot, plus its place there.
+    fn key(&self, address: u64) -> Option<usize> {
+        let place = address.checked_sub(self.buffer().address)?;
+        let part = match place % 1024 {
+            0..512 => 0,
+            512..768 => 1,
+            _ => 2,
+        };
+        let key = usize::try_from(place / 1024 * 4 + part).ok()?;
+        (key < self.shares.len()).then_some(key)
+    }
+
+    /// The controller goes on with everything that it can go on with. So it does more than one thing at once, and
+    /// between any two reads of the driver.
+    pub(crate) fn go_on(&mut self) {
+        if !self.running {
+            return;
+        }
+        if self.lying && self.dice.rarely(60) {
+            self.lie();
+        }
+        if self.news != 0 {
+            let port = self.news.trailing_zeros();
+            if self.tell([(port + 1) << 24, 0, 34 << 10]) {
+                self.news &= self.news - 1;
+            }
+        }
+        if self.command.2 && !self.dice.rarely(3) {
+            self.commanded();
+        }
+        for slot in 1..=MOST {
+            for lane in 0..3 {
+                if self.slots[slot].lanes[lane].transfer.is_some() && self.dice.rarely(2) {
+                    self.transferred(slot, lane);
+                }
+            }
+        }
+    }
+
+    /// The controller tells something that is not so.
+    fn lie(&mut self) {
+        self.seen.lies += 1;
+        let slot = 1 + self.dice.below(MOST as u64) as usize;
+        let lane = self.dice.below(3) as usize;
+        let code = self.dice.one_of([0, 1, 1, 1, 6, 13, 25, 26]) as u32;
+        let left = self.dice.one_of([0, 0, 1, 0xff_ffff]) as u32;
+        match self.dice.below(8) {
+            0..4 => {
+                let transfer = self.slots[slot].lanes[lane].transfer;
+                let entry = match transfer {
+                    Some(it) if self.dice.rarely(2) => it.data.map_or(it.end, |d| d.2),
+                    Some(it) => it.end,
+                    // The entry of an earlier one.
+                    None => self.slots[slot].lanes[lane].next.wrapping_sub(16),
+                };
+                self.say(entry, code, left, 32 << 10);
+            }
+            4 => {
+                let entry = wide(self.commands) & !0x3f;
+                self.say(entry, code, left, 33 << 10 | (slot as u32) << 24);
+            }
+            5 => {
+                let words = [0; 3].map(|_: u32| self.dice.next() as u32 & !1);
+                self.tell(words);
+            }
+            6 => {
+                let port = self.dice.below(PORTS as u64) as usize;
+                self.ports[port] = self.dice.next() as u32;
+                self.news |= 1 << port;
+            }
+            _ => self.gone = self.dice.one_of([1, 2, 10, 50]) as u32,
+        }
+    }
+
+    /// The next command, if there is one.
+    fn commanded(&mut self) {
+        let (at, cycle, _) = self.command;
+        let last = self.word(at + 12);
+        if last & 1 != cycle {
+            self.command.2 = false;
+            return;
+        }
+        let input = self.pair(at) & !0xf;
+        let slot = (last >> 24) as usize;
+        let known = (1..=MOST).contains(&slot) && self.slots[slot].on;
+        let mut answer = (1, slot);
+        match last >> 10 & 0x3f {
+            // A link.
+            6 => {
+                self.command = (input, cycle ^ (last >> 1 & 1), true);
+                return;
+            }
+            9 => match (1..=self.slots_used.min(MOST as u32) as usize).find(|&s| !self.slots[s].on)
+            {
+                Some(slot) => {
+                    self.slots[slot].on = true;
+                    answer.1 = slot;
+                }
+                None => answer.0 = 9,
+            },
+            10 if known => {}
+            11 if known => match self.addressed(slot, input) {
+                Some(code) => answer.0 = code,
+                // The device does not answer, and the command stays open.
+                None => return,
+            },
+            12 | 13 if known => self.configured(slot, input, last >> 10 & 0x3f == 12),
+            // It names a slot that is not in use.
+            10..=13 => answer.0 = 11,
+            _ => self.blame(false, "an unknown command"),
+        }
+        if self.lying && self.dice.rarely(30) {
+            answer.1 = self.dice.below(40) as usize;
+        }
+        if self.say(at, answer.0, 0, 33 << 10 | (answer.1 as u32) << 24) {
+            self.seen.commands += 1;
+            self.command.0 = at + 16;
+            if last >> 10 & 0x3f == 10 {
+                // Whether the driver may take the buffers back rests on the event. That it stops is true.
+                self.slots[slot] = Slot::default();
+            }
+        } else if last >> 10 & 0x3f == 9 {
+            self.slots[answer.1.min(MOST)].on = false;
+        }
+    }
+
+    /// The ring that an endpoint's context names.
+    fn ring(&mut self, context: u64, number: u32) -> Lane {
+        let next = self.pair(context + 8);
+        self.word(next & !0xf);
+        Lane {
+            number,
+            next: next & !0xf,
+            cycle: next as u32 & 1,
+            transfer: None,
+        }
+    }
+
+    /// The device in a slot gets an address.
+    fn addressed(&mut self, slot: usize, input: u64) -> Option<u32> {
+        let size = self.context;
+        let flags = self.word(input + 4);
+        self.blame(flags & 3 == 3, "a context is missing");
+        let route = self.word(input + size) & 0xf_ffff;
+        let port = (self.word(input + size + 4) >> 16 & 0xff) as usize;
+        let lane = self.ring(input + 2 * size, 1);
+        let device = self.device(slot);
+        let port = port.wrapping_sub(1);
+        self.blame(port < PORTS, "a port that is not served");
+        self.scribble(device, 32 * size);
+        let Some(place) = self.world.find(port, route) else {
+            return Some(4);
+        };
+        let node = self.world.nodes[place]?;
+        if node.kind == crate::usb_world::Kind::Silent {
+            return None;
+        }
+        self.slots[slot].node = Some((place, node.serial));
+        self.slots[slot].lanes[0] = lane;
+        Some(1)
+    }
+
+    /// The controller learns more about a device.
+    fn configured(&mut self, slot: usize, input: u64, all: bool) {
+        let size = self.context;
+        let flags = self.word(input + 4);
+        for number in (2..32).filter(|n| all && flags >> n & 1 != 0) {
+            let lane = self.ring(input + (u64::from(number) + 1) * size, number);
+            // The driver has two of them at most, and uses the rings in order.
+            let part = (lane.next % 4096 - 3072) / 64;
+            match self.slots[slot].lanes.get_mut(part as usize) {
+                Some(into) if part != 0 => *into = lane,
+                _ => self.blame(false, "another ring"),
+            }
+        }
+        let device = self.device(slot);
+        self.scribble(device, 32 * size);
+    }
+
+    /// A doorbell rang: the entries of an endpoint are read.
+    fn rang(&mut self, slot: usize, number: u32) {
+        let lanes = self.slots[slot].lanes;
+        let Some(lane) = lanes.iter().position(|l| l.number == number && number != 0) else {
+            return;
+        };
+        let Lane {
+            mut next,
+            mut cycle,
+            transfer,
+            ..
+        } = lanes[lane];
+        if transfer.is_some() {
+            // Only a controller that lies has the driver think that it was over.
+            self.blame(self.lying, "a second transfer at the same endpoint");
+        }
+        let mut found = Transfer {
+            setup: 0,
+            data: None,
+            end: 0,
+            entries: Buffer {
+                address: next,
+                length: 0,
+            },
+            sent: false,
+        };
+        for _ in 0..8 {
+            let last = self.word(next + 12);
+            if last & 1 != cycle {
+                return;
+            }
+            let pointer = self.pair(next);
+            let size = self.word(next + 8);
+            let kind = last >> 10 & 0x3f;
+            match kind {
+                6 => {
+                    (next, cycle) = (pointer & !0xf, cycle ^ (last >> 1 & 1));
+                    if found.setup == 0 {
+                        found.entries.address = next;
+                    }
+                    continue;
+                }
+                2 => {
+                    self.blame(last & 0x40 != 0 && size == 8, "a setup without its bytes");
+                    found.setup = pointer;
+                }
+                1 | 3 => {
+                    self.blame(last & 0x40 == 0, "data inside of an entry");
+                    found.data = Some((pointer, size & 0x1_ffff, next));
+                    self.lent(pointer, u64::from(size & 0x1_ffff), next);
+                }
+                4 => {}
+                _ => self.blame(false, "an unknown entry"),
+            }
+            found.end = next;
+            next += 16;
+            if kind == 1 || kind == 4 {
+                found.entries.length = next.saturating_sub(found.entries.address);
+                self.seen.transfers += 1;
+                let into = &mut self.slots[slot].lanes[lane];
+                (into.next, into.cycle, into.transfer) = (next, cycle, Some(found));
+                return;
+            }
+        }
+        self.blame(false, "a transfer without an end");
+    }
+
+    /// The driver lends a buffer to the controller.
+    fn lent(&mut self, address: u64, length: u64, entry: u64) {
+        let memory = self.buffer();
+        let end = address.checked_add(length);
+        let inside = memory.address <= address
+            && end.is_some_and(|end| end <= memory.address + memory.length);
+        self.blame(
+            inside && length != 0,
+            "the controller was sent to other memory",
+        );
+        let Some(key) = self.key(address) else {
+            return;
+        };
+        self.blame(
+            self.key(address + length - 1) == Some(key),
+            "a buffer reaches into another",
+        );
+        let share = self.shares[key];
+        self.blame(!share.lent, "a buffer was lent twice");
+        self.blame(share.cleaned || self.line == 0, "a buffer was not cleaned");
+        self.shares[key] = Share {
+            lent: true,
+            entry,
+            ..Share::default()
+        };
+    }
+
+    /// A transfer goes on.
+    fn transferred(&mut self, slot: usize, lane: usize) {
+        let Slot { node, lanes, .. } = self.slots[slot];
+        let Some(mut transfer) = lanes[lane].transfer else {
+            return;
+        };
+        let node = node
+            .filter(|&(place, serial)| self.world.nodes[place].is_some_and(|n| n.serial == serial));
+        let last = 32 << 10 | (slot as u32) << 24 | lanes[lane].number << 16;
+        let mut bytes = [0; 512];
+        let answer = match node {
+            // It is not there any more.
+            None => Some(Err(4)),
+            Some(_) if transfer.sent => Some(Ok(0)),
+            Some((place, _)) if lane == 0 => self
+                .world
+                .control(place, transfer.setup, &mut bytes, &mut self.dice)
+                .map(|a| a.map_err(|()| 6)),
+            Some((place, _)) => self
+                .world
+                .news(place, lane, &mut bytes, &mut self.dice)
+                .map(|a| a.map_err(|()| 6)),
+        };
+        let told = match (answer, transfer.data) {
+            (None, _) => return,
+            (Some(Ok(count)), Some((address, length, entry))) if !transfer.sent => {
+                let count = count.min(length as usize);
+                self.fill(address, &bytes[..count]);
+                let left = length - count as u32;
+                transfer.sent = true;
+                let code = if left == 0 { 1 } else { 13 };
+                if self.say(entry, code, left, last) {
+                    // A control transfer has one more event.
+                    let more = (lane == 0).then_some(transfer);
+                    self.slots[slot].lanes[lane].transfer = more;
+                }
+                return;
+            }
+            (Some(Err(code)), Some((_, length, entry))) if !transfer.sent => {
+                self.say(entry, code, length, last)
+            }
+            (Some(Err(code)), _) => self.say(transfer.end, code, 0, last),
+            (Some(Ok(_)), _) => self.say(transfer.end, 1, 0, last),
+        };
+        if told {
+            self.slots[slot].lanes[lane].transfer = None;
+        }
+    }
+
+    /// The controller writes to a buffer.
+    fn fill(&mut self, address: u64, bytes: &[u8]) {
+        let from = (address - self.buffer().address) as usize;
+        for (i, &byte) in bytes.iter().enumerate() {
+            let place = from + i;
+            let shift = 8 * (place % 4);
+            if let Some(word) = self.data.get_mut(place / 4) {
+                *word = *word & !(0xff << shift) | u32::from(byte) << shift;
+            }
+        }
+    }
+
+    /// What a register holds.
+    fn held(&mut self, register: u32) -> u32 {
+        match register {
+            0x4 => (MOST as u32) | 1 << 8 | (PORTS as u32) << 24,
+            0x8 => (self.pads as u32) << 27,
+            0x10 => 1 | u32::from(self.context == 64) << 2,
+            COMMAND => u32::from(self.running),
+            STATUS => u32::from(!self.running) | u32::from(self.interrupt) << 3,
+            0x1_0008 => 1,
+            PORT..0x1_0800 => {
+                let port = (register - PORT) as usize / 16;
+                self.blame(port < PORTS, "a port that is not served");
+                self.ports.get(port).copied().unwrap_or(0)
+            }
+            _ => {
+                self.blame(false, "a register that is not there");
+                0
+            }
+        }
+    }
+}
+
+impl Machine for Controller {
+    fn rings(&self) -> Buffer {
+        self.memory()
+    }
+
+    fn buffers(&self, number: usize) -> Option<Buffer> {
+        (number == 0).then(|| self.buffer())
+    }
+
+    fn lines(&self) -> Lines {
+        Lines {
+            rings: self.line,
+            buffers: self.line,
+        }
+    }
+
+    fn write(&mut self, register: u32, value: u32) -> Result<(), Fault> {
+        self.steps += 1;
+        match register {
+            COMMAND if value & 2 != 0 => {
+                self.blame(!self.running, "a reset while it runs");
+                self.stop();
+                (self.segments, self.interrupt) = (0, false);
+            }
+            COMMAND if value & 1 == 0 => self.stop(),
+            COMMAND => {
+                if !self.running {
+                    self.begin();
+                }
+            }
+            STATUS => self.interrupt &= value & 8 == 0,
+            // The driver stops the command that is open.
+            COMMANDS if value & 4 != 0 => {
+                if self.running && self.command.2 {
+                    let at = self.command.0;
+                    self.say(at, 25, 0, 33 << 10);
+                    self.command.2 = false;
+                    self.seen.aborted += 1;
+                }
+            }
+            COMMANDS => self.commands[0] = value,
+            0x1_001c => {
+                self.commands[1] = value;
+                self.command = (wide(self.commands) & !0x3f, self.commands[0] & 1, false);
+            }
+            ARRAY => self.array[0] = value,
+            0x1_0034 => self.array[1] = value,
+            CONFIGURE => {
+                self.blame(value as usize <= MOST, "more slots than there are");
+                self.slots_used = value;
+            }
+            PORT..0x1_0800 => {
+                let port = (register - PORT) as usize / 16;
+                self.blame(port < PORTS, "a port that is not served");
+                if let Some(status) = self.ports.get_mut(port) {
+                    *status &= !(value & 0xfe_0000);
+                    if value & 0x10 != 0 && *status & 1 != 0 {
+                        // Its speed is 480 Mbit/s, and it can be used.
+                        *status |= 0x20_0c02;
+                        self.news |= 1 << port;
+                        if let Some(place) = self.world.find(port, 0) {
+                            self.world.reset(place);
+                        }
+                    }
+                }
+            }
+            MANAGEMENT => {}
+            SEGMENTS => self.segments = value,
+            TABLE => self.table[0] = value,
+            0x2_0034 => self.table[1] = value,
+            DEQUEUE => self.dequeue[0] = value,
+            0x2_003c => self.dequeue[1] = value,
+            DOORBELL => {
+                self.blame(self.running, "a doorbell of a controller that stands still");
+                self.command.2 = true;
+            }
+            0x3_0004.. => {
+                self.blame(self.running, "a doorbell of a controller that stands still");
+                let slot = (register - DOORBELL) as usize / 4;
+                self.blame(slot <= MOST, "a slot that is not there");
+                self.rang(slot.min(MOST), value);
+            }
+            _ => self.blame(false, "a register that is not there"),
+        }
+        Ok(())
+    }
+
+    fn read(&mut self, register: u32) -> Result<u32, Fault> {
+        self.steps += 1;
+        // What it says of itself is true here, and is read once before all.
+        let first = register < COMMAND || register == 0x1_0008;
+        if !first && self.dice.rarely(4) {
+            self.go_on();
+        }
+        let mut value = self.held(register);
+        if !first && self.gone != 0 {
+            self.gone -= 1;
+            value = u32::MAX;
+        } else if !first && self.lying && self.dice.rarely(500) {
+            value = self.dice.next() as u32;
+        }
+        // When it says that it stands still, and was told to, it is done with all: assumption A3.
+        if register == STATUS && value & 1 != 0 && !self.running {
+            self.stop();
+        }
+        Ok(value)
+    }
+
+    fn board(&mut self, _: u32, _: u32) -> Result<(), Fault> {
+        self.blame(false, "a register of a board that has none");
+        Ok(())
+    }
+
+    fn put(&mut self, address: u64, word: u32) -> Result<(), Fault> {
+        self.steps += 1;
+        let place = address.wrapping_sub(self.memory().address) / 4;
+        let into = self.rings.get_mut(place as usize);
+        let inside = into.is_some() && address.is_multiple_of(4);
+        if let Some(into) = into {
+            *into = word;
+        }
+        self.blame(inside, "a descriptor outside of its memory");
+        let at = |b: Buffer| b.address <= address && address < b.address + b.length;
+        // A transfer that the controller has said to be over can be there still, if it lied.
+        let mut lanes = self.slots.iter().flat_map(|slot| &slot.lanes);
+        let under = lanes.any(|lane| lane.transfer.is_some_and(|t| at(t.entries)));
+        self.blame(
+            !under || self.lying,
+            "an entry changed under the controller",
+        );
+        Ok(())
+    }
+
+    fn get(&mut self, address: u64) -> Result<u32, Fault> {
+        self.steps += 1;
+        if self.dice.rarely(10) {
+            self.go_on();
+        }
+        let place = address.wrapping_sub(self.memory().address) / 4;
+        let word = self.rings.get(place as usize).copied();
+        self.blame(word.is_some(), "a descriptor outside of its memory");
+        let mut word = word.unwrap_or(0);
+        if self.gone != 0 {
+            self.gone -= 1;
+            word = u32::MAX;
+        }
+        let i = (address / 4 % 4) as usize;
+        self.reading[i] = word;
+        // The last word of an event is read first, and the one with the code after the others.
+        if i == 2 {
+            self.over(self.reading);
+        }
+        Ok(word)
+    }
+
+    fn writes_first(&mut self) {}
+    fn reads_first(&mut self) {}
+
+    fn clean_descriptor(&mut self, _: Buffer) -> Result<(), Fault> {
+        Ok(())
+    }
+
+    fn refresh_descriptor(&mut self, _: Buffer) -> Result<(), Fault> {
+        Ok(())
+    }
+
+    fn clean(&mut self, buffer: Buffer) -> Result<(), Fault> {
+        self.steps += 1;
+        match self.key(buffer.address) {
+            Some(key) => {
+                self.blame(
+                    !self.shares[key].lent,
+                    "a buffer was cleaned while it was lent",
+                );
+                self.shares[key].cleaned = true;
+            }
+            None => self.blame(false, "another buffer was cleaned"),
+        }
+        Ok(())
+    }
+
+    fn refresh(&mut self, buffer: Buffer) -> Result<(), Fault> {
+        self.steps += 1;
+        match self.key(buffer.address) {
+            Some(key) => {
+                self.blame(!self.shares[key].lent, "a buffer was refreshed too early");
+                self.shares[key].refreshed = true;
+            }
+            None => self.blame(false, "another buffer was refreshed"),
+        }
+        Ok(())
+    }
+
+    fn take(&mut self, address: u64) -> Result<u32, Fault> {
+        self.steps += 1;
+        let place = address.wrapping_sub(self.buffer().address) / 4;
+        let (Some(key), Some(&word)) = (self.key(address), self.data.get(place as usize)) else {
+            self.blame(false, "a word outside of the buffers");
+            return Ok(0);
+        };
+        let share = &mut self.shares[key];
+        let bit = 1 << (place % 128);
+        let (lent, refreshed, twice) = (share.lent, share.refreshed, share.taken & bit != 0);
+        share.taken |= bit;
+        self.blame(!lent, "a buffer was read while the device may write it");
+        self.blame(
+            refreshed || self.line == 0,
+            "a buffer was read from the cache",
+        );
+        self.blame(!twice, "a word was read twice");
+        Ok(word)
+    }
+}
+
+/// The driver's end of the controller. The user's is the same, where devices are plugged in.
+pub(crate) struct Watched<'a>(pub(crate) &'a RefCell<Controller>);
+
+impl Machine for Watched<'_> {
+    fn rings(&self) -> Buffer {
+        self.0.borrow().rings()
+    }
+    fn buffers(&self, number: usize) -> Option<Buffer> {
+        self.0.borrow().buffers(number)
+    }
+    fn lines(&self) -> Lines {
+        self.0.borrow().lines()
+    }
+    fn write(&mut self, register: u32, value: u32) -> Result<(), Fault> {
+        self.0.borrow_mut().write(register, value)
+    }
+    fn read(&mut self, register: u32) -> Result<u32, Fault> {
+        self.0.borrow_mut().read(register)
+    }
+    fn board(&mut self, register: u32, value: u32) -> Result<(), Fault> {
+        self.0.borrow_mut().board(register, value)
+    }
+    fn put(&mut self, address: u64, word: u32) -> Result<(), Fault> {
+        self.0.borrow_mut().put(address, word)
+    }
+    fn get(&mut self, address: u64) -> Result<u32, Fault> {
+        self.0.borrow_mut().get(address)
+    }
+    fn writes_first(&mut self) {}
+    fn reads_first(&mut self) {}
+    fn clean_descriptor(&mut self, _: Buffer) -> Result<(), Fault> {
+        Ok(())
+    }
+    fn refresh_descriptor(&mut self, _: Buffer) -> Result<(), Fault> {
+        Ok(())
+    }
+    fn clean(&mut self, buffer: Buffer) -> Result<(), Fault> {
+        self.0.borrow_mut().clean(buffer)
+    }
+    fn refresh(&mut self, buffer: Buffer) -> Result<(), Fault> {
+        self.0.borrow_mut().refresh(buffer)
+    }
+    fn take(&mut self, address: u64) -> Result<u32, Fault> {
+        self.0.borrow_mut().take(address)
+    }
+}
+
+/// What the caller heard of one device.
+#[derive(Clone, Copy, Default)]
+struct Heard {
+    device: u64,
+    /// The keys that are down.
+    keys: [u8; 14],
+    buttons: u8,
+}
+
+/// What the caller heard.
+struct Caller {
+    devices: [Heard; 2 * MOST],
+    acts: usize,
+    /// The device that is the first keyboard, which never goes away.
+    first: Option<u64>,
+    lied_to: bool,
+    wrong: Option<&'static str>,
+}
+
+impl Caller {
+    /// The place for a device: its own, or one of a device that holds nothing.
+    fn hear(&mut self, event: Event) {
+        self.acts += 1;
+        let same = self.devices.iter().position(|d| d.device == event.device);
+        let empty = |d: &Heard| d.keys == [0; 14] && d.buttons == 0;
+        let place = same.or_else(|| self.devices.iter().position(empty));
+        let Some(place) = place else {
+            self.wrong = Some("too many devices hold something");
+            return;
+        };
+        if same.is_none() {
+            self.devices[place] = Heard {
+                device: event.device,
+                ..Heard::default()
+            };
+        }
+        if matches!(event.act, Act::KeyDown(key) if FIRST_KEYS.contains(&key)) {
+            let first = *self.first.get_or_insert(event.device);
+            if first != event.device && !self.lied_to {
+                self.wrong = Some("a good device was started again");
+            }
+        }
+        let device = &mut self.devices[place];
+        let button = |button| match button {
+            Button::Left => 1,
+            Button::Right => 2,
+            Button::Middle => 4,
+        };
+        let right = match event.act {
+            Act::KeyDown(key) => {
+                let free = device.keys.iter().position(|&k| k == 0);
+                let new = key > 3 && !device.keys.contains(&key);
+                free.map(|free| device.keys[free] = key).is_some() && new
+            }
+            Act::KeyUp(key) => {
+                let down = device.keys.iter().position(|&k| k == key && key != 0);
+                down.map(|down| device.keys[down] = 0).is_some()
+            }
+            Act::ButtonDown(b) => {
+                let new = device.buttons & button(b) == 0;
+                device.buttons |= button(b);
+                new
+            }
+            Act::ButtonUp(b) => {
+                let down = device.buttons & button(b) != 0;
+                device.buttons &= !button(b);
+                down
+            }
+            Act::Moved(x, y) => (x, y) != (0, 0),
+        };
+        if !right {
+            self.wrong = Some("something went down twice, or up without being down");
+        }
+    }
+
+    /// Whether some device holds exactly these keys and buttons, and which.
+    fn holds(&self, keys: [u8; 8], buttons: u8) -> Option<u64> {
+        let special = (0..8).filter(|i| keys[0] >> i & 1 != 0).map(|i| 224 + i);
+        let all = || {
+            special
+                .clone()
+                .chain(keys[2..].iter().copied().filter(|&k| k != 0))
+        };
+        let found = self.devices.iter().find(|d| {
+            d.buttons == buttons
+                && all().all(|k| d.keys.contains(&k))
+                && d.keys.iter().filter(|&&k| k != 0).count() == all().count()
+        });
+        found.map(|d| d.device)
+    }
+}
+
+/// What was seen in all lives.
+#[derive(Default)]
+struct Seen {
+    counts: Counts,
+    acts: usize,
+    /// Good devices that were compared at the end.
+    good: usize,
+    most_steps: usize,
+}
+
+/// How many lives there are. The emulated processor is slower.
+const LIVES: u64 = if cfg!(target_os = "none") { 30 } else { 100 };
+/// The most accesses, copies and questions in one call of the driver, with room to spare.
+const MOST_STEPS: usize = 20_000;
+
+/// How long a device may take.
+pub(crate) const LIMITS: Limits = Limits {
+    answer: 1_000_000,
+    device: 5_000_000,
+};
+
+/// One life of a driver.
+fn life(seed: u64, memory: &mut Memory, seen: &mut Seen) -> Result<(), Failure> {
+    let at = seed as usize;
+    let mut dice = Dice(!seed);
+    let each = dice.one_of([1, 2, 4, 4]) as usize;
+    let controller = RefCell::new(Controller::new(seed, each));
+    let bits = if controller.borrow().base == 0 {
+        32
+    } else {
+        40
+    };
+    let ports = [1, 2, 3];
+    let driver = Driver::new(
+        memory,
+        Watched(&controller),
+        &ports,
+        each as u8,
+        bits,
+        LIMITS,
+    );
+    let mut driver = driver.map_err(|_| Failure("a controller was refused", at))?;
+    let lying = controller.borrow().lying;
+    let mut caller = Caller {
+        devices: [Heard::default(); 2 * MOST],
+        acts: 0,
+        first: None,
+        lied_to: lying,
+        wrong: None,
+    };
+    let mut now = 0;
+    // The user is busy, then waits, then takes everything out and waits again.
+    for (turns, act, end) in [(1500, true, 0), (4000, false, 1), (2500, false, 2)] {
+        if end == 2 {
+            let mut controller = controller.borrow_mut();
+            let empty = controller.world.clear();
+            for port in (0..PORTS).filter(|port| empty >> port & 1 != 0) {
+                controller.plugged(port);
+            }
+        }
+        for turn in 0..turns {
+            if act && dice.rarely(10) {
+                let mut controller = controller.borrow_mut();
+                if let Some(port) = controller.world.act(&mut dice, PORTS) {
+                    controller.plugged(port);
+                }
+            }
+            let mut machine = controller.borrow_mut();
+            let busy = machine.interrupt;
+            machine.go_on();
+            drop(machine);
+            let wake = driver.wake();
+            if wake.is_some_and(|wake| wake <= now) || busy {
+                let hear = |event: Event| caller.hear(event);
+                driver.poll(now, hear).map_err(|_| Failure("a fault", at))?;
+                let mut machine = controller.borrow_mut();
+                seen.most_steps = seen.most_steps.max(machine.steps);
+                machine.steps = 0;
+                if let Some(what) = machine.wrong.or(caller.wrong) {
+                    return Err(Failure(what, at));
+                }
+            } else if turn % 8 == 7 {
+                // Nothing has happened for a while, so the time comes that the driver named.
+                now = wake.unwrap_or(now + 1000).min(now + 200_000);
+            } else {
+                now = (now + dice.below(500)).min(wake.unwrap_or(u64::MAX));
+            }
+        }
+        if end != 0 && !lying {
+            compare(&controller.borrow().world, &caller, end == 2, seen)
+                .map_err(|what| Failure(what, at))?;
+        }
+    }
+    let counts = controller.borrow().seen;
+    seen.counts.commands += counts.commands;
+    seen.counts.transfers += counts.transfers;
+    seen.counts.lies += counts.lies;
+    seen.counts.aborted += counts.aborted;
+    seen.acts += caller.acts;
+    Ok(())
+}
+
+/// Every good device is heard as it is, whatever the others do, unless one that lies hangs from the same port of the
+/// controller. When everything but the first keyboard is gone, nothing else is held.
+fn compare(
+    world: &World,
+    caller: &Caller,
+    alone: bool,
+    seen: &mut Seen,
+) -> Result<(), &'static str> {
+    for node in world.nodes.iter().flatten() {
+        if (node.keys == [0; 8] && node.buttons == 0) || !world.good(node.root) {
+            continue;
+        }
+        caller
+            .holds(node.keys, node.buttons)
+            .ok_or("a good device is not heard as it is")?;
+        seen.good += 1;
+    }
+    let holding = caller
+        .devices
+        .iter()
+        .filter(|d| d.keys != [0; 14] || d.buttons != 0);
+    if alone && holding.count() > 1 {
+        return Err("a device is gone, and something is still down");
+    }
+    Ok(())
+}
+
+/// A controller that says other things of itself, or wishes that cannot be, are refused, with the reason.
+fn judges(memory: &mut Memory) -> Result<(), Failure> {
+    let mut controller = Controller::new(0, 1);
+    (controller.base, controller.pads, controller.line) = (0, 0, 0);
+    let controller = RefCell::new(controller);
+    let many = [1; 33];
+    let cases: [(&[u8], u8, u64, Option<Refusal>); 9] = [
+        (&[1, 2, 3], 4, 32, None),
+        (&[], 4, 32, Some(Refusal::Ports)),
+        (&[1, 4], 4, 32, Some(Refusal::Ports)),
+        (&[2, 1], 4, 32, Some(Refusal::Ports)),
+        (&many, 1, 32, Some(Refusal::Ports)),
+        (&[1], 0, 32, Some(Refusal::Devices)),
+        (&[1, 2], 7, 32, Some(Refusal::Devices)),
+        (&[1], 1, 31, Some(Refusal::Memory)),
+        (&[1], 1, 65, Some(Refusal::Memory)),
+    ];
+    for (i, (ports, each, bits, refusal)) in cases.into_iter().enumerate() {
+        let answer = Driver::new(memory, Watched(&controller), ports, each, bits, LIMITS);
+        let found = match answer {
+            Ok(_) => None,
+            Err(Refused::Judged(refusal)) => Some(refusal),
+            Err(Refused::Fault(_)) => return Err(Failure("a fault while judging", i)),
+        };
+        ensure(found == refusal, "another verdict", i)?;
+    }
+    Ok(())
+}
+
+/// Runs many lives.
+pub(crate) fn check() -> Result<(), Failure> {
+    let mut memory = Memory::EMPTY;
+    judges(&mut memory)?;
+    let mut seen = Seen::default();
+    for seed in 0..LIVES {
+        life(seed, &mut memory, &mut seen)?;
+    }
+    // A life in which nothing happens would show nothing.
+    let enough = [
+        (seen.counts.commands, 30),
+        (seen.counts.transfers, 50),
+        (seen.counts.lies, 5),
+        (seen.counts.aborted, 1),
+        (seen.acts, 20),
+        (seen.good, 1),
+    ];
+    for (i, (found, each)) in enough.into_iter().enumerate() {
+        ensure(found as u64 >= each * LIVES / 2, "too little happened", i)?;
+    }
+    ensure(seen.most_steps <= MOST_STEPS, "a call does too much", 0)
+}

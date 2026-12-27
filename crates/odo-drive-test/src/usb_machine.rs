@@ -171,8 +171,12 @@ fn script<M: Machine>(caller: &mut Caller<'_, M>, out: &mut impl Write) -> Resul
         Act::KeyUp(five),
     ];
     // Both go down in this order, and up in any.
-    let all = |act| heard.iter().any(|&e| e == Some(Event { device: first, act }));
-    ensure(together.into_iter().all(all), "shift and 5 were not heard", 0)?;
+    let all = |act| heard.contains(&Some(Event { device: first, act }));
+    ensure(
+        together.into_iter().all(all),
+        "shift and 5 were not heard",
+        0,
+    )?;
     ensure(
         heard[0].map(|e| e.act) == Some(together[0]),
         "5 came before shift",

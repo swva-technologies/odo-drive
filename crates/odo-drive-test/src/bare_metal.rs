@@ -72,7 +72,8 @@ extern "C" fn run() -> ! {
             return crate::sd_machine::run(outside::machine(&mut line), &mut out).map(|_| ());
         }
         measure(&mut out)?;
-        crate::sd_measure::measure(&mut out, retired)
+        crate::sd_measure::measure(&mut out, retired)?;
+        crate::usb_measure::measure(&mut out, retired)
     });
     finish(result)
 }

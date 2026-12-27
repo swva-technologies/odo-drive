@@ -415,10 +415,11 @@ def controller (m : M) (phase work : UInt64) : M :=
 
 /-! ## Rounds -/
 
-/-- On to the next place. -/
+/-- On to the next place. After the last one there is more to do if a device was marked. -/
 @[inline] def next (m : M) : M :=
   let left := word m 3 - 1
-  put (put (put m 2 ((word m 2 + 1) % 32)) 3 left) 30 (if left = 0 then 0 else 1)
+  let again := if left = 0 ∧ word m 1 = 0 then 0 else 1
+  put (put (put m 2 ((word m 2 + 1) % 32)) 3 left) 30 again
 
 /-- There is more to do at this place. -/
 @[inline] def stay (m : M) : M := put m 30 1

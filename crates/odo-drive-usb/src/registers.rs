@@ -73,12 +73,16 @@ impl Layout for Xhci {
             0 => matches!(register, STRUCTURAL1 | STRUCTURAL2 | CAPABILITIES1),
             // Command, status, page size, the command ring, the array of contexts, how many slots are used,
             // and the status of each port.
-            1 => matches!(inside, 0x00 | 0x04 | 0x08 | 0x18 | 0x1c | 0x30 | 0x34 | 0x38)
-                || (0x400..0x1400).contains(&inside) && inside % 16 == 0,
+            1 => {
+                matches!(
+                    inside,
+                    0x00 | 0x04 | 0x08 | 0x18 | 0x1c | 0x30 | 0x34 | 0x38
+                ) || (0x400..0x1400).contains(&inside) && inside.is_multiple_of(16)
+            }
             // The first interrupter: management, the table of its ring and the place in it.
             2 => matches!(inside, 0x20 | 0x28 | 0x30 | 0x34 | 0x38 | 0x3c),
             // One for each slot.
-            3 => inside < 0x400 && inside % 4 == 0,
+            3 => inside < 0x400 && inside.is_multiple_of(4),
             _ => false,
         }
         .then_some(())?;

@@ -545,10 +545,10 @@ def controller (s : Words) (phase work : UInt64) : Words :=
 
 /-! ## Rounds -/
 
-/-- On to the next place. -/
+/-- On to the next place. After the last one there is more to do if a device was marked. -/
 def next (s : Words) : Words :=
   let left := get s At.left - 1
-  put (put (put s At.cursor ((get s At.cursor + 1) % 32)) At.left left) At.again (if left = 0 then 0 else 1)
+  put (put (put s At.cursor ((get s At.cursor + 1) % 32)) At.left left) At.again (if left = 0 ∧ get s At.gone = 0 then 0 else 1)
 
 /-- There is more to do at this place. -/
 def stay (s : Words) : Words := put s At.again 1

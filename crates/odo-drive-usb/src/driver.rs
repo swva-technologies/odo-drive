@@ -233,8 +233,7 @@ impl<'a, M: Machine> Driver<'a, M> {
                 known[known::PER_PORT] = host[word::PER_PORT];
                 known[known::DATA] = host[word::DATA.start];
                 known[known::LIMIT] = limits.device;
-                known[known::PORT_NUMBERS][..MOST_PORTS]
-                    .copy_from_slice(&host[word::PORT_NUMBERS]);
+                known[known::PORT_NUMBERS][..MOST_PORTS].copy_from_slice(&host[word::PORT_NUMBERS]);
                 return Ok(Self {
                     memory,
                     machine,
