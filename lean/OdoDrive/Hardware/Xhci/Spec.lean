@@ -252,9 +252,9 @@ def about (words : List Nat) : Nat := OdoDrive.wide (words.getD 0 0) (words.getD
 /-- How the work ended that an event is about. 1 is success. -/
 def code (words : List Nat) : Nat := bits (words.getD 2 0) 24 8
 
-/-- The controller said that the command ring stands still (code 25), and no doorbell and no start let it go on since. -/
+/-- The controller said that the command ring stands still (code 24, Command Ring Stopped), and no doorbell and no start let it go on since. -/
 def Stopped (t : Trace) : Prop :=
-  ∃ later e before words, t = later ++ e :: before ∧ Tells e before words ∧ kind (words.getD 3 0) = 33 ∧ code words = 25 ∧
+  ∃ later e before words, t = later ++ e :: before ∧ Tells e before words ∧ kind (words.getD 3 0) = 33 ∧ code words = 24 ∧
     ∀ x ∈ later, ∀ v, x ≠ .write (doorbell 0) v ∧ x ≠ .write usbCommand v
 
 /-- This event, after this trace, shows that the controller has left this place.
@@ -270,8 +270,9 @@ def Leaves (e : Event) (t : Trace) (p : Place) : Prop :=
     ((kind (words.getD 3 0) = 32 ∧ ¬ bit (words.getD 3 0) 2 ∧ code words ∈ [1, 13] ∧
         ∃ slot cycle last, Ready t (about words) cycle last ∧ Reaches t p (.transfer slot (about words) cycle) ∧
           ¬ Beyond t (.transfer slot (about words) cycle) p) ∨
-      -- A command is over, in whatever way.
-      (kind (words.getD 3 0) = 33 ∧ code words ≠ 25 ∧ ∃ cycle last, Ready t (about words) cycle last ∧
+      -- A command is over, in whatever way. One that was stopped is over with code 25, Command Aborted. Code 24 ends none: it
+      -- names the entry at which the ring stands, and the controller goes on there if it is told to.
+      (kind (words.getD 3 0) = 33 ∧ code words ≠ 24 ∧ ∃ cycle last, Ready t (about words) cycle last ∧
         match p with
         | .command _ _ => ¬ Beyond t (.command (about words) cycle) p
         -- What it named is left too, if the ring has no other command after it. The rings and the context of a device are

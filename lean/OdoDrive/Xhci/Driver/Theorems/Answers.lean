@@ -126,7 +126,7 @@ def Plan.done (J : Plan) (gone : Prop) [Decidable gone] : Plan :=
 
 /-- **A command is over.** -/
 theorem Live.command_over (zs : c.Sizes) (h : Live c J t) {at_ : Nat} {words : List Nat} (k : Trace.Kept (Allows c) (.load at_ words 3 :: t))
-    (new : New t at_ words) (h1 : kind (words.getD 3 0) = 33) (h2 : code words ≠ 25) (he : about words = c.base + 2048) (full : J.stage = .full)
+    (new : New t at_ words) (h1 : kind (words.getD 3 0) = 33) (h2 : code words ≠ 24) (he : about words = c.base + 2048) (full : J.stage = .full)
     (gone : Prop) [Decidable gone] (hg : gone → code words = 1 ∧ J.kind = 10) (some_ : ∀ n l, n ≤ c.slots → l < 3 → J.ring n l ≠ .linked) :
     hardware.Careful (.load at_ words 3) t ∧ Live c (J.done gone) (.load at_ words 3 :: t) := by
   have rung := h.shows.command

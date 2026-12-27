@@ -69,7 +69,9 @@ Three gaps in the statements are closed, for all three drivers. Before, they wer
 | The address of a device's context could be zero, and the model then said nothing | `Xhci.hardware` follows a zero like any other address |
 | Registers that the model does not name were free to write | `Driver.Promise.writes_known`, with the list `Hardware.Known` of each controller |
 
-**The linked code of the USB driver changed in two places,** decisions D59 and D60. No call of its Rust interface changed. In both the driver
+**The linked code of the USB driver changed in three places,** decisions D59 to D61. No call of its Rust interface changed. The third is
+that it had two codes of events mixed up. After it stopped a command, it moved the ring of commands before the controller took
+that, and could hear nothing until it started the controller again. In the other two the driver
 could have written to memory of its own that the controller might still read. A controller that finds half of an address there could
 have gone outside of what it was given. The first cannot happen in the whole driver, the second needs a controller that sends
 an event nobody asked for, against the standard. Use 0.1.11 or later for USB.

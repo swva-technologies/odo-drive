@@ -268,12 +268,12 @@ theorem event_ends (h : Is w q m s 800 [] {}) (k : Known w) {entry d c : UInt64}
     · simp only [ite_eq_left w1]
       by_cases e0 : wide A B = (configOf w).base + 2048
       · rw [ite_eq_left e0, ite_eq_left e0]
-        by_cases c25 : bits d.toNat 24 8 = 25
+        by_cases c25 : bits d.toNat 24 8 = 24
         · simp only [ite_eq_left c25]; exact fail_ends h (by omega)
         · simp only [ite_eq_right c25]; exact completed_ends h k cd sd (by omega)
       · rw [ite_eq_right e0, ite_eq_right e0]; exact h.quiet rfl (by omega)
     · simp only [ite_eq_right w1]
-      by_cases w3 : s.work = 3 ∧ bits d.toNat 24 8 = 25
+      by_cases w3 : s.work = 3 ∧ bits d.toNat 24 8 = 24
       · simp only [ite_eq_left w3]; exact restarts_ends h k hm
       · simp only [ite_eq_right w3]; exact h.quiet rfl (by omega)
   simp only [ite_eq_right t33]

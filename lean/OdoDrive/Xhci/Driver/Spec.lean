@@ -527,10 +527,10 @@ def event (c : Config) (s : State) (a b d e : Nat) : Answer :=
     else quiet s
   else if type = 33 then
     if s.work = 1 then
-      -- Code 25 is no end of a command. It says that the ring stands still, and nobody asked for that.
-      if entry = c.base + 2048 then if code = 25 then fail s else completed c s code (bits e 24 8) else quiet s
-    else if s.work = 3 ∧ code = 25 then
-      -- The ring stands still, so the driver may say where it goes on. The device got no address.
+      -- Code 24 is no end of a command. It says that the ring stands still, and nobody asked for that.
+      if entry = c.base + 2048 then if code = 24 then fail s else completed c s code (bits e 24 8) else quiet s
+    else if s.work = 3 ∧ code = 24 then
+      -- Code 25 came before, if a command was stopped: the ring still runs then. Now it stands still, so the driver may say where it goes on. The device got no address.
       ({ s with work := 0, cycle := 1 }.set (4 * s.slot) { s.lanes (4 * s.slot) with mode := 4 },
         [.store (c.base + 2048) [0, 0, 0, 0] 3, .write commandLow (low (c.base + 2048) + 1),
           .write commandHigh (high (c.base + 2048))], [])

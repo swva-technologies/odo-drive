@@ -364,6 +364,20 @@ example : ¬ Xhci.hardware.Confined grant
     exact ⟨32, ⟨.inl rfl, by simp⟩, rfl⟩
   exact absurd (h _ ⟨_, .moves (.begins begins) moves, touches⟩) (by decide)
 
+/-- A ring of commands stands still after code 24, and not after code 25: that one only says that a command was stopped. -/
+example : Xhci.Stopped [.load 0 [0, 0, 24 * 2 ^ 24, 33 * 1024 + 1] 3, .store 0 [0, 0, 0, 0] 3] :=
+  ⟨[], _, _, _, rfl, ⟨0, rfl, _, [], [0, 0, 0, 0], [], rfl, by simp, ⟨3, .inr rfl⟩, by decide⟩, by decide, by decide, by simp⟩
+
+example : ¬ Xhci.Stopped [.load 0 [0, 0, 25 * 2 ^ 24, 33 * 1024 + 1] 3, .store 0 [0, 0, 0, 0] 3] := by
+  rintro ⟨later, e, before, words, h, ⟨a, rfl, -⟩, -, code, -⟩
+  match later, h with
+  | [], h =>
+    simp only [List.nil_append, List.cons.injEq, Event.load.injEq] at h
+    obtain ⟨⟨-, rfl, -⟩, -⟩ := h
+    exact absurd code (by decide)
+  | [_], h => simp at h
+  | _ :: _ :: _, h => simp at h
+
 /-! ## Ways to break a promise while reporting that all is well -/
 
 /-- A frame longer than its buffer. -/

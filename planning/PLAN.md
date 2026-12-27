@@ -307,11 +307,12 @@ Odo found three things that the shared statements left open. The SD card and Eth
 | 8.1 | What a controller may be using right now, and when it has left (`Hardware.At`, `Leaves`, `Uses`); which registers are known (`Known`); a context at zero | |
 | 8.2 | The promises `stores_free` and `writes_known` | 8.1 |
 | 8.3 | Proof for the SD card and for Ethernet. Neither driver changed | 8.2 |
-| 8.4 | Proof for USB, with two corrections of its driver (decisions D59 and D60) | 8.2 |
+| 8.4 | Proof for USB, with three corrections of its driver (decisions D59 to D61) | 8.2 |
 | 8.5 | Checks of the definitions, and a planted fault | 8.2 |
 
 **What this says.** No whole address that a driver wrote lay outside of its memory. The main theorem holds as before, and now also
-for a context at zero. The proof found two places in the USB driver that could write to memory of its own that the controller might still use.
+for a context at zero. The proof found two places in the USB driver that could write to memory of its own that the controller might still use. A
+review found that the driver, the model and the test had the codes 24 and 25 mixed up. A proof cannot show that: it says what follows from the model.
 
 ## Machines for the tests
 

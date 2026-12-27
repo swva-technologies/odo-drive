@@ -317,7 +317,7 @@ theorem shut_lanes (s : State) (key j : Nat) :
 
 theorem works_completed (z : c.Sizes) (g : Good c s t time loans) (hl : Live c J t) (f : Fits c J s) {at_ a b d e : Nat} (hw : s.work = 1)
     (new : New t at_ [a, b, d, e]) (k : Trace.Kept (Allows c) (.load at_ [a, b, d, e] 3 :: t))
-    (he : wide a b = c.base + 2048) (h1 : kind e = 33) (h2 : bits d 24 8 ≠ 25) (slot : Nat) :
+    (he : wide a b = c.base + 2048) (h1 : kind e = 33) (h2 : bits d 24 8 ≠ 24) (slot : Nat) :
     Works c (.load at_ [a, b, d, e] 3 :: t) (completed c s (bits d 24 8) slot) := by
   obtain ⟨k1, k2, k3, k4, k5, k6, k7⟩ := g.command.1 (.inl hw)
   have full : J.stage = .full := by rw [f.stage, ite_eq_left (.inl hw)]
@@ -442,7 +442,7 @@ theorem works_completed (z : c.Sizes) (g : Good c s t time loans) (hl : Live c J
 
 /-- **The command ring stands still,** and the driver takes the command out of it. -/
 theorem works_stopped (z : c.Sizes) (g : Good c s t time loans) (hl : Live c J t) (f : Fits c J s) {at_ : Nat} {words : List Nat} (hw : s.work = 3)
-    (new : New t at_ words) (k : Trace.Kept (Allows c) (.load at_ words 3 :: t)) (h1 : kind (words.getD 3 0) = 33) (h2 : code words = 25) :
+    (new : New t at_ words) (k : Trace.Kept (Allows c) (.load at_ words 3 :: t)) (h1 : kind (words.getD 3 0) = 33) (h2 : code words = 24) :
     Works c (.load at_ words 3 :: t) ({ s with work := 0, cycle := 1 }.set (4 * s.slot) { s.lanes (4 * s.slot) with mode := 4 },
       [.store (c.base + 2048) [0, 0, 0, 0] 3, .write commandLow (low (c.base + 2048) + 1), .write commandHigh (high (c.base + 2048))], []) := by
   obtain ⟨h11, s1, s2, m0⟩ := g.command.2.2 hw

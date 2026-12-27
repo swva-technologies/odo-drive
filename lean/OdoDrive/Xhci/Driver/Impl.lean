@@ -597,8 +597,8 @@ def event (m : M) (entry d e : UInt64) : M :=
   else if type = 33 then
     let w := m.get 28 (by decide)
     if w = 1 then
-      if entry = base m + 2048 then if code = 25 then fail m else completed m code (e / 16777216 % 256) else quiet m
-    else if w = 3 ∧ code = 25 then restarts m
+      if entry = base m + 2048 then if code = 24 then fail m else completed m code (e / 16777216 % 256) else quiet m
+    else if w = 3 ∧ code = 24 then restarts m
     else quiet m
   else if type = 34 then quiet (look m (m.get 15 (by decide)))
   else if type = 37 then fail m

@@ -66,6 +66,7 @@ technical choice made while planning; the maintainer can change any of them. Num
 | D58 | An xHCI takes a zero in its array of contexts for an address like any other. The context that a command gave to a device is a place of its own | Default |
 | D59 | A device that got no address keeps its slot closed until the slot is given back. The controller may still use what the command named | Default |
 | D60 | An event that says that the command ring stands still, when nobody asked for that, is a failure of the controller | Default |
+| D61 | After the driver stopped a command, it waits for Command Ring Stopped (code 24) before it says where the ring goes on. Command Aborted (code 25) only ends the command | Default |
 
 ## D7: a core that lists actions
 
@@ -222,3 +223,10 @@ asks for that: it gives the slot back. So the running driver did not do it, but 
 
 In the same way, the driver took an unasked "stopped" for the end of its command. It then went on to use the memory of a command
 that the controller could still carry out. A controller that read half of a new address there could have gone outside of its memory.
+
+## D61: two events for one stop
+
+A controller that is told to stop a command says first that the command was aborted, with code 25, and then that the ring stands
+still, with code 24. Until the second it takes no new address for the ring. The driver up to 0.1.10 had the two mixed up. It moved
+the ring too early, and took code 24 for the end of any command. The model and the test's stand-in had the same mistake, so
+neither showed it. A review found it. The codes are those of Linux and QEMU, which agree.
