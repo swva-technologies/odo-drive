@@ -2,7 +2,7 @@
 //! The whole USB driver against controllers and devices that lie, stall and go away.
 //!
 //! [`Controller`] stands in for registers and shared memory. It goes from the registers to the rings, from there to
-//! contexts and buffers by itself, as `OdoDrive/Hardware/Xhci.lean` says, and compares every address with the memory
+//! contexts and buffers by itself, as `OdoDrive/Hardware/Xhci/Spec.lean` says, and compares every address with the memory
 //! that the driver was given. Behind it are the devices of [`World`], and a user.
 //!
 //! In half of the lives the controller does what the standard says. Then a good device has to be heard as it is,

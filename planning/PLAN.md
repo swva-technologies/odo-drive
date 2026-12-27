@@ -1,11 +1,11 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Plan
 
-The order of work for version 0.1.5 and after. Steps run in order, and each starts when the one before is
+The order of work for version 0.1.6 and after. Steps run in order, and each starts when the one before is
 merged. The numbers are the order.
 
-**Status: step 4 is under review. The drivers for SD cards and for USB are proved, and each runs on two emulated
-machines. Neither has run on a real board. Step 5 is next, and before it the last Lean files move to one layout.**
+**Status: step 4 is merged. The drivers for SD cards and for USB are proved, and each runs on two emulated
+machines. Neither has run on a real board. Step 5 is next.**
 
 | Step | Result | Status |
 |---|---|---|
@@ -37,7 +37,7 @@ that are replayed on the host and under QEMU, with an instruction count.
 | Row | Work |
 |---|---|
 | 1.1 | What each controller follows in memory: `lean/OdoDrive/Hardware/` |
-| 1.2 | Every promise: `lean/OdoDrive/Promises.lean`, with checks of the definitions |
+| 1.2 | Every promise: `lean/OdoDrive/Promises/Spec.lean`, with checks of the definitions |
 | 1.3 | The audit of axioms, imports and layers, and the text checks, each with a planted fault |
 | 1.4 | The documents |
 
@@ -139,7 +139,7 @@ Decision D33 says what the layout is. Names, statements and proofs stay as they 
 |---|---|---|
 | L.1 | The shared units: `Memory`, `Words`, `Actions`, `Confined` and the test core. The gates, with a list of the modules that have not moved | merged |
 | L.2 | The SD card: `Sdhci/Driver` and `Sdhci/Judge`. The build learns to link a core from two modules | merged |
-| L.3 | `Hardware` and `Promises`, after step 4 is merged, which changes both. The list is then empty and goes. `CLAUDE.md` states the rule, and a document describes it | |
+| L.3 | `Hardware` and `Promises`, after step 4 is merged, which changes both. The list is then empty and goes. `CLAUDE.md` states the rule, and `docs/LEAN_LAYOUT.md` describes it | under review |
 
 ## Step 4: USB
 

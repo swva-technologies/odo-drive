@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
-import OdoDrive.Promises
+import OdoDrive.Promises.Spec
 
 /-!
 # Requests, tickets and lent buffers, for every driver

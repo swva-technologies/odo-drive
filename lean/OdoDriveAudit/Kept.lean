@@ -4,7 +4,7 @@ import OdoDrive
 /-!
 # The promises that are kept
 
-One theorem for each core and each driver whose list of promises in `OdoDrive.Promises` is proved. A list
+One theorem for each core and each driver whose list of promises in `OdoDrive.Promises.Spec` is proved. A list
 appears here whole or not at all. The audit in `OdoDriveAudit.Audit` reads these theorems, refuses one that
 rests on an assumption, and holds every core that is linked to one of them.
 -/

@@ -3,7 +3,7 @@
 //!
 //! [`Controller`] stands in for registers and shared memory. It plays a card that works, breaks off at some
 //! point, and answers with nonsense, silence or the ones of a device that is gone. At each command that moves
-//! blocks it walks the table by itself, as `OdoDrive/Hardware/Sdhci.lean` says, and compares every address with
+//! blocks it walks the table by itself, as `OdoDrive/Hardware/Sdhci/Spec.lean` says, and compares every address with
 //! what the caller lent. [`hears`] checks what the caller was promised.
 
 use core::cell::RefCell;

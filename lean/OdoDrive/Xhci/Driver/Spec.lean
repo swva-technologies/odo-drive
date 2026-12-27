@@ -1,13 +1,12 @@
 -- SPDX-License-Identifier: MIT
 import OdoDrive.Grant.Spec
-import OdoDrive.Promises
 
 /-!
 # The xHCI driver
 
 What the driver does, as one function: `step` takes a state and what the driver is told, and gives the next
 state, the actions and the news. The compiled core answers the same (`Refinement`), and the promises of
-`OdoDrive.Promises` hold for it (`Theorems`).
+`OdoDrive.Promises.Spec` hold for it (`Theorems`).
 
 **It is loop-free.** One call does one small thing. If the next one can follow at once, the list ends with a
 question to the controller, whose answer is the next call. So the work of a call has a bound that nobody can

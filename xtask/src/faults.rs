@@ -120,7 +120,7 @@ const CARRY: &str = "crates/odo-drive-core/src/carry.rs";
 const REGISTERS: &str = "crates/odo-drive-core/src/registers.rs";
 const SHARED: &str = "crates/odo-drive-core/src/shared.rs";
 const ROOT_MODULE: &str = "lean/OdoDrive.lean";
-const GEM: &str = "lean/OdoDrive/Hardware/Gem.lean";
+const GEM: &str = "lean/OdoDrive/Hardware/Gem/Spec.lean";
 
 const FAULTS: &[Fault] = &[
     added(
@@ -157,7 +157,7 @@ const FAULTS: &[Fault] = &[
         name: "hardware that imports a promise",
         file: "lean/OdoDrive/Hardware/Late/Spec.lean",
         replaces: None,
-        text: "-- SPDX-License-Identifier: MIT\nimport OdoDrive.Promises\n",
+        text: "-- SPDX-License-Identifier: MIT\nimport OdoDrive.Promises.Spec\n",
         imported: Some("OdoDrive.Hardware.Late.Spec"),
         gate: Gate::Audit,
         says: "which is not about hardware",
@@ -234,8 +234,8 @@ const FAULTS: &[Fault] = &[
     replaced(
         "a specification that imports a core",
         "lean/OdoDrive/Actions/Spec.lean",
-        "import OdoDrive.Promises\n",
-        "import OdoDrive.Promises\nimport OdoDrive.Words.Impl\n",
+        "import OdoDrive.Promises.Spec\n",
+        "import OdoDrive.Promises.Spec\nimport OdoDrive.Words.Impl\n",
         Gate::Audit,
         "OdoDrive.Actions.Spec may not import",
     ),
@@ -255,12 +255,12 @@ const FAULTS: &[Fault] = &[
         "may only import its own parts",
     ),
     replaced(
-        "a module that has moved and is still on the list",
-        "lean/OdoDriveAudit/Layout.lean",
-        "  [(`OdoDrive.Hardware.Bus, .spec)",
-        "  [(`OdoDrive.Core.Words, .impl), (`OdoDrive.Hardware.Bus, .spec)",
+        "an audit that looks for the promises in another place",
+        "lean/OdoDriveAudit/Audit.lean",
+        "if name == `OdoDrive.Promises.Spec then",
+        "if name == `OdoDrive.Promises then",
         Gate::Audit,
-        "it has to leave the list",
+        "no list of promises was found",
     ),
     replaced(
         "a core that runs a specification",
@@ -462,7 +462,7 @@ const FAULTS: &[Fault] = &[
 
 /// What makes a core of the test program use a function of a specification.
 const RUNS_A_SPECIFICATION: &str = "import OdoDrive.Words.Impl
-import OdoDrive.Hardware.Bus
+import OdoDrive.Hardware.Bus.Spec
 
 /-- F. -/
 @[export odo_drive_f] def f (a : UInt64) : UInt64 := .ofNat (OdoDrive.bits a.toNat 0 8)
@@ -536,7 +536,7 @@ fn plant(root: &Path, work: &Path, fault: &Fault) -> Result<(), String> {
     if let Some(module) = fault.imported {
         let path = work.join(ROOT_MODULE);
         let before = std::fs::read_to_string(&path).map_err(|error| error.to_string())?;
-        let first = "import OdoDrive.Promises\n";
+        let first = "import OdoDrive.Promises.Spec\n";
         if !before.contains(first) {
             return Err("the root module does not import the promises".to_owned());
         }
