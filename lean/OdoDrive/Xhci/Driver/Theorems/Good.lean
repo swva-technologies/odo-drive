@@ -129,75 +129,8 @@ structure Inv (c : Config) (s : State) (t : Trace) (time : Nat) (said : List (Sa
 
 /-! ## News -/
 
-/-- This news follows, and changes the loans in this way. Tickets that are given out are at least `n`. -/
-inductive Says (c : Config) (t : Trace) (time : Nat) : Nat → Loans Work → List (News Work) → Nat → Loans Work → Prop where
-  /-- Nothing. -/
-  | nil {n : Nat} {l : Loans Work} : Says c t time n l [] n l
-  /-- A request was taken. -/
-  | takes {n n' : Nat} {l l' : Loans Work} {rest : List (News Work)} (key ticket : Nat) (q : Work) : l key = none →
-      n ≤ ticket → (∀ s ∈ q.buffers, ∃ b ∈ c.memory.grant.buffers, s.Within b) → q.buffers.Pairwise Span.Apart →
-      (∀ j x, l j = some x → ∀ s ∈ q.buffers, ∀ s' ∈ x.request.buffers, s.Apart s') →
-      Says c t time (ticket + 1) (l.set key (some ⟨ticket, q, t, time, false⟩)) rest n' l' →
-      Says c t time n l (.accepted ticket q :: rest) n' l'
-  /-- One was refused. -/
-  | refuses {n n' : Nat} {l l' : Loans Work} {rest : List (News Work)} (q : Work) : Says c t time n l rest n' l' →
-      Says c t time n l (.refused q :: rest) n' l'
-  /-- One is over. -/
-  | ends {n n' : Nat} {l l' : Loans Work} {rest : List (News Work)} (key : Nat) (x : Loan Work) (moved : Option Nat) :
-      l key = some x → x.over = false →
-      (∀ m, moved = some m → m ≤ (x.request.buffers.map (·.length)).sum ∧ x.Free driver t) →
-      Says c t time n (l.set key (some { x with over := true })) rest n' l' →
-      Says c t time n l (.finished x.ticket moved :: rest) n' l'
-  /-- Its buffers come back. -/
-  | returns {n n' : Nat} {l l' : Loans Work} {rest : List (News Work)} (key : Nat) (x : Loan Work) :
-      l key = some x → x.over = true → x.Free driver t → Says c t time n (l.set key none) rest n' l' →
-      Says c t time n l (.returned x.ticket :: rest) n' l'
-
-theorem said_cons {c : Config} {n : Nat} {l : Loans Work} (x : Said Work) (a b : List (Said Work))
-    (h : Book driver c (a.reverse ++ x :: b) n l) : Book driver c ((x :: a).reverse ++ b) n l := by
-  have e : (x :: a).reverse ++ b = a.reverse ++ x :: b := by simp
-  exact e ▸ h
-
-theorem Says.book {c : Config} {t : Trace} {time n n' : Nat} {l l' : Loans Work} {news : List (News Work)}
-    (h : Says c t time n l news n' l') {said : List (Said Work)} (b : Book driver c said n l) :
-    Book driver c ((news.map fun x => ⟨t, time, x⟩).reverse ++ said) n' l' := by
-  induction h generalizing said with
-  | nil => exact b
-  | takes key ticket q h1 h2 h3 h4 h5 _ ih =>
-    exact said_cons _ _ _ (ih (Book.takes (d := driver) key ticket q t time b h1 h2 h3 h4 h5))
-  | refuses q _ ih =>
-    exact said_cons _ _ _ (ih (Book.refuses (d := driver) q t time b))
-  | ends key x moved h1 h2 h3 _ ih =>
-    exact said_cons _ _ _ (ih (Book.ends (d := driver) key x moved t time b h1 h2 h3))
-  | returns key x h1 h2 h3 _ ih =>
-    exact said_cons _ _ _ (ih (Book.returns (d := driver) key x t time b h1 h2 h3))
-
-theorem Says.append {c : Config} {t : Trace} {time n n' n'' : Nat} {l l' l'' : Loans Work} {a b : List (News Work)}
-    (h : Says c t time n l a n' l') (h' : Says c t time n' l' b n'' l'') : Says c t time n l (a ++ b) n'' l'' := by
-  induction h with
-  | nil => exact h'
-  | takes key ticket q h1 h2 h3 h4 h5 _ ih => exact .takes key ticket q h1 h2 h3 h4 h5 (ih h')
-  | refuses q _ ih => exact .refuses q (ih h')
-  | ends key x moved h1 h2 h3 _ ih => exact .ends key x moved h1 h2 h3 (ih h')
-  | returns key x h1 h2 h3 _ ih => exact .returns key x h1 h2 h3 (ih h')
-
-theorem Loans.set_set {R : Type} (l : Loans R) (key : Nat) (x y : Option (Loan R)) :
-    (l.set key x).set key y = l.set key y := by
-  funext k; unfold Loans.set; split <;> rfl
-
-theorem Loans.set_same {R : Type} {l : Loans R} {key : Nat} {x : Option (Loan R)} (h : l key = x) : l.set key x = l := by
-  funext k; unfold Loans.set; split
-  · next e => rw [e, h]
-  · rfl
-
-/-- A request is over, and its buffers come back at once. -/
-theorem says_closed {c : Config} {t : Trace} {time n : Nat} {l : Loans Work} {key : Nat} {x : Loan Work}
-    {moved : Option Nat} (h : l key = some x) (h1 : x.over = false) (h2 : x.Free driver t)
-    (h3 : ∀ m, moved = some m → m ≤ (x.request.buffers.map (·.length)).sum) :
-    Says c t time n l (closed x.ticket moved) n (l.set key none) := by
-  refine .ends key x moved h h1 (fun m e => ⟨h3 m e, h2⟩) ?_
-  refine .returns (x := { x with over := true }) key (Loans.set_self ..) rfl h2 ?_
-  rw [Loans.set_set]; exact .nil
+/-- This news follows, and changes the loans in this way. -/
+abbrev Says (c : Config) := OdoDrive.Says driver c
 
 /-- A request without buffers has none that could be in use. -/
 theorem free_none {x : Loan Work} (h : x.request.buffers = []) (t : Trace) : x.Free driver t := by

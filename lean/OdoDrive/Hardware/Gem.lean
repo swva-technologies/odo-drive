@@ -13,6 +13,12 @@ in the last descriptor leads back to it.
 **A queue that nobody uses is still followed.** The controller reads the first descriptor of every queue
 that it has once receiving or sending is on. So here a queue counts unless the driver read the
 register that lists the queues and found it missing.
+
+**It reads ahead.** Newer controllers fetch the next descriptors before they need them, and go straight on past
+the one that leads back. Design Configuration 10 says how many. Linux leaves that much room behind each ring.
+
+**An address has two halves,** and all rings of one direction share the upper one. Nothing says whether the
+controller counts on from the lower half into the upper one. So here it may do either.
 -/
 
 namespace OdoDrive.Gem
@@ -28,9 +34,15 @@ def dma : Nat := 0x010
 def transmitStatus : Nat := 0x014
 /-- Design Configuration 6: bits 1 to 15 say which other queues there are. -/
 def design : Nat := 0x294
-/-- The address of a queue's receive ring, low half. -/
+/-- Design Configuration 1: bit 9 says that there is a register for the pins, bit 23 that reading the interrupts
+clears them. Bits 25 to 27 are the width of the way to memory, in units of 32 bits. -/
+def design1 : Nat := 0x280
+/-- Design Configuration 10: how far the controller reads ahead, bits 8 to 11 for receiving and 12 to 15 for
+sending. -/
+def design10 : Nat := 0x2a4
+/-- The address of a queue's receive ring, low half. Known for the queues 0 to 7. -/
 def receiveRing (queue : Nat) : Nat := if queue = 0 then 0x018 else 0x480 + 4 * (queue - 1)
-/-- The address of a queue's transmit ring, low half. -/
+/-- The address of a queue's transmit ring, low half. Known for the same queues. -/
 def transmitRing (queue : Nat) : Nat := if queue = 0 then 0x01c else 0x440 + 4 * (queue - 1)
 /-- The size of a receive buffer of a queue other than the first, in units of 64 bytes. -/
 def bufferUnits (queue : Nat) : Nat := 0x4a0 + 4 * (queue - 1)
@@ -66,6 +78,19 @@ def Size (t : Trace) (size : Nat) : Prop :=
 def High (t : Trace) (entry high : Nat) : Prop :=
   ∃ d, Register t dma d ∧ if bit d 30 then t.Word (entry + 8) high else high = 0
 
+/-- How many descriptors after the one that it needs the controller reads at most, by Design Configuration 10. -/
+def ahead (says : Nat) (receives : Bool) : Nat :=
+  let n := bits says (if receives then 8 else 12) 4
+  if n = 0 then 0 else 2 ^ n
+
+/-- It may read so many ahead: the driver has not read that it does not. -/
+def Ahead (t : Trace) (receives : Bool) (n : Nat) : Prop := ∀ v, .read design10 v ∈ t → n ≤ ahead v receives
+
+/-- What it may touch when it goes through `size` bytes from this address on: the bytes that follow, and if the lower
+half of the address comes to its end, those at the start of the same 4 GiB. -/
+def Runs (address size : Nat) (s : Span) : Prop :=
+  s = ⟨address, size⟩ ∨ s = ⟨address / 2 ^ 32 * 2 ^ 32, address % 2 ^ 32 + size - 2 ^ 32⟩
+
 /-- A receive buffer of this queue may have this size. Zero is reserved, so it means any. -/
 def BufferSize (t : Trace) (queue size : Nat) : Prop :=
   ∃ units, (if queue = 0 then ∃ d, Register t dma d ∧ units = bits d 16 8
@@ -77,24 +102,26 @@ def hardware : Hardware where
   Place := Place
   Begins t p := ∃ c low d high, Register t control c ∧ bit c (if p.receives then 2 else 3) ∧
     Has t p.queue ∧
-    Register t (if p.receives then receiveRing p.queue else transmitRing p.queue) low ∧
+    -- Where the registers of the other queues are is not known here, so their rings may be anywhere.
+    (p.queue < 8 → Register t (if p.receives then receiveRing p.queue else transmitRing p.queue) low) ∧
     Register t dma d ∧ Register t (if p.receives then receiveHigh else transmitHigh) high ∧
     p.ring = OdoDrive.wide (low / 4 * 4) (if bit d 30 then high else 0) ∧ p.entry = p.ring
   Moves t p q := q.receives = p.receives ∧ q.queue = p.queue ∧ q.ring = p.ring ∧
     ∃ word size, Size t size ∧
       -- The bit that leads back to the ring's start is in the first word or the second.
       (if p.receives then t.Word p.entry word else t.Word (p.entry + 4) word) ∧
-      q.entry = if bit word (if p.receives then 1 else 30) then p.ring else p.entry + size
-  Touches t p s := (∃ size, Size t size ∧ s = ⟨p.entry, size⟩) ∨
+      if bit word (if p.receives then 1 else 30) then q.entry = p.ring
+      else q.entry = p.entry + size ∨ q.entry = p.entry / 2 ^ 32 * 2 ^ 32 + (p.entry + size) % 2 ^ 32
+  Touches t p s := (∃ size n, Size t size ∧ Ahead t p.receives n ∧ Runs p.entry (size * (1 + n)) s) ∨
     ∃ first second high, t.Word p.entry first ∧ t.Word (p.entry + 4) second ∧
       High t p.entry high ∧
       if p.receives then
         -- Bit 0 of the first word says that the buffer is the driver's.
         ¬ bit first 0 ∧ ∃ size, BufferSize t p.queue size ∧
-          s = ⟨OdoDrive.wide (first / 4 * 4) high, size⟩
+          Runs (OdoDrive.wide (first / 4 * 4) high) size s
       else
         -- Bit 31 of the second word says the same.
-        ¬ bit second 31 ∧ s = ⟨OdoDrive.wide first high, bits second 0 14⟩
+        ¬ bit second 31 ∧ Runs (OdoDrive.wide first high) (bits second 0 14) s
   Writes _ := True
   Owner t p s word := (∃ size, Size t size ∧ s = ⟨p.entry, size⟩) ∧
     word = if p.receives then 0 else 1

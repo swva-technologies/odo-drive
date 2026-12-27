@@ -635,7 +635,7 @@ def step (c : Config) (s : State) (i : Input Work) : Answer :=
   | .time now => tick c s now
 
 /-- The driver. -/
-def host : Host where
+abbrev host : Host where
   State := State
   start := start
   step := step

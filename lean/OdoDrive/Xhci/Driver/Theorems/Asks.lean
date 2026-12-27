@@ -85,7 +85,7 @@ theorem later_le (time wait : Nat) : later time wait ≤ time + wait := Nat.min_
 theorem says_takes (h0 : loans 0 = none) (hn : n ≤ 256 * s.serial) {q : Work} (hq : q.buffers = []) :
     Says c t time n loans [.accepted (s.fresh 0) q] (256 * s.serial + 1)
       (loans.set 0 (some ⟨s.fresh 0, q, t, time, false⟩)) := by
-  refine .takes 0 (s.fresh 0) q h0 hn ?_ ?_ ?_ .nil <;> rw [hq]
+  refine .takes (d := driver) 0 (s.fresh 0) q h0 hn ?_ ?_ ?_ .nil <;> rw [show driver.buffers q = [] from hq]
   · exact nofun
   · exact .nil
   · exact nofun
@@ -393,7 +393,7 @@ theorem Good.lends (g : Good c s t time loans) (hr : s.phase = running) (hn : n 
             split at this
             · obtain ⟨y', e, hs⟩ := this
               rw [e] at hy; cases hy
-              rw [hs.buffers] at hb'; cases hb'
+              rw [show driver.buffers y.request = [] from hs.buffers] at hb'; cases hb'
             · rw [this] at hy; cases hy
           have hl := g.lanes j (by omega)
           have lent : Lent c t (j / 4) (j % 4) (s.lanes j) y := by
@@ -441,7 +441,7 @@ theorem Good.lends (g : Good c s t time loans) (hr : s.phase = running) (hn : n 
 /-- A state whose serial number is one more has the same facts. -/
 theorem fully_refused (g : Good c s t time loans) (tu : s.phase = starting ∨ s.phase = running → Turned c t s.turn s.lap)
     (q : Work) : Fully c t time n loans (s, [], [.refused q]) :=
-  ⟨⟨n, loans, .refuses q .nil, id, g⟩, tu⟩
+  ⟨⟨n, loans, .refuses (d := driver) q .nil, id, g⟩, tu⟩
 
 /-- **The caller wants something.** -/
 theorem Good.submits (z : c.Sizes) (g : Good c s t time loans)

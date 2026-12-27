@@ -204,7 +204,7 @@ theorem Good.transfers (g : Good c s t time loans) (hr : s.phase = running) {slo
       exact over _ _ _ (by split <;> decide) (by split <;> decide) (by split <;> decide) nofun (free_none hb _)
         (fun m hm => by split at hm <;> cases hm; exact Nat.zero_le _)
     · rw [ite_eq_right h4]
-      refine acts_fine (P := fun _ => False) (by rw [l3.ticket]; exact .ends _ y none l1 l2 nofun .nil) id ?_ hr ⟨rfl, rfl⟩ nofun spare_none
+      refine acts_fine (P := fun _ => False) (by rw [l3.ticket]; exact .ends (d := driver) _ y none l1 l2 nofun .nil) id ?_ hr ⟨rfl, rfl⟩ nofun spare_none
       refine g'.sets (P := fun _ => False) hr .rfl key (l := { s.lanes (4 * slot + lane) with mode := 5 }) cy ?_
         (fun h => h.elim) (fun _ _ _ _ _ h => h) ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ (fun _ => rfl) (turns _ _ (by simp) (by simp))
       rw [has_dead rfl, q.1, q.2]
@@ -302,7 +302,7 @@ theorem Good.completes (z : c.Sizes) (g : Good c s t time loans) (hr : s.phase =
     have s1 := one 1 (by decide) _ (Loans.set_other loans (key := 4 * s.slot + 0) none (by omega))
     have s2 := one 2 (by decide) ((loans.set (4 * s.slot + 0) none).set (4 * s.slot + 1) none)
       (by rw [Loans.set_other _ _ (by omega), Loans.set_other _ _ (by omega)])
-    have s3 := says_closed (c := c) (t := .load at_ [a, b, d, e] 3 :: t) (time := time) (n := n) (key := 0) (x := x)
+    have s3 := says_closed (d := driver) (c := c) (t := .load at_ [a, b, d, e] 3 :: t) (time := time) (n := n) (key := 0) (x := x)
       (moved := some 0) (l := ((loans.set (4 * s.slot + 0) none).set (4 * s.slot + 1) none).set (4 * s.slot + 2) none)
       (by rw [Loans.set_other _ _ (by omega), Loans.set_other _ _ (by omega), Loans.set_other _ _ (by omega)]; exact l1)
       l2.over (free_none l2.buffers _) (fun m h => by cases h; exact Nat.zero_le _)
