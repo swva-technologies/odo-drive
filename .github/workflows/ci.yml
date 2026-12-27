@@ -47,7 +47,7 @@ jobs:
         if: endsWith(matrix.part, 'machines')
         run: >
           sudo apt-get install -y -qq ninja-build pkg-config python3-venv libglib2.0-dev libfdt-dev
-          libpixman-1-dev
+          libpixman-1-dev libslirp-dev
       - name: Install markdownlint
         if: matrix.part == 'lint'
         run: npm install --global --ignore-scripts markdownlint-cli2@0.18.1

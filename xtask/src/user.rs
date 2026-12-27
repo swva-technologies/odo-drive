@@ -99,37 +99,46 @@ impl Machine {
         } else {
             command.args(["-device", &format!("loader,cpu-num=0,file={program}")]);
         }
-        converse(self.name, command, work, |line| self.orders(line))
+        converse(self.name, false, command, work, |line| self.orders(line))
     }
 }
 
 /// Runs a program that asks for things, and does what `orders` says at each line. It has to end with the line
-/// "all is well".
+/// "all is well". The program for a real board says that and does not stop, so this stops the machine.
 pub(crate) fn converse(
     name: &str,
+    board: bool,
     mut command: Command,
     work: &Path,
     orders: impl Fn(&str) -> Vec<String>,
 ) -> Result<(), String> {
     let said = |error: std::io::Error| error.to_string();
     let monitor = work.join(name);
-    command.args(["-display", "none", "-serial", "none"]);
+    let serial = if board { "chardev:out" } else { "none" };
+    command.args(["-display", "none", "-serial", serial]);
     command.args(["-chardev", "stdio,id=out", "-monitor"]);
     command.arg(format!("unix:{},server=on,wait=off", monitor.display()));
-    command.arg("-semihosting-config");
-    command.arg(format!("enable=on,target=native,chardev=out,arg={name}"));
+    if !board {
+        command.arg("-semihosting-config");
+        command.arg(format!("enable=on,target=native,chardev=out,arg={name}"));
+    }
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .spawn()
         .map_err(|error| format!("QEMU did not start: {error}"))?;
-    let mut well = false;
+    let (mut well, mut once) = (false, false);
     for line in BufReader::new(child.stdout.take().ok_or("no output")?).lines() {
         let line = line.map_err(said)?;
+        let line = line.trim();
         println!("{name}: {line}");
         well = line == "all is well";
-        for one in orders(&line) {
+        for one in orders(line) {
             order(&monitor, &one).map_err(said)?;
+        }
+        // The program itself says "all is well" once, and what runs it on a board once more.
+        if board && (line == "it failed" || well && std::mem::replace(&mut once, true)) {
+            order(&monitor, "quit").map_err(said)?;
         }
     }
     let status = child.wait().map_err(said)?;

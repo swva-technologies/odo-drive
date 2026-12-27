@@ -74,6 +74,8 @@ card's name.
 
 ## USB
 
+**Do not run it yet.** The driver has a fault with this controller: step 6 of [the plan](../planning/PLAN.md).
+
 This one loses nothing. It needs the serial cable, a USB keyboard, a USB mouse, and one or two hubs. The Pi has to start
 from its own SD slot, because the USB sockets are part of the test.
 

@@ -21,7 +21,7 @@ use odo_drive_net::{
 };
 
 use crate::net_packets::{self as packets, Heard, Me, MOST};
-use crate::sd_machine::{address, now, pending, Counting, Lent};
+use crate::sd_machine::{address, now, pending, raised, Counting, Lent};
 use crate::vectors::{ensure, Failure};
 
 /// How many frames can wait in each direction, and the size of a buffer.
@@ -83,13 +83,14 @@ pub(crate) fn run(name: &str, out: &mut impl Write) -> Result<bool, Failure> {
     } else if name.contains("net-rp1") {
         // As a processor of a Raspberry Pi 5 sees it when the firmware has left the way to the chip RP1 open and the
         // link chip out of its reset. The driver's own checks find out if the way is closed: then every register reads
-        // as ones.
+        // as ones. On the emulated one, RP1's own register shows the interrupt.
+        let emulated = name.contains("emulated");
         let place = Place {
             registers: 0x1f_0010_0000,
-            pending: None,
+            pending: emulated.then_some(raised(6)),
             above: 0x10_0000_0000,
             bits: &[40],
-            patience: 60_000_000,
+            patience: if emulated { 5_000_000 } else { 60_000_000 },
         };
         (place, rp1::BOARD)
     } else {

@@ -19,12 +19,12 @@ use crate::{root, TARGET};
 /// Where the Raspberry Pi 5 is from.
 const REPOSITORY: &str = "https://github.com/swva-technologies/rpi5_machine";
 /// Which one.
-const COMMIT: &str = "2d4161c54e034072a703f974d4746f2752901d38";
+const COMMIT: &str = "0da91e0bed29cffecbc5b3642f91acfb1f062237";
 /// What that QEMU has: the machine, the device that loads a program, and what every build of it needs.
 const DEVICES: &str = "CONFIG_RASPI5=y\nCONFIG_GENERIC_LOADER=y\nCONFIG_ARM_GICV5=y\n";
 /// How it is configured: nothing that the test does not use.
 const CONFIGURE: &str = "--target-list=aarch64-softmmu --disable-docs --disable-user \
-     --without-default-features --enable-tcg --enable-fdt=system --without-default-devices \
+     --without-default-features --enable-tcg --enable-fdt=system --enable-slirp --enable-hmp --without-default-devices \
      --with-devices-aarch64=../../../../tests/configs/odo-drive";
 
 /// Where the emulator is. The tree that is tested can be another one than this.
@@ -33,7 +33,7 @@ fn home() -> PathBuf {
 }
 
 /// The emulator of the Raspberry Pi 5: the one that `RASPI5B_QEMU` names, or the one built here.
-fn raspi5b() -> PathBuf {
+pub(crate) fn raspi5b() -> PathBuf {
     std::env::var_os("RASPI5B_QEMU")
         .map_or_else(|| home().join("build/qemu-system-aarch64"), PathBuf::from)
 }
@@ -47,7 +47,13 @@ pub(crate) fn emulator() -> bool {
         println!("the emulated Raspberry Pi 5 is there");
         return true;
     }
-    if let Err(error) = fs::create_dir_all(&home) {
+    // Another commit changes other files of QEMU, and would not go over what the one before left there.
+    let old = if home.exists() {
+        fs::remove_dir_all(&home)
+    } else {
+        Ok(())
+    };
+    if let Err(error) = old.and_then(|()| fs::create_dir_all(&home)) {
         eprintln!("{}: {error}", home.display());
         return false;
     }
@@ -201,12 +207,19 @@ pub(crate) fn compare(card: &Path) -> bool {
     false
 }
 
-/// Runs the test program on both machines, and the one for a real board on its emulation.
+/// Runs the test program on all machines, and those for a real board on its emulation.
 pub(crate) fn both(root: &Path) -> bool {
+    let work = std::env::temp_dir().join(format!("odo-drive-cards-{}", std::process::id()));
+    // Both programs for a real board are made at the same place.
+    let net = work.join("net-kernel");
+    let copied = |from| fs::create_dir_all(&work).and_then(|()| fs::copy(from, &net));
+    if program(root, Some("net")).is_none_or(|program| copied(program).is_err()) {
+        eprintln!("{} could not be made", net.display());
+        return false;
+    }
     let (Some(program), Some(kernel)) = (program(root, None), program(root, Some("board"))) else {
         return false;
     };
-    let work = std::env::temp_dir().join(format!("odo-drive-cards-{}", std::process::id()));
     let versal = PathBuf::from("qemu-system-aarch64");
     let machines = [
         ("raspi5b", "raspi5b", raspi5b(), &program, false),
@@ -219,10 +232,6 @@ pub(crate) fn both(root: &Path) -> bool {
         ),
         ("as on a board", "raspi5b", raspi5b(), &kernel, true),
     ];
-    if let Err(error) = fs::create_dir_all(&work) {
-        eprintln!("{}: {error}", work.display());
-        return false;
-    }
     let good = std::thread::scope(|scope| {
         let runs = machines.map(|(name, machine, qemu, program, real)| {
             let work = work.join(name.replace(' ', "-"));
@@ -240,7 +249,7 @@ pub(crate) fn both(root: &Path) -> bool {
     });
     // After those, because here a user waits for answers.
     let good = crate::user::both(&program, &work) && good;
-    let good = crate::network::both(&program, &work) && good;
+    let good = crate::network::all(&program, &net, &work) && good;
     let _ = fs::remove_dir_all(&work);
     good
 }

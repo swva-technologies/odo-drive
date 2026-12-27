@@ -6,7 +6,7 @@ Ethernet.
 
 ## What to pin
 
-The commit on `main` that merges version 0.1.7. Lean 4.37.1, Rust 1.94.1, no dependencies. It holds the drivers for SD
+The commit on `main` that merges version 0.1.8. Lean 4.37.1, Rust 1.94.1, no dependencies. It holds the drivers for SD
 cards, USB and Ethernet.
 
 | | |
@@ -68,13 +68,23 @@ device with true bus addresses, cache operations or uncached memory, interrupts,
 
 | Controller | Board | Tested |
 |---|---|---|
-| SDHCI 3.00 or later with ADMA2 | Raspberry Pi 5, `brcm,bcm2712-sdhci` | on the emulated board of `rpi5_machine` at commit `2d4161c`. **Not on a real one** |
+| SDHCI 3.00 or later with ADMA2 | Raspberry Pi 5, `brcm,bcm2712-sdhci` | on the emulated board of `rpi5_machine` at commit `0da91e0`. **Not on a real one** |
 | the same | Xilinx Versal | on QEMU's `xlnx-versal-virt`, version 8.2.2. Not on a real one |
 | xHCI, at the speeds of USB 1 and 2 | none | on QEMU's `virt` with `qemu-xhci`, version 8.2.2 |
 | the same, inside a DWC3 | Xilinx Versal | on QEMU's `xlnx-versal-virt`. Not on a real one |
-| the same | Raspberry Pi 5, the two in RP1 | **not at all.** No emulator has RP1. Its board part is written, and its test is ready |
+| the same | Raspberry Pi 5, the two in RP1 | **does not work yet.** See below |
 | Cadence GEM with up to 8 queues | Xilinx Versal, Xilinx ZynqMP | on QEMU's `xlnx-versal-virt` and `xlnx-zcu102`, version 8.2.2. Not on real ones |
-| the same | Raspberry Pi 5, the one in RP1 | **not at all,** as for USB. Its board part is written, and its test is ready |
+| the same | Raspberry Pi 5, the one in RP1 | on the emulated board of `rpi5_machine`, also with the program for a real board. **Not on a real one** |
+
+**Do not use the USB driver with a DWC3 yet,** which is what the Raspberry Pi 5 has. It tells the controller the address of a
+table in an order that a DWC3 does not follow. So it hears nothing there, and the controller can reach for memory that it was
+not given. The theorems do not cover this, because the model of the controller leaves it out. Step 6 of [the
+plan](../planning/PLAN.md) corrects both. QEMU's Versal has a DWC3 too, and does not show it.
+
+**What the emulated RP1 shows of Ethernet,** and what not. It shows that the board part, the addresses behind PCIe and the
+interrupt's number fit together, as Linux and the data sheet describe them. The controller is the same QEMU model as in the
+other two machines, with the board's numbers. So it says nothing new about the chip itself: how many queues it has, the reset
+and the clock of the link chip, the pins, caches, or a write that comes late.
 
 **SD.** Cards of the kinds SDHC and SDXC, at 3.3 volts, up to 50 MHz, with four wires. On both machines, with long and
 with short addresses:

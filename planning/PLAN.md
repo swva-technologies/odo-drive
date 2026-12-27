@@ -1,11 +1,11 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Plan
 
-The order of work for version 0.1.7 and after. Steps run in order, and each starts when the one before is
+The order of work for version 0.1.8 and after. Steps run in order, and each starts when the one before is
 merged. The numbers are the order.
 
-**Status: step 4 is merged, and step 5 is under review. All three drivers are proved, and each runs on two emulated
-machines. None has run on a real board.**
+**Status: step 5 is merged. All three drivers are proved, and each runs on at least two emulated machines. The USB driver
+has a fault with a DWC3, which the Raspberry Pi 5 has: step 6. None has run on a real board.**
 
 | Step | Result | Status |
 |---|---|---|
@@ -13,8 +13,9 @@ machines. None has run on a real board.**
 | 2 | The shared part: memory, the general theorem, register access, gates | merged |
 | 3 | SD card on SDHCI, the pilot. It is measured | merged |
 | 4 | USB on xHCI: hubs, keyboards and mice | merged |
-| 5 | Ethernet on the Cadence GEM family | under review |
-| 6 | The modes of SD cards at 1.8 volts (decision D32) | |
+| 5 | Ethernet on the Cadence GEM family | merged |
+| 6 | USB in a DWC3: the order in which a controller learns where its events go | |
+| 7 | The modes of SD cards at 1.8 volts (decision D32) | |
 
 ## The three layers
 
@@ -238,15 +239,38 @@ The test fails if the core takes more than half as many again as the Rust versio
   once. No promise was broken. `submit` now looks at the clock first, and the fault is one that the gates plant.
 - **About 8 lines of proof** stand for each line of the cores, as before.
 
+## Step 6: USB in a DWC3
+
+The emulated Raspberry Pi 5 got its chip RP1 on 26 December 2026. On it the USB driver hears nothing, for two reasons.
+
+- **A fault of the driver.** It writes the two halves of the address of its table of event segments with the low one first. The
+  xHCI in a DWC3 reads the table as soon as the low half is written, with the high half from before. Linux writes the high
+  half first for each DWC3, and the emulated machine does as the chip does.
+- **The numbers of the ports.** In the emulated RP1 the port for USB 3 comes first, and the board part says last. Which is so on
+  a real one is not known.
+
+**The first is also a gap in what is proved.** `lean/OdoDrive/Hardware/Xhci/Spec.lean` says that a controller uses the table only
+when it runs, and then with both halves. A DWC3 can read, and later write, at an address that was never handed over. On a
+Raspberry Pi 5 no memory lies at such an address, as far as is known. On other boards there may be some.
+
+| Row | Work | Needs |
+|---|---|---|
+| 6.1 | The model of the controller: the table can be read at each write of its address | |
+| 6.2 | An order of the writes that is right for a DWC3 and for every other xHCI, with proof | 6.1 |
+| 6.3 | A hostile controller that reads the table early, and a planted fault | 6.2 |
+| 6.4 | The test on both of RP1's controllers, with the numbers of the ports as the controller says them | 6.2 |
+
+A trial of 6.2 and 6.4 in a copy, without proof, ran the whole test on both controllers of the emulated RP1, on `virt` and on Versal.
+
 ## Machines for the tests
 
-Each driver has two. All exist, so nothing has to be left out of the brief.
+Each driver has at least two. All exist, so nothing has to be left out of the brief.
 
 | Driver | First machine | Second machine | Seen |
 |---|---|---|---|
 | SD card | `raspi5b` of `swva-technologies/rpi5_machine` | `xlnx-versal-virt`, SDHCI version 3 with ADMA2 and long addresses | both, with this driver |
 | USB | `virt` with `qemu-xhci` on PCI | `xlnx-versal-virt`, an xHCI inside a DWC3 as in RP1 | both, with this driver |
-| Ethernet | `xlnx-versal-virt`, GEM with two queues and long addresses | `xlnx-zcu102`, another revision of it, on Cortex-A53 | both, with this driver |
+| Ethernet | `xlnx-versal-virt`, GEM with two queues and long addresses | `xlnx-zcu102`, another revision of it, on Cortex-A53 | both, with this driver. Also on `raspi5b`, in its chip RP1 |
 
 Cards on `virt` with `sdhci-pci` add a controller that has short addresses only.
 
@@ -261,7 +285,7 @@ board got into the driver. They do not show that it works on other silicon. The 
 | xHCI in Versal | only 2 device slots. So there is one hub there, and the mouse takes the keyboard's place. On `virt` there are two hubs in a row |
 | DWC3 | its own registers mostly just hold what was written |
 | GEM | the link chip is simple, and there is no delay between a clock change and its effect |
-| all | RP1 does not exist in QEMU, nor the PCIe bridge before it. `rpi5_machine` plans it |
+| RP1 in `raspi5b` | Its GEM and its DWC3 are QEMU's own models with the board's numbers. What the GEM says of its configuration is a guess there. The link chip answers without its reset and its clock, and nothing is known of the pins |
 
 **Hostile devices** come from a generator with a fixed seed, in the test program. It stands in for registers
 and shared memory and answers with any value at any time: descriptors that lie about their length,
@@ -298,6 +322,6 @@ in Odo's pull request #43, at commit `4531bc9`. They were not yet on its `main`.
 | Question | Closes in |
 |---|---|
 | How long a request takes, and whether the three drivers work on a real Raspberry Pi 5 | `docs/BOARD_TEST.md` |
-| Whether each of RP1's USB controllers has its two ports for USB 2 before the one for USB 3 | `docs/BOARD_TEST.md` |
+| Whether each of RP1's USB controllers has its two ports for USB 2 before the one for USB 3. In the emulated one they come after it | row 6.4 and `docs/BOARD_TEST.md` |
 | Whether a GEM can still write a frame after it says that receiving is off | `docs/BOARD_TEST.md`. RP1's data sheet does not say it |
 | How many queues RP1's GEM has, and how far it reads ahead | `docs/BOARD_TEST.md` |
