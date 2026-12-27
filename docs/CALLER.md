@@ -140,5 +140,8 @@ sheet. None of it was checked on a board.
   RP1 holds the link chip in reset; releasing it is the caller's: GPIO 32, low for 5 milliseconds, then high. The
   registers are at `0x40100000` in RP1, and the interrupt is number 6. The controller's clock is RP1's system clock of 200 MHz,
   the one for sending has 125 MHz and follows the speed by itself, and the link chip offers all its speeds by itself after
-  a reset. How many queues this GEM has, how far it reads ahead and whether it takes long addresses, the driver reads
+  a reset. RP1's data sheet, read on 27 December 2026, says the same of the address and both clocks. It names the
+  controller: GEM_GXL 1p09 with 64-bit addresses. Beside it, at `0x40104000`, is a block of RP1's own. After a reset its
+  clock runs and follows the speed. It also has a mask for interrupts, which is 0 then. Linux does not use that block, so
+  the driver does not either. If no interrupt comes, look at that mask. How many queues this GEM has, how far it reads ahead and whether it takes long addresses, the driver reads
   itself, and refuses what it cannot serve.

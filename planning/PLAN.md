@@ -194,7 +194,7 @@ The test fails if a key takes more than 20,000. A driver with nothing to do does
 
 | Row | Work | Needs |
 |---|---|---|
-| 5.1 | What the controller does, from Linux, from QEMU's model and from what its registers say. The chapter in RP1's data sheet was not read: its site could not be reached. How many queues the board has the driver reads itself. Whether receiving can stop late is a part of the board test | |
+| 5.1 | What the controller does, from Linux, from QEMU's model and from what its registers say. RP1's data sheet agrees with the board part, but does not describe the controller's own registers: it names Cadence's guide for them, which was not read. How many queues the board has the driver reads itself. Whether receiving can stop late is a part of the board test | |
 | 5.2 | The core that judges the controller | 5.1 |
 | 5.3 | Rings, frames and the link, with proof of `Driver.Promise`, `Gem.Port.Promise` and `Ethernet.Frame.Promise` | 5.2 |
 | 5.4 | `odo-drive-net`, with the board part for the link chip and the clock | 5.3 |
@@ -299,5 +299,5 @@ in Odo's pull request #43, at commit `4531bc9`. They were not yet on its `main`.
 |---|---|
 | How long a request takes, and whether the three drivers work on a real Raspberry Pi 5 | `docs/BOARD_TEST.md` |
 | Whether each of RP1's USB controllers has its two ports for USB 2 before the one for USB 3 | `docs/BOARD_TEST.md` |
-| Whether a GEM can still write a frame after it says that receiving is off | `docs/BOARD_TEST.md`, and RP1's data sheet |
+| Whether a GEM can still write a frame after it says that receiving is off | `docs/BOARD_TEST.md`. RP1's data sheet does not say it |
 | How many queues RP1's GEM has, and how far it reads ahead | `docs/BOARD_TEST.md` |
