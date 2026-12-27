@@ -12,17 +12,6 @@ const STATE_WORDS: usize = 15;
 /// Where the list begins.
 const LIST: usize = 640;
 
-/// Reads a memory: pairs of a place and a word.
-fn memory(vectors: &mut Vectors, into: &mut Memory) -> Result<(), Failure> {
-    into.fill(0);
-    for _ in 0..vectors.next()? {
-        let place = usize::try_from(vectors.next()?).map_err(|_| vectors.malformed())?;
-        let word = vectors.next()?;
-        *into.get_mut(place).ok_or(vectors.malformed())? = word;
-    }
-    Ok(())
-}
-
 /// Reads the five numbers of a call.
 fn call(vectors: &mut Vectors) -> Result<Call, Failure> {
     let mut numbers = [0; 5];
@@ -96,7 +85,8 @@ pub(crate) fn replay() -> Result<usize, Failure> {
     let (mut lives, mut refused) = (0, 0);
     while let Some(kind) = vectors.first()? {
         let at = vectors.agreed;
-        memory(&mut vectors, &mut words)?;
+        words.fill(0);
+        vectors.put(&mut words)?;
         if kind == 1 {
             cores::judge(&mut words);
             let refusal = vectors.next()?;

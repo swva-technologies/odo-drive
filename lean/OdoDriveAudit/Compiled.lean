@@ -2,6 +2,7 @@
 import Lean
 import OdoDrive
 import OdoDriveAudit.Layout
+import OdoDriveTest.Dice.Spec
 import OdoDriveTest.Writer.Impl
 
 /-!

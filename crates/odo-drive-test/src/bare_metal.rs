@@ -59,15 +59,8 @@ extern "C" fn run() -> ! {
             result => finish(result.map(|_| ())),
         }
     }
-    let result = crate::all().and_then(|[lists, sd]| {
-        let _ = writeln!(
-            out,
-            "lists of actions: {lists} vectors agree with the specification"
-        );
-        let _ = writeln!(
-            out,
-            "SD card driver: {sd} vectors agree with the specification"
-        );
+    let result = crate::all().and_then(|agreed| {
+        crate::say(&mut out, agreed);
         if outside::EMULATED {
             changing()?;
         }
