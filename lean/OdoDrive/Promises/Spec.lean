@@ -270,6 +270,14 @@ structure Driver.Promise (d : Driver) : Prop where
     .store a words last ∈ h.trace → ∀ p s word, d.hardware.Follows h.trace p →
       d.hardware.Owner h.trace p s word → ¬ Span.Apart ⟨a, 4 * words.length⟩ s →
       a = s.start ∧ last = word ∧ last < words.length
+  /-- **Nothing is written under the controller's eyes.** A store is several writes to memory, and a controller that reads
+  in between finds a mix of old and new words. So the driver stores only where the controller is not at work: it was never
+  there, it showed that it left, or a word of the descriptor says that it is the driver's. -/
+  stores_free : ∀ c h, d.Valid c → d.Happens c h → ∀ a words last t, (.store a words last :: t) <:+ h.trace →
+    ∀ p s, d.hardware.At t p → d.hardware.Uses t p s → Span.Apart ⟨a, 4 * words.length⟩ s
+  /-- The driver writes only registers of which `Hardware` says what they do to memory. So none of them can lead the
+  controller anywhere behind the back of the main theorem. -/
+  writes_known : ∀ c h, d.Valid c → d.Happens c h → ∀ r v, .write r v ∈ h.trace → d.hardware.Known r
   /-- Where lines of the cache need care, writing one back never undoes what the device wrote. A
   descriptor's lines hold nothing the device writes, or nothing else. -/
   lines_apart : ∀ c h n, d.Valid c → d.Happens c h → (d.memory c).rings = .lines n →

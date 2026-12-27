@@ -149,8 +149,8 @@ example : Sdhci.hardware.Confined grant (reading 8192 0x02000023) := by
 
 /-- The controller does begin at the entry, whatever is in it. -/
 theorem reading_starts (address word : Nat) :
-    Sdhci.hardware.Follows (reading address word) ⟨4096, false⟩ :=
-  .begins ⟨0x1220, 0x33, 0x10, 0, 4096, 0, _, rfl, by decide,
+    Sdhci.hardware.Begins (reading address word) ⟨4096, false⟩ :=
+  ⟨0x1220, 0x33, 0x10, 0, 4096, 0, _, rfl, by decide,
     by simp [reading, Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.transferMode], by decide,
     by simp [reading, Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.transferMode,
       Sdhci.tableHigh, Sdhci.tableLow, Sdhci.hostControl, Sdhci.hostControl2],
@@ -165,7 +165,7 @@ theorem reading_starts (address word : Nat) :
 /-- What the entry names is touched. -/
 theorem reading_touches (address word : Nat) (hv : bit word 0) (ha : bits word 4 2 = 2) :
     Sdhci.hardware.MayTouch (reading address word) ⟨address, Sdhci.lengthOf word⟩ :=
-  ⟨_, reading_starts address word, .inr ⟨word, address,
+  ⟨_, .begins (reading_starts address word), .inr ⟨word, address,
     ⟨address, 0, by simp [reading, Trace.Word], by simp [reading, Trace.Word], by simp,
       by simp [wide]⟩, hv, ha, rfl⟩⟩
 
@@ -344,6 +344,26 @@ example : ¬ Xhci.hardware.Confined grant [.write (Xhci.tableLow 0) 64, .write (
     1, by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.tableLow, Xhci.segments], by decide⟩)
     (by decide)
 
+/-- One whose array of contexts has a zero for a device. It takes that for an address like any other. -/
+example : ¬ Xhci.hardware.Confined grant
+    [.write Xhci.usbCommand 1, .write Xhci.configure 1, .write Xhci.arrayHigh 0, .write Xhci.arrayLow 4096,
+      .store 4096 [0, 0, 0, 0] 3] := fun h => by
+  generalize ht : ([.write Xhci.usbCommand 1, .write Xhci.configure 1, .write Xhci.arrayHigh 0, .write Xhci.arrayLow 4096,
+    .store 4096 [0, 0, 0, 0] 3] : Trace) = t at h
+  have begins : Xhci.hardware.Begins t (.array 4096) := by
+    subst ht
+    exact ⟨⟨1, by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, bit]; decide, by decide⟩, 4096, 0,
+      by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.configure, Xhci.arrayHigh, Xhci.arrayLow]; decide,
+      by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.configure, Xhci.arrayHigh], by decide⟩
+  have moves : Xhci.hardware.Moves t (.array 4096) (.device 0) := by
+    subst ht
+    exact ⟨1, 1, by simp [Trace.Register, Xhci.resets, Xhci.usbCommand, Xhci.configure]; decide, by decide, by decide,
+      0, 0, by simp [Trace.Word], by simp [Trace.Word], by decide⟩
+  have touches : Xhci.hardware.Touches t (.device 0) ⟨0, 1024⟩ := by
+    subst ht
+    exact ⟨32, ⟨.inl rfl, by simp⟩, rfl⟩
+  exact absurd (h _ ⟨_, .moves (.begins begins) moves, touches⟩) (by decide)
+
 /-! ## Ways to break a promise while reporting that all is well -/
 
 /-- A frame longer than its buffer. -/
@@ -393,6 +413,20 @@ example (host : Xhci.Host) (hd : host.driver.Promise) (c : Xhci.Config) (h : His
   have := (hd.handed_last c h hv hh _ _ _ hs _ ⟨a, 16⟩ 3 hf ⟨rfl, rfl⟩
     (by simp [Span.Apart]; omega)).1
   simp only at this; omega
+
+/-- A table that is written again while the controller may still walk it. -/
+example (card : Sdhci.Card) (hd : card.driver.Promise) (c : Sdhci.Config) (h : History card.driver)
+    (hv : c.Valid) (hh : card.driver.Happens c h) (address word a w last : Nat) :
+    h.trace ≠ .store 4096 [w, a] last :: reading address word := fun ht => by
+  have := hd.stores_free c h hv hh 4096 [w, a] last (reading address word) (by rw [ht]; exact List.suffix_refl _)
+    (⟨4096, false⟩ : Sdhci.Place) _ (.begins (reading_starts address word)) rfl
+  revert this
+  simp [Span.Apart, Sdhci.Place.size]
+
+/-- The register for SDMA, which could lead the controller anywhere, and which `Hardware` does not describe. -/
+example (card : Sdhci.Card) (hd : card.driver.Promise) (c : Sdhci.Config) (h : History card.driver)
+    (hv : c.Valid) (hh : card.driver.Happens c h) (v : Nat) : .write 0 v ∉ h.trace := fun hw =>
+  absurd (hd.writes_known c h hv hh 0 v hw) (show ¬ 0 ∈ Sdhci.registers by decide)
 
 /-- A hub that takes the room of another port. -/
 example (m : Usb.Machine) (limit port : Nat) (hm : m.Promise 1 limit) (s : m.State)

@@ -100,6 +100,27 @@ theorem Good.fails (z : c.Sizes) (g : Good c s t time loans) (hp : s.phase ≠ h
       differ := g.differ
       dues := g.dues }
 
+/-- A controller that was told to stop holds that. -/
+theorem register_told {t : Trace} (h : ∀ v, Register t control v → v = talks) : Register t control talks := by
+  induction t with
+  | nil => exact absurd (h 0 fun _ => rfl) (by decide)
+  | cons e t ih =>
+    cases e with
+    | write r x =>
+      rw [register_write] at *
+      split
+      · next e => exact (h x (register_write.mpr (by rw [ite_eq_left e]))).symm
+      · next e => exact ih fun v hv => h v (register_write.mpr (by rw [ite_eq_right e]; exact hv))
+    | store => exact register_store.mpr (ih fun v hv => h v (register_store.mpr hv))
+    | read => exact register_read.mpr (ih fun v hv => h v (register_read.mpr hv))
+    | load => exact register_load.mpr (ih fun v hv => h v (register_load.mpr hv))
+    | board => exact register_board.mpr (ih fun v hv => h v (register_board.mpr hv))
+
+/-- It shows that it stands still. -/
+theorem Good.stands (g : Good c s t time loans) (hp : s.phase = halting) (h1 : s.step = 1) {v : Nat} (hv : ¬ bit v 3) :
+    Stands (.read transmitStatus v) t :=
+  ⟨v, talks, rfl, hv, register_told (g.stops hp).told, by decide, by decide, (g.stops hp).knows h1⟩
+
 /-- **When the controller has stopped, the buffers come back.** -/
 theorem Good.halts (z : c.Sizes) (g : Good c s t time loans) (v : Nat) :
     Goes c (.read transmitStatus v :: t) time n loans (halted c s v) := by
@@ -111,29 +132,10 @@ theorem Good.halts (z : c.Sizes) (g : Good c s t time loans) (v : Nat) :
     split
     · exact (g'.calm (s' := { s with rest := later s.now 1000 }) (by constructor <;> rfl) (by rfl) (by constructor <;> rfl)).quiets
     · next hb =>
-      have st := g.stops hp
       have back := says_back (c := c) (t := .read transmitStatus v :: t) (time := time) (n := n) (fun k => (s.slots k).ticket)
         (keys c s s.receiving s.sending) loans (g.nodup z) fun k hk => by
           obtain ⟨y, h1', h2, h3⟩ := g.open_ k ((g.mem_keys z k).mp hk)
-          refine ⟨y, h1', by rw [h2]; simpa using hp, h3.ticket, free_now h3.before fun b _ => .inr ⟨v, talks, rfl, hb, ?_, by decide, by decide,
-            st.knows h1⟩⟩
-          -- The register holds what was written there.
-          have : ∀ {t : Trace}, (∀ v, Register t control v → v = talks) → Register t control talks := by
-            intro t h
-            induction t with
-            | nil => exact absurd (h 0 fun _ => rfl) (by decide)
-            | cons e t ih =>
-              cases e with
-              | write r x =>
-                rw [register_write] at *
-                split
-                · next e => exact (h x (register_write.mpr (by rw [ite_eq_left e]))).symm
-                · next e => exact ih fun v hv => h v (register_write.mpr (by rw [ite_eq_right e]; exact hv))
-              | store => exact register_store.mpr (ih fun v hv => h v (register_store.mpr hv))
-              | read => exact register_read.mpr (ih fun v hv => h v (register_read.mpr hv))
-              | load => exact register_load.mpr (ih fun v hv => h v (register_load.mpr hv))
-              | board => exact register_board.mpr (ih fun v hv => h v (register_board.mpr hv))
-          exact this st.told
+          refine ⟨y, h1', by rw [h2]; simpa using hp, h3.ticket, free_now h3.before fun b _ => .inr (g.stands hp h1 hb)⟩
       refine ⟨n, cleared (keys c s s.receiving s.sending) loans, ?_, id, ?_⟩
       · show Says c _ time n loans ((tickets c s s.receiving s.sending).map _) _ _
         rw [tickets_keys, List.map_map]; exact back

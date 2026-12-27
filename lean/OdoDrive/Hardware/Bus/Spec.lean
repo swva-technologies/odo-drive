@@ -21,6 +21,11 @@ memory. `Hardware` says how one kind of controller does this, as its standard de
 **One thing is assumed here** (A2 in `docs/THREAT_MODEL.md`): a device follows what the driver wrote.
 A controller that wrote an address into its own descriptor and then followed it could as well
 have used that address at once, and no driver can prevent that.
+
+**A store is one step here, and to the device it is several.** `Trace.Word` jumps from the old words to the new ones, but
+a device that reads meanwhile finds some of each. So `Hardware.At` and `Hardware.Uses` say which memory a controller may be
+reading right now, and a driver promises to store nothing there (`Driver.Promise.stores_free`). They err on the side of the
+device too: only what the controller showed counts as a sign that it has left.
 -/
 
 namespace OdoDrive
@@ -108,6 +113,17 @@ def Trace.Wrote : Trace → (address value : Nat) → Prop
     else Trace.Wrote t x v
   | _ :: t, x, v => Trace.Wrote t x v
 
+/-- This word said so when the driver last wrote it, or when it read it since. What a device takes no more once it gave it
+back stays said, whatever else is read there. -/
+def Trace.Said (says : Nat → Prop) : Trace → (address : Nat) → Prop
+  | [], _ => False
+  | .store a words _ :: t, x =>
+    if a ≤ x ∧ x < a + 4 * words.length ∧ (x - a) % 4 = 0 then ∃ v, words[(x - a) / 4]? = some v ∧ says v
+    else Trace.Said says t x
+  | .load a words _ :: t, x =>
+    (a ≤ x ∧ x < a + 4 * words.length ∧ (x - a) % 4 = 0 ∧ ∃ v, words[(x - a) / 4]? = some v ∧ says v) ∨ Trace.Said says t x
+  | _ :: t, x => Trace.Said says t x
+
 /-- Whether bit `n` of a value is set. -/
 abbrev bit (value n : Nat) : Bool := value.testBit n
 
@@ -136,6 +152,15 @@ structure Hardware where
   /-- This event, after this trace, shows that the controller is done with a buffer: it says
   that it finished the work, or that it has stopped. -/
   Done : Event → Trace → Span → Prop
+  /-- This event, after this trace, shows that the controller is not at this place any more. It can come there again
+  only by the ways above. -/
+  Leaves : Event → Trace → Place → Prop
+  /-- While it is at a place it may act on what this range of descriptors holds, or write there. Not if a word of the
+  descriptor says that it is the driver's: the controller then looks at that word again before it uses the others. -/
+  Uses : Trace → Place → Span → Prop
+  /-- What this register does to memory is described here. That is so if it says where something is, and also if it is
+  known to say nothing about memory. -/
+  Known : Nat → Prop
 
 /-- Everywhere the controller can have come to. -/
 inductive Hardware.Follows (h : Hardware) : Trace → h.Place → Prop where
@@ -145,6 +170,15 @@ inductive Hardware.Follows (h : Hardware) : Trace → h.Place → Prop where
   | moves {t : Trace} {p q : h.Place} : h.Follows t p → h.Moves t p q → h.Follows t q
   /-- It is not known to have left, whatever happened since. -/
   | stays {t : Trace} {p : h.Place} (e : Event) : h.Follows t p → h.Follows (e :: t) p
+
+/-- Where the controller may be right now: it came there, and has not shown since that it left. -/
+inductive Hardware.At (h : Hardware) : Trace → h.Place → Prop where
+  /-- Where it begins. -/
+  | begins {t : Trace} {p : h.Place} : h.Begins t p → h.At t p
+  /-- Where it goes from there. -/
+  | moves {t : Trace} {p q : h.Place} : h.At t p → h.Moves t p q → h.At t q
+  /-- Where it was and still may be. -/
+  | stays {t : Trace} {p : h.Place} (e : Event) : h.At t p → ¬ h.Leaves e t p → h.At (e :: t) p
 
 /-- The controller may read or write this range. -/
 def Hardware.MayTouch (h : Hardware) (t : Trace) (s : Span) : Prop :=

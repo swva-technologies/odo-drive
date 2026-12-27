@@ -155,7 +155,9 @@ theorem calm_event (a b d e : Nat) : Calm (event c s a b d e) := by
   split
   · split
     · split
-      · unfold completed
+      · split
+        · exact calm_fails
+        unfold completed
         simp only
         split
         · split
@@ -307,7 +309,7 @@ theorem serial_completed (code slot : Nat) : (completed c s code slot).1.serial 
   unfold completed
   simp only
   exact serial_ite (serial_ite rfl (serial_ite rfl serial_fails)) (serial_ite (serial_ite serial_fails rfl)
-    (serial_ite rfl (serial_ite serial_opens (serial_ite (serial_opens.trans serial_opens) rfl))))
+    (serial_ite (by split <;> rfl) (serial_ite serial_opens (serial_ite (serial_opens.trans serial_opens) rfl))))
 
 theorem serial_event (a b d e : Nat) : (event c s a b d e).1.serial = s.serial := by
   unfold event
@@ -319,7 +321,9 @@ theorem serial_event (a b d e : Nat) : (event c s a b d e).1.serial = s.serial :
   split
   · split
     · split
-      · exact serial_completed ..
+      · split
+        · exact serial_fails
+        · exact serial_completed ..
       · rfl
     split <;> rfl
   split

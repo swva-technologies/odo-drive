@@ -26,6 +26,9 @@ def hardware : Hardware where
   Writes _ := False
   Owner _ _ _ _ := False
   Done _ _ _ := False
+  Leaves _ _ _ := False
+  Uses _ p s := s = ⟨p, 8⟩
+  Known r := r = 0
 
 /-- The configurations with room for a descriptor. -/
 def Valid (m : Memory) : Prop := m.Valid ∧ 8 ≤ m.grant.rings.length ∧ 0 < m.grant.rings.start

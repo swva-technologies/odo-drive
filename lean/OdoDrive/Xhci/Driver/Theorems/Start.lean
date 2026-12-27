@@ -51,7 +51,7 @@ theorem Good.begins_phase (g : Good c s t time loans) (hw : s.work = 0)
     exact (has_none (h k).1 (h k).2.2).mp (g.lanes k hk)
   control := ⟨fun e => by omega, fun slot e => by rw [hs] at e; exact absurd e (h _).1⟩
   settling := ⟨fun e => by omega, fun k e => by rw [hs] at e; exact absurd e (h _).2.1⟩
-  command := ⟨fun e => by omega, fun e => by omega⟩
+  command := ⟨fun e => by omega, fun e => by omega, fun e => by omega⟩
 
 /-- The controller is told to reset itself. -/
 theorem Good.resets (g : Good c s t time loans) (hp : s.phase = halting) (hk : 4 * c.slots + 4 ≤ s.step) (step : Nat) :

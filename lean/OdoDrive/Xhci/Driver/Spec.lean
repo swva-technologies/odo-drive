@@ -38,17 +38,6 @@ namespace OdoDrive.Xhci
 
 /-! ## Places -/
 
-/-- Port Status and Control of a port, from 1 on. -/
-def portStatus (port : Nat) : Nat := 0x1_0400 + 16 * (port - 1)
-/-- Interrupter Management of the first interrupter: bit 0 is a pending interrupt, bit 1 allows them. -/
-def management : Nat := 0x2_0020
-/-- Event Ring Dequeue Pointer, low half. Bit 3 says that the driver has seen the interrupt. -/
-def dequeueLow : Nat := 0x2_0038
-/-- Event Ring Dequeue Pointer, high half. -/
-def dequeueHigh : Nat := 0x2_003c
-/-- The doorbell of a slot. That of the command ring is number 0. -/
-def doorbell (slot : Nat) : Nat := 0x3_0000 + 4 * slot
-
 /-- The events of the ring. -/
 abbrev events : Nat := 32
 
@@ -114,7 +103,7 @@ def Config.fills (c : Config) : Nat := (c.slots + 1) * 96
 /-- One endpoint of one slot. -/
 structure Lane where
   /-- 0: closed. 1: open and idle. 2: with a request. 3: the request is over, but the device still has to
-  confirm it. 4: failed. 5: failed, and the controller may still use the buffer. In lane 3 of a slot, which is
+  confirm it. 4: failed, or its device got no address. 5: failed, and the controller may still use the buffer. In lane 3 of a slot, which is
   no endpoint, 1 says that the slot is in use. -/
   mode : Nat
   /-- The cycle bit of its next entries. -/
@@ -516,7 +505,8 @@ def completed (c : Config) (s : State) (code slot : Nat) : Answer :=
       (close (close (close (close s' 0) 1) 2) 3, [],
         freed (s.lanes (key + 0)) ++ freed (s.lanes (key + 1)) ++ freed (s.lanes (key + 2)) ++
           closed s.ticket (some 0))
-  else if code ≠ 1 then over s' none
+  -- A device that got no address keeps its slot closed: the controller may still use its context and its ring.
+  else if code ≠ 1 then over (if s.kind = 11 then s'.set key { s.lanes key with mode := 4 } else s') none
   else if s.kind = 11 then over (s'.opens key 1) (some 0)
   else if s.kind = 12 then
     over ((s'.opens (key + 1) s.shape.first.number).opens (key + 2) s.shape.second.number) (some 0)
@@ -537,10 +527,11 @@ def event (c : Config) (s : State) (a b d e : Nat) : Answer :=
     else quiet s
   else if type = 33 then
     if s.work = 1 then
-      if entry = c.base + 2048 then completed c s code (bits e 24 8) else quiet s
+      -- Code 25 is no end of a command. It says that the ring stands still, and nobody asked for that.
+      if entry = c.base + 2048 then if code = 25 then fail s else completed c s code (bits e 24 8) else quiet s
     else if s.work = 3 ∧ code = 25 then
-      -- The ring stands still, so the driver may say where it goes on.
-      ({ s with work := 0, cycle := 1 },
+      -- The ring stands still, so the driver may say where it goes on. The device got no address.
+      ({ s with work := 0, cycle := 1 }.set (4 * s.slot) { s.lanes (4 * s.slot) with mode := 4 },
         [.store (c.base + 2048) [0, 0, 0, 0] 3, .write commandLow (low (c.base + 2048) + 1),
           .write commandHigh (high (c.base + 2048))], [])
     else quiet s

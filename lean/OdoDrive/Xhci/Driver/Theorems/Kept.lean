@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
 import OdoDrive.Confined.Theorems
-import OdoDrive.Xhci.Driver.Theorems.Events
+import OdoDrive.Xhci.Driver.Theorems.Careful
 import OdoDrive.Xhci.Driver.Theorems.Lists
 
 /-!
@@ -32,7 +32,7 @@ theorem begins_good {registers : Nat → Nat} (h : c.Agrees registers) :
           filled := fun h => by rcases h with h | h <;> cases h
           small := rfl, nowhere := rfl, lanes := fun k _ => (has_none (l := .fresh) (by decide) (by decide)).mpr rfl
           control := ⟨nofun, fun _ h => by cases h⟩, settling := ⟨nofun, fun _ h => by cases h⟩
-          command := ⟨(by rintro (h | h) <;> cases h), nofun⟩ }
+          command := ⟨(by rintro (h | h) <;> cases h), nofun, nofun⟩ }
 
 /-- One more call. -/
 theorem Inv.next (z : c.Sizes) {h : History driver} {loans : Loans Work} (inv : Inv c h.state h.trace h.time h.said loans)
@@ -58,6 +58,31 @@ theorem always {h : History driver} (v : c.Valid) (happens : driver.Happens c h)
   induction happens with
   | start registers agrees => exact ⟨_, begins_good agrees⟩
   | next i _ ih => obtain ⟨_, inv⟩ := ih; exact inv.next v.sizes i
+
+/-- The ports have numbers of one byte, and there is no port 0. -/
+theorem ports_numbered {h : History driver} (happens : driver.Happens c h) : ∀ p ∈ c.ports, 1 ≤ p ∧ p ≤ 255 := by
+  induction happens with
+  | start registers agrees =>
+    obtain ⟨-, hp, -⟩ := agrees
+    exact fun p h => ⟨(hp p h).1, by have := (hp p h).2; unfold bits at this; omega⟩
+  | next i _ ih => exact ih
+
+/-- **Nothing is written under the controller's eyes,** at any time. -/
+theorem always_kempt {h : History driver} (v : c.Valid) (happens : driver.Happens c h) : Kempt c h.state h.trace := by
+  induction happens with
+  | start registers _ => exact begins_kempt c registers
+  | @next h i before ih =>
+    obtain ⟨_, inv⟩ := always v before
+    obtain ⟨_, after⟩ := always v (before.next i)
+    have ports := ports_numbered before
+    have k : Kempt c { h.state with port := 0 } h.trace := ih.same ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    have g : Good c { h.state with port := 0 } h.trace h.time _ := inv.good.waits _ _ _ _ _ _ _ _ _ _
+    have kn := after.good.kept
+    cases i with
+    | submit q => exact k.submits v.sizes g ports q kn
+    | register r x => exact k.hears v.sizes g ports r x ⟨trivial, inv.good.kept⟩ kn
+    | words a ws f => exact k.loadeds v.sizes g inv.turned a f ws ⟨trivial, inv.good.kept⟩ kn
+    | time now => exact k.ticks v.sizes g now kn
 
 /-- **The main theorem for the xHCI driver.** At every moment, whatever the controller, its ports and its devices say, all
 memory that the controller may touch is memory that the driver was given for it. -/
@@ -152,6 +177,12 @@ theorem lines_apart (v : c.Valid) {t : Trace} (k : t.Kept (Allows c)) {n : Nat} 
     rw [told.size h1]
     simp only [Config.device]
     rcases z.context with h | h <;> rw [h] <;> omega
+  case context slot b =>
+    obtain ⟨size, h1, rfl⟩ := ht
+    obtain ⟨_, _, rfl⟩ := at_
+    rw [told.size h1]
+    simp only [Config.device]
+    rcases z.context with h | h <;> rw [h] <;> omega
   case events b m =>
     obtain ⟨rfl, rfl⟩ := at_
     subst ht
@@ -217,6 +248,8 @@ theorem driver_keeps : driver.Promise := by
     confined := fun _ _ v p => transferAddresses_in_driverRegion v p
     stores_inside := fun c h v p _ _ _ hs => (rules (Config.Valid.sizes v)).stores_inside (kept v p) hs
     handed_last := fun c h v p a words last hs q s word f o ap => stores_whole v (kept v p) hs f o ap
+    stores_free := fun c h v p a words last q hs => Hardware.stores_free (always_kempt v p).careful hs
+    writes_known := fun c h v p r x hs => Hardware.writes_known (always_kempt v p).careful hs
     lines_apart := fun c h n v p hl a words last hs q s f hw ht => lines_apart v (kept v p) hl hs f hw ht
     asks_last := fun c h i v p => by
       cases i with

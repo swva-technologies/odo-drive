@@ -561,7 +561,9 @@ def completed (m : M) (code n : UInt64) : M :=
       let m := freed m 63 (mine + 2) (by decide)
       let m := tell m 66 6 ticket 0 (by decide)
       quiet (mode (mode (mode (mode (work m 0) mine 0) (mine + 1) 0) (mine + 2) 0) (mine + 3) 0)
-  else if code ≠ 1 then quiet (over (work m 0) 5 ticket 0)
+  else if code ≠ 1 then
+    let m := over (work m 0) 5 ticket 0
+    quiet (if kind = 11 then mode m mine 4 else m)
   else
     let m := over (work m 0) 6 ticket 0
     if kind = 11 then quiet (opens m mine 1)
@@ -575,6 +577,7 @@ def completed (m : M) (code n : UInt64) : M :=
 def restarts (m : M) : M :=
   let b := base m
   let m := (work m 0).set 44 1 (by decide)
+  let m := mode m (4 * m.get 31 (by decide)) 4
   let m := store m 800 (b + 2048) 0 0 0 0 (by decide)
   let m := write m 807 0x10018 (low (b + 2048) + 1) (by decide)
   finish (write m 810 0x1001c (high (b + 2048)) (by decide)) 813
@@ -594,7 +597,7 @@ def event (m : M) (entry d e : UInt64) : M :=
   else if type = 33 then
     let w := m.get 28 (by decide)
     if w = 1 then
-      if entry = base m + 2048 then completed m code (e / 16777216 % 256) else quiet m
+      if entry = base m + 2048 then if code = 25 then fail m else completed m code (e / 16777216 % 256) else quiet m
     else if w = 3 ∧ code = 25 then restarts m
     else quiet m
   else if type = 34 then quiet (look m (m.get 15 (by decide)))

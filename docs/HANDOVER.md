@@ -6,7 +6,7 @@ Ethernet.
 
 ## What to pin
 
-The commit on `main` that merges version 0.1.10. Lean 4.37.1, Rust 1.94.1, no dependencies. It holds the drivers for SD
+The commit on `main` that merges version 0.1.11. Lean 4.37.1, Rust 1.94.1, no dependencies. It holds the drivers for SD
 cards, USB and Ethernet.
 
 | | |
@@ -21,7 +21,7 @@ All in the module `OdoDrive.Sdhci.Driver.Theorems.Promises`, unless another is n
 | Theorem | Says |
 |---|---|
 | `OdoDrive.Sdhci.transferAddresses_in_driverRegion` | **every address and length that the controller follows lies in the memory that the driver was given,** on every input |
-| `OdoDrive.Sdhci.driver_keeps` | all of `Driver.Promise`: each completion ends one request once, no buffer goes back while the device may write to it, every request ends in time |
+| `OdoDrive.Sdhci.driver_keeps` | all of `Driver.Promise`: each completion ends one request once, no buffer goes back while the device may write to it, every request ends in time. **Nothing is written where the controller may be at work** (`stores_free`), and only registers are written whose part in this is known (`writes_known`) |
 | `OdoDrive.Sdhci.card_keeps` | all of `Sdhci.Card.Promise`: a request outside the card is refused, the command and the place on the card are those that were asked for, the size is what the card says. While a request is open, the driver asks to be called no later than at the end of its limit. The signals of a slot go back to 3.3 volts only after a cut of its power, and a caller that looks after each call sees every cut |
 | `OdoDrive.Sdhci.failed_write_doubted`, `doubt_stays` and `doubtful_flush_fails` | the next flush after a failed write fails too (decision D28) |
 | `OdoDrive.Sdhci.questions_end` | a call reads at most 23 registers in a row after the first |
@@ -58,6 +58,23 @@ All in the module `OdoDrive.Sdhci.Driver.Theorems.Promises`, unless another is n
 
 All of these use only `propext`, `Classical.choice` and `Quot.sound`. The list with their exact statements is
 `lean/OdoDriveAudit/Kept.lean`, and the words they use are defined in `lean/OdoDrive/Promises/Spec.lean`.
+
+## New in 0.1.11
+
+Three gaps in the statements are closed, for all three drivers. Before, they were kept by the SD card and Ethernet drivers but not promised.
+
+| Gap | Now |
+|---|---|
+| A descriptor could be written again while the controller may still read it. The model has a store as one step, and memory does not | `Driver.Promise.stores_free`. What is left to assume is A8 of the [threat model](THREAT_MODEL.md) |
+| The address of a device's context could be zero, and the model then said nothing | `Xhci.hardware` follows a zero like any other address |
+| Registers that the model does not name were free to write | `Driver.Promise.writes_known`, with the list `Hardware.Known` of each controller |
+
+**The linked code of the USB driver changed in two places,** decisions D59 and D60. No call of its Rust interface changed. In both the driver
+could have written to memory of its own that the controller might still read. A controller that finds half of an address there could
+have gone outside of what it was given. The first cannot happen in the whole driver, the second needs a controller that sends
+an event nobody asked for, against the standard. Use 0.1.11 or later for USB.
+
+A proof that builds a `Hardware` or a `Driver.Promise` of its own has to fill the new fields: `Leaves`, `Uses`, `Known`, and the two promises.
 
 ## What Odo has to do
 
@@ -125,7 +142,7 @@ In [the plan](../planning/PLAN.md), steps 3 to 7. They are instruction counts an
 
 ## What is trusted or not proved
 
-- **Assumptions A1 to A7** of the [threat model](THREAT_MODEL.md). The one to know: when the controller says that it is
+- **Assumptions A1 to A8** of the [threat model](THREAT_MODEL.md). The one to know: when the controller says that it is
   done, it is (A3).
 - **That the files say what the standard means:** `lean/OdoDrive/Hardware/Sdhci/Spec.lean`, the same for
   `Xhci` and `Gem`, and the specifications.

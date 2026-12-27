@@ -61,6 +61,11 @@ technical choice made while planning; the maintainer can change any of them. Num
 | D53 | Of the modes at 1.8 volts, the driver takes SDR104, and SDR50 if the card has no SDR104. Not DDR50, and it asks for no more than the current that every card may draw | Default |
 | D54 | If the way to 1.8 volts, or something there, fails three times, the card runs at 3.3 volts until no card is found | Default |
 | D55 | The controller is tuned once for each start of a card, and not again while it runs. If the right moment to listen drifts away, a request fails, and the card starts again | Default |
+| D56 | A driver stores nothing where its controller may be at work: `stores_free`. What the controller showed is the only sign that it has left | Default |
+| D57 | A driver writes only registers that its `Hardware` names, with what they do to memory: `writes_known` | Default |
+| D58 | An xHCI takes a zero in its array of contexts for an address like any other. The context that a command gave to a device is a place of its own | Default |
+| D59 | A device that got no address keeps its slot closed until the slot is given back. The controller may still use what the command named | Default |
+| D60 | An event that says that the command ring stands still, when nobody asked for that, is a failure of the controller | Default |
 
 ## D7: a core that lists actions
 
@@ -191,3 +196,29 @@ A caller that does not switch harms nobody. The card does not answer, and after 
 The standard has a timer and a sign of the controller for tuning again. The controller of the Raspberry Pi 5 says that it
 needs no timer. Tuning again while requests run is a second way through the driver that no emulator can test, because its
 signals do not drift. A real board has to show whether it is needed.
+
+## D56: a store is not one step
+
+In the model a store puts all its words into memory at once. A device that reads meanwhile can find some old words and
+some new ones. The model could let the device see any mix of the two. Then each proof about a descriptor would have to
+speak about all mixes. Instead the driver promises not to store there at all while the controller may be reading. So no
+mix is ever seen, and the model with one step is exact.
+
+When a controller has left a place is said in `Leaves`, for each kind of controller, and only by what it showed. One
+case is left: a descriptor that says that it is the driver's. The controller may look at it at any time, and finds the word that
+hands it over last. That it does not act on the other words before is assumption A8 of the [threat model](THREAT_MODEL.md).
+
+## D57: known registers
+
+A register that the model does not name could hold an address. The address for SDMA of an SDHCI controller is one. The
+main theorem says nothing of a write there, because the model does not know of it. So the driver may only write what is in
+the list of its controller, and whoever adds a register to the list has to say what it does.
+
+## D59 and D60: found by the proof
+
+If Address Device failed, the USB driver left the slot as it was, and would have taken a second attempt in the same slot. That
+one clears the context first, and the controller may still use it. The part that knows the devices never
+asks for that: it gives the slot back. So the running driver did not do it, but the promise is about any order.
+
+In the same way, the driver took an unasked "stopped" for the end of its command. It then went on to use the memory of a command
+that the controller could still carry out. A controller that read half of a new address there could have gone outside of its memory.

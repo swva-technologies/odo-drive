@@ -37,6 +37,30 @@ def tableLow : Nat := 0x58
 /-- ADMA System Address, high half. -/
 def tableHigh : Nat := 0x5c
 
+/-! These say nothing about memory. Block Size holds the boundary at which SDMA stops, which is not used. -/
+
+/-- Block Size: how many bytes a block has. -/
+def blockSize : Nat := 0x04
+/-- Power Control: the supply of the card. -/
+def power : Nat := 0x29
+/-- Clock Control: bit 0 turns the clock on, bit 1 says that it is stable, bit 2 gives it to the card. -/
+def clockControl : Nat := 0x2c
+/-- Timeout Control: how long the controller waits for data. -/
+def timeout : Nat := 0x2e
+/-- Which events `status` shows. -/
+def statusEnable : Nat := 0x34
+/-- Which errors it shows. -/
+def errorEnable : Nat := 0x36
+/-- Which events raise an interrupt. -/
+def signals : Nat := 0x38
+/-- Which errors do. -/
+def errorSignals : Nat := 0x3a
+
+/-- The registers whose part in this is known. The address for SDMA, at 0, is not among them. -/
+def registers : List Nat :=
+  [transferMode, command, blockCount, argument, hostControl, softwareReset, status, hostControl2, tableLow, tableHigh,
+    blockSize, power, clockControl, timeout, statusEnable, errorEnable, signals, errorSignals]
+
 /-- A reset of everything puts every register back to zero. -/
 def resets : Event → Bool
   | .write 0x2f v => bit v 0
@@ -77,6 +101,18 @@ def Place.Reads (t : Trace) (p : Place) (word address : Nat) : Prop :=
 /-- How many bytes the entry with this first word names. Zero stands for 65,536. -/
 def lengthOf (word : Nat) : Nat := if bits word 16 16 = 0 then 65536 else bits word 16 16
 
+/-- The controller shows that no data are on their way any more. `hardware` uses it twice. -/
+def Over (e : Event) (t : Trace) : Prop :=
+  -- Transfer Complete, which was cleared after the command before this one.
+  (∃ v, e = .read status v ∧ bit v 1 ∧ ∃ before c since, t = since ++ .write command c :: before ∧
+    bit c 5 ∧ (∀ e ∈ since, ∀ c', e ≠ .write command c') ∧
+    ∃ older v' between, before = between ++ .write status v' :: older ∧ bit v' 1 ∧
+      ∀ e ∈ between, ∀ c', e ≠ .write command c') ∨
+  -- Or a reset that has ended, of everything or of the data line.
+  ∃ v v' since before n, (n = 0 ∨ n = 2) ∧ e = .read softwareReset v ∧ ¬ bit v n ∧
+    t = since ++ .write softwareReset v' :: before ∧ bit v' n ∧
+    ∀ e ∈ since, ∀ c', e ≠ .write command c'
+
 /-- What an SD host controller follows. -/
 def hardware : Hardware where
   Place := Place
@@ -98,15 +134,10 @@ def hardware : Hardware where
       s = ⟨address, lengthOf word⟩
   Writes _ := False
   Owner _ _ _ _ := False
-  Done e t _ :=
-    -- Transfer Complete, which was cleared after the command before this one.
-    (∃ v, e = .read status v ∧ bit v 1 ∧ ∃ before c since, t = since ++ .write command c :: before ∧
-      bit c 5 ∧ (∀ e ∈ since, ∀ c', e ≠ .write command c') ∧
-      ∃ older v' between, before = between ++ .write status v' :: older ∧ bit v' 1 ∧
-        ∀ e ∈ between, ∀ c', e ≠ .write command c') ∨
-    -- Or a reset that has ended, of everything or of the data line.
-    ∃ v v' since before n, (n = 0 ∨ n = 2) ∧ e = .read softwareReset v ∧ ¬ bit v n ∧
-      t = since ++ .write softwareReset v' :: before ∧ bit v' n ∧
-      ∀ e ∈ since, ∀ c', e ≠ .write command c'
+  Done e t _ := Over e t
+  -- It walks the table while data move, and at no other time.
+  Leaves e t _ := Over e t
+  Uses _ p s := s = ⟨p.entry, p.size⟩
+  Known r := r ∈ registers
 
 end OdoDrive.Sdhci

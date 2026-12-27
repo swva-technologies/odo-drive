@@ -51,6 +51,30 @@ def receiveHigh : Nat := 0x4d4
 /-- The high half of the address of every transmit ring. -/
 def transmitHigh : Nat := 0x4c8
 
+/-! These say nothing about memory. -/
+
+/-- Network Configuration: speed, what is received, and the clock for the link chip. -/
+def configuration : Nat := 0x004
+/-- User Input/Output: the kind of pins to the link chip. -/
+def userPins : Nat := 0x00c
+/-- Receive Status. -/
+def receiveStatus : Nat := 0x020
+/-- Interrupt Status of the first queue. -/
+def interrupts : Nat := 0x024
+/-- Interrupt Enable. -/
+def enable : Nat := 0x028
+/-- Interrupt Disable of a queue. -/
+def disable (queue : Nat) : Nat := if queue = 0 then 0x02c else 0x620 + 4 * (queue - 1)
+/-- PHY Maintenance: one word to or from the link chip. -/
+def management : Nat := 0x034
+
+/-- The registers whose part in this is known. Those of the queues are known for the queues 0 to 7. -/
+def Known (r : Nat) : Prop :=
+  r ∈ [control, dma, transmitStatus, receiveHigh, transmitHigh, configuration, userPins, receiveStatus, interrupts, enable,
+    management] ∨
+    ∃ queue, queue < 8 ∧ (r = receiveRing queue ∨ r = transmitRing queue ∨ r = disable queue ∨
+      1 ≤ queue ∧ r = bufferUnits queue)
+
 /-- What a register may hold. The caller hands the controller over with receiving and sending
 off (duty C1), and there is no reset. -/
 abbrev Register (t : Trace) := t.Register (fun _ => false) (· == control)
@@ -97,6 +121,11 @@ def BufferSize (t : Trace) (queue size : Nat) : Prop :=
       else ∃ v, Register t (bufferUnits queue) v ∧ units = bits v 0 8) ∧
     (units = 0 ∨ size = 64 * units)
 
+/-- The controller shows receiving and sending off, and nothing more on its way out. `hardware` uses it twice. -/
+def Stands (e : Event) (t : Trace) : Prop :=
+  ∃ v c, e = .read transmitStatus v ∧ ¬ bit v 3 ∧ Register t control c ∧
+    ¬ bit c 2 ∧ ¬ bit c 3 ∧ .read control c ∈ t.takeWhile fun e => e != .write control c
+
 /-- What a Cadence GEM follows. -/
 def hardware : Hardware where
   Place := Place
@@ -133,8 +162,13 @@ def hardware : Hardware where
           s.Within ⟨OdoDrive.wide (first / 4 * 4) high, size⟩) ∨
         read = 1 ∧ bit (words.getD 1 0) 31 ∧ ¬ bit second 31 ∧
           s.Within ⟨OdoDrive.wide first high, bits second 0 14⟩) ∨
-    -- Or it shows receiving and sending off, and nothing more on its way out.
-    ∃ v c, e = .read transmitStatus v ∧ ¬ bit v 3 ∧ Register t control c ∧
-      ¬ bit c 2 ∧ ¬ bit c 3 ∧ .read control c ∈ t.takeWhile fun e => e != .write control c
+    -- Or it stands still.
+    Stands e t
+  -- It goes round its rings until it stands still. A descriptor in them is not left, but it changes hands.
+  Leaves e t _ := Stands e t
+  Uses t p s := (∃ size, Size t size ∧ s = ⟨p.entry, size⟩) ∧
+    -- The word that says whose it is did not say that it is the driver's, neither when it was written nor since.
+    ¬ t.Said (bit · (if p.receives then 0 else 31)) (if p.receives then p.entry else p.entry + 4)
+  Known := Known
 
 end OdoDrive.Gem

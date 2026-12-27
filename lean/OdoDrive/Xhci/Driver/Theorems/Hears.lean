@@ -319,7 +319,7 @@ theorem Good.sends (z : c.Sizes) (g : Good c s t time loans) (hr : s.phase = run
             rw [hsend, added_append, List.append_assoc, added_cons, List.append_assoc]
             refine holds_store (P := fun _ => False) ?_ id (by simp)
             simp only [List.forall_mem_cons]
-            exact ⟨fine_bell, nofun⟩⟩ }
+            exact ⟨fine_bell, nofun⟩, nofun⟩ }
 
 /-- Going on with the ports adds at most a question. -/
 theorem onward_is (s : State) (before : List Action) : ∃ l, onward c s before = (s, before ++ l, []) ∧

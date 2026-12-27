@@ -41,4 +41,14 @@ structure Hardware.Rules (h : Hardware) (g : Grant) where
   stores : ∀ {a words last t}, Allows (.store a words last) t →
     Span.Within ⟨a, 4 * words.length⟩ g.rings
 
+/-- What a driver shows of each event besides: a store is where the controller is not at work, and a register that is
+written is known. With `Trace.Kept` this gives `Driver.Promise.stores_free` and `Driver.Promise.writes_known`. -/
+def Hardware.Careful (h : Hardware) : Event → Trace → Prop
+  | .store a words _, t => ∀ p s, h.At t p → h.Uses t p s → Span.Apart ⟨a, 4 * words.length⟩ s
+  | .write r _, _ => h.Known r
+  | _, _ => True
+
+/-- The controller is nowhere: it never began, or it left. -/
+def Hardware.Away (h : Hardware) (t : Trace) : Prop := ∀ p, ¬ h.At t p
+
 end OdoDrive
