@@ -6,7 +6,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use crate::machines::raspi5b;
+use crate::machines::{raspi5b, PI};
 use crate::user::converse;
 
 /// The names of the machines for the program, and what QEMU gets for them.
@@ -16,9 +16,6 @@ const MACHINES: [(&str, &str); 4] = [
     ("net-rp1-emulated", PI),
     (BOARD, PI),
 ];
-/// The emulated Raspberry Pi 5, for QEMU. It starts as the firmware leaves a real one with `pciex4_reset=0`: with the
-/// way to the chip RP1 open.
-const PI: &str = "-machine raspi5b,pcie2-preinit=on -m 4G";
 /// The run of the program for a real board.
 const BOARD: &str = "net-rp1-as-on-a-board";
 

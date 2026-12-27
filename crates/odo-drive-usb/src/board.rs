@@ -63,8 +63,9 @@ pub mod dwc3 {
     pub const PLAIN: &[Bits] = &[HOST];
 
     /// The Raspberry Pi 5: the two controllers in its RP1, by the properties that its device tree gives them.
-    /// Between them they have the board's four sockets, so each has two ports for USB 2. The ports for USB 3 come
-    /// after those.
+    /// Between them they have the board's four sockets, so each has two ports for USB 2. That these
+    /// come before the one for USB 3 is not confirmed: in the emulated board they are 2 and 3. The controller says it
+    /// itself, in its Supported Protocol capabilities.
     pub mod rp1 {
         use super::{Bits, HOST, LINK2, LINK3, USER_CONTROL1};
         use crate::Board;

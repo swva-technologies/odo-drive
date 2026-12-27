@@ -180,6 +180,15 @@ const FAULTS: &[Fault] = &[
         "is not imported from",
     ),
     Fault {
+        name: "a controller that waits before it reads its table of events",
+        file: "lean/OdoDrive/Hardware/Xhci/Spec.lean",
+        replaces: Some("(Runs t ∨ Names t i) ∧"),
+        text: "Runs t ∧",
+        imported: None,
+        gate: Gate::Build,
+        says: "Examples.lean",
+    },
+    Fault {
         name: "a controller that forgets the queues nobody uses",
         file: GEM,
         replaces: Some("queue = 0 ∨ queue < 16 ∧ ∀ v, .read design v ∈ t → bit v queue"),

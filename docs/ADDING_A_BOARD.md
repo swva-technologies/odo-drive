@@ -69,7 +69,7 @@ Both run the same program, byte for byte, with the same driver in it: `cargo xta
 | Board part | none | `dwc3::PLAIN`: one register | the module `rp1`: four registers |
 | Lines of code for it | 0 | 1 | 40 |
 | Lines of proof for it | 0 | 0 | 0 |
-| Run | yes, emulated | yes, emulated | not yet: step 6 of the plan |
+| Run | yes, emulated | yes, emulated | yes, emulated |
 
 | Ethernet | Xilinx Versal | Xilinx ZynqMP | Raspberry Pi 5 |
 |---|---|---|---|

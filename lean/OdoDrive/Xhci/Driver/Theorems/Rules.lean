@@ -132,12 +132,39 @@ def Aim (c : Config) (r v : Nat) : Prop :=
 /-- Every register holds what it may. -/
 def Aimed (c : Config) (t : Trace) : Prop := ∀ r v, Register t r v → Aim c r v
 
+/-- Each register holds what it may, or zero after a reset. -/
+def Held (c : Config) (t : Trace) : Prop := ∀ r v, r ≠ usbCommand → Register t r v → Aim c r v ∨ v = 0
+
+/-- A register that says where a table of segments is. -/
+abbrev OfTable (r : Nat) : Prop :=
+  0x2_0028 ≤ r ∧ r < 0x2_8028 ∧ (r % 32 = 8 ∨ r % 32 = 16 ∨ r % 32 = 20)
+
+/-- A controller may read its table of segments now: all is prepared, and only the first interrupter has one. -/
+structure Tabled (c : Config) (t : Trace) (i : Nat) : Prop where
+  /-- The first interrupter. -/
+  first : i = 0
+  /-- What the controller said of itself is known. -/
+  told : Told c t
+  /-- The memory is filled. -/
+  filled : Filled c t
+  /-- No register holds anything unknown. -/
+  held : Held c t
+  /-- The low half of the address. -/
+  lower : ∀ v, Register t (tableLow 0) v → v = low (c.base + 2112)
+  /-- The high half. -/
+  upper : ∀ v, Register t (tableHigh 0) v → v = high (c.base + 2112)
+
+/-- Whoever has segments has them where they belong. -/
+def Early (c : Config) (t : Trace) : Prop :=
+  ∀ i, i < interrupters → ∀ n, Register t (segments i) n → bits n 0 16 ≠ 0 → Tabled c t i
+
 /-- What the driver lets happen. -/
 def Allows (c : Config) : Event → Trace → Prop
   | .store at_ ws last, _ => last = 3 ∧ ∃ i a b d e, i < c.cells ∧ at_ = c.base + 16 * i ∧
       ws = [a, b, d, e] ∧ Okay c i a b d e
   | .write r v, t => (Aim c r v ∨ r = usbCommand) ∧
-      (r = usbCommand → bit v 0 → bit v 1 = false ∧ Told c t ∧ Filled c t ∧ ∀ r v, r ≠ usbCommand → Register t r v → Aim c r v)
+      (r = usbCommand → bit v 0 → bit v 1 = false ∧ Told c t ∧ Filled c t ∧ ∀ r v, r ≠ usbCommand → Register t r v → Aim c r v) ∧
+      (OfTable r → Early c (.write r v :: t))
   | _, _ => True
 
 /-- What the configuration gives, in numbers. -/
@@ -247,7 +274,7 @@ theorem runs_ready {t : Trace} (k : t.Kept (Allows c)) (r : Runs t) :
         · have h1 : bit v' 1 = false := by simpa using h1
           rw [register_write (.inr h1), ite_eq_left rfl] at h
           subst h
-          obtain ⟨-, h2, h3, h4⟩ := ha.2 rfl b
+          obtain ⟨-, h2, h3, h4⟩ := ha.2.1 rfl b
           refine ⟨h2.more, h3, fun r v hr h => ?_⟩
           rw [register_write (.inr h1), ite_eq_right (Ne.symm hr)] at h
           exact h4 r v hr h
@@ -391,9 +418,6 @@ theorem input_okay {t : Trace} (z : c.Sizes) (f : Filled c t) {slot e b : Nat} (
   simp only [show n / 256 = slot by omega, show n % 256 = k by omega] at ok
   rw [ite_eq_right (by omega), ite_eq_left hs.2] at ok
   exact ok.1 hk2.2 hm hk2.1
-
-/-- Each register holds what it may, or zero after a reset. -/
-def Held (c : Config) (t : Trace) : Prop := ∀ r v, r ≠ usbCommand → Register t r v → Aim c r v ∨ v = 0
 
 theorem Held.more {t : Trace} {e : Event} (h : Held c t) (ha : Allows c e t) : Held c (e :: t) := by
   intro r v hr hv
@@ -539,31 +563,43 @@ theorem moves {t : Trace} (z : c.Sizes) {p q : Place} (h : Prepared c t p) (m : 
 
 /-- It begins only at such places. -/
 theorem begins {t : Trace} (z : c.Sizes) (k : t.Kept (Allows c)) {p : Place} (h : walk.Begins t p) : Prepared c t p := by
-  obtain ⟨r, h⟩ := h
-  obtain ⟨told, f, aim⟩ := runs_ready k r
-  refine ⟨?_, told, f, fun r v hr hv => .inl (aim r v hr hv)⟩
+  have ready : Runs t → Told c t ∧ Filled c t ∧ Held c t ∧ ∀ r v, r ≠ usbCommand → Register t r v → Aim c r v := fun r =>
+    have ⟨told, f, aim⟩ := runs_ready k r
+    ⟨told, f, fun r v hr hv => .inl (aim r v hr hv), aim⟩
   have := z.aligned.2.2
-  cases p <;> simp only at h
+  cases p <;> simp only [walk] at h
   case array a =>
-    obtain ⟨x, y, hx, hy, rfl⟩ := h
+    obtain ⟨r, x, y, hx, hy, rfl⟩ := h
+    obtain ⟨told, f, held, aim⟩ := ready r
+    refine ⟨?_, told, f, held⟩
     rw [(aim _ _ (by decide) hx).2.1 rfl, (aim _ _ (by decide) hy).2.2.1 rfl]
     exact wide_aligned 6 rfl (by decide) (by omega)
   case command a cy =>
-    obtain ⟨⟨x, y, hx, hy, rfl⟩, -⟩ := h
+    obtain ⟨r, ⟨x, y, hx, hy, rfl⟩, -⟩ := h
+    obtain ⟨told, f, held, aim⟩ := ready r
     obtain ⟨n, hn, e⟩ := (aim _ _ (by decide) hx).2.2.2.1 rfl
+    refine ⟨?_, told, f, held⟩
     rw [e, (aim _ _ (by decide) hy).2.2.2.2.1 rfl]
     refine ⟨0, by decide, ?_⟩
     unfold wide low high; omega
   case table i a =>
-    obtain ⟨hi, ⟨n, hn, h0⟩, x, y, hx, hy, rfl⟩ := h
-    have e := (aim _ _ (by unfold segments usbCommand; omega) hn).2.2.2.2.2.2.2 i hi rfl
-    split at e
-    · next h =>
-      subst h
-      refine ⟨rfl, ?_⟩
-      rw [(aim _ _ (by decide) hx).2.2.2.2.2.1 rfl, (aim _ _ (by decide) hy).2.2.2.2.2.2.1 rfl]
-      exact wide_aligned 6 rfl (by decide) (by omega)
-    · subst e; exact absurd h0 (by simp [bits])
+    obtain ⟨r, hi, ⟨n, hn, h0⟩, x, y, hx, hy, rfl⟩ := h
+    have tabled : Tabled c t i := by
+      rcases r with r | ⟨r, v, before, rfl, hr⟩
+      · obtain ⟨told, f, held, aim⟩ := ready r
+        have e := (aim _ _ (by unfold segments usbCommand; omega) hn).2.2.2.2.2.2.2 i hi rfl
+        split at e
+        · next h =>
+          exact ⟨h, told, f, held, fun v hv => (aim _ _ (by decide) hv).2.2.2.2.2.1 rfl,
+            fun v hv => (aim _ _ (by decide) hv).2.2.2.2.2.2.1 rfl⟩
+        · subst e; exact absurd h0 (by simp [bits])
+      · refine k.1.2.2 ?_ i hi n hn h0
+        simp only [segments, tableLow, tableHigh, interrupters] at hr hi
+        unfold OfTable; omega
+    obtain ⟨rfl, told, f, held, h1, h2⟩ := tabled
+    refine ⟨⟨rfl, ?_⟩, told, f, held⟩
+    rw [h1 _ hx, h2 _ hy]
+    exact wide_aligned 6 rfl (by decide) (by omega)
   all_goals exact h.elim
 
 /-- **What it may touch lies in the memory that the driver was given.** -/

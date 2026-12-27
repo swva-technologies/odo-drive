@@ -19,7 +19,7 @@ use odo_drive_usb::{
     data_length, dwc3, registers, rings_length, Act, Board, Button, Driver, Event, Limits, Memory,
 };
 
-use crate::sd_machine::{address, now, pending, Counting, Lent};
+use crate::sd_machine::{address, now, pending, raised, Counting, Lent};
 use crate::vectors::{ensure, Failure};
 
 /// The most devices on any of these machines.
@@ -85,27 +85,66 @@ pub(crate) fn run(name: &str, out: &mut impl Write) -> Result<bool, Failure> {
         };
         (place, board)
     } else if name.contains("usb-rp1") {
-        // The first of the two, as a processor of a Raspberry Pi 5 sees it when the firmware has left the way to
+        // The first of the two, or on the emulated board also the second, as a processor of a Raspberry Pi 5 sees it when the firmware has left the way to
         // the chip RP1 open. The driver's own checks find out if it has not: then every register reads as ones.
-        const FIRST: usize = 0x1f_0020_0000;
+        let (start, number) = if name.contains("second") {
+            (0x1f_0030_0000, 36)
+        } else {
+            (0x1f_0020_0000, 31)
+        };
+        let emulated = name.contains("emulated");
         // SAFETY: these are the global registers of this DWC3, and nothing else uses them.
         let global = unsafe {
-            BoardRegisters::new(address(FIRST + dwc3::START), dwc3::LENGTH, dwc3::Global)
+            BoardRegisters::new(address(start + dwc3::START), dwc3::LENGTH, dwc3::Global)
         };
         dwc3::prepare(&global, dwc3::rp1::BITS).map_err(|_| Failure("no global registers", 0))?;
         let place = Place {
-            registers: (FIRST, dwc3::START),
-            pending: None,
+            registers: (start, dwc3::START),
+            pending: emulated.then_some(raised(number)),
             above: 0x10_0000_0000,
             bits: 40,
-            patience: 60_000_000,
+            patience: if emulated { PATIENCE } else { 60_000_000 },
         };
-        (place, dwc3::rp1::BOARD)
+        let ports = ports(start).ok_or(Failure("no ports for USB 2", 0))?;
+        let _ = writeln!(out, "the ports for USB 2: {ports:?}");
+        let board = Board {
+            ports,
+            ..dwc3::rp1::BOARD
+        };
+        (place, board)
     } else {
         return Ok(false);
     };
     on(&place, &board, out)?;
     Ok(true)
+}
+
+/// The two ports for USB 2, as the controller itself names them in its Supported Protocol capabilities (section 7.2 of
+/// the xHCI standard). `None` if it says anything else.
+fn ports(start: usize) -> Option<&'static [u8]> {
+    // SAFETY: these are capabilities of a controller, and reading them changes nothing.
+    let read = |offset| unsafe { address(start + offset).cast::<u32>().read_volatile() };
+    let mut at = (read(0x10) >> 16) as usize * 4;
+    // The list is short, and each step goes on by at least one word.
+    for _ in 0..32 {
+        if at == 0 || at + 12 > dwc3::START {
+            return None;
+        }
+        let head = read(at);
+        if head & 0xff == 2 && head >> 24 == 2 {
+            return match read(at + 8) & 0xffff {
+                0x0201 => Some(&[1, 2]),
+                0x0202 => Some(&[2, 3]),
+                _ => None,
+            };
+        }
+        let next = (head >> 8 & 0xff) as usize * 4;
+        if next == 0 {
+            return None;
+        }
+        at += next;
+    }
+    None
 }
 
 /// Where the controller's registers go on QEMU's `virt`, whose window for such devices begins there.
@@ -173,12 +212,15 @@ fn on(place: &Place, board: &Board, out: &mut impl Write) -> Result<(), Failure>
         calls: 0,
         heard: [None; 16],
         count: 0,
+        late: (0, 0),
     };
     script(&mut caller, out)
 }
 
 /// The keys that the user presses, by the HID Usage Tables: A, B, 5 and the left Shift.
-const KEYS: [u8; 4] = [4, 5, 34, 225];
+const KEYS: [u8; 4] = [KEY_A, 5, 34, 225];
+/// The key that the user presses until it is heard.
+const KEY_A: u8 = 4;
 /// How long the user of an emulated machine waits before pressing a key again that was not heard, in microseconds.
 /// That is longer than `cargo xtask machines` holds a key.
 const PATIENCE: u64 = 3_000_000;
@@ -241,7 +283,8 @@ fn script<M: Machine>(caller: &mut Caller<'_, M>, out: &mut impl Write) -> Resul
     let third = typed(caller, out, a)?;
     ensure(third > mouse, "two devices have the same number", 2)?;
 
-    // Nobody does anything: then there is no reason to call.
+    // Nobody does anything: then there is no reason to call. First the user may still press A again.
+    ensure(caller.event(500_000)?.is_none(), "an act of nobody", 1)?;
     let (since, calls) = (now(), caller.calls);
     ensure(caller.event(2_000_000)?.is_none(), "an act of nobody", 0)?;
     let idle = caller.calls - calls;
@@ -272,11 +315,12 @@ fn typed<M: Machine>(
     out: &mut impl Write,
     key: u8,
 ) -> Result<u64, Failure> {
-    for _ in 0..4 {
+    for before in 0..4 {
         say(out, "press a");
         if let Some(event) = caller.event(caller.patience)? {
             ensure(event.act == Act::KeyDown(key), "another key", 0)?;
             caller.expect(event.device, Act::KeyUp(key))?;
+            caller.late = (event.device, 2 * before);
             return Ok(event.device);
         }
     }
@@ -285,7 +329,7 @@ fn typed<M: Machine>(
 
 /// Has the user move the mouse until it is ready, and says which one it is.
 fn moved<M: Machine>(caller: &mut Caller<'_, M>, out: &mut impl Write) -> Result<u64, Failure> {
-    for _ in 0..4 {
+    for before in 0..4 {
         say(out, "move the mouse 5 to the right and 3 up");
         if let Some(event) = caller.event(caller.patience)? {
             // A person does not move it so exactly.
@@ -294,6 +338,7 @@ fn moved<M: Machine>(caller: &mut Caller<'_, M>, out: &mut impl Write) -> Result
                 _ => false,
             };
             ensure(right, "another way", 0)?;
+            caller.late = (event.device, before);
             return Ok(event.device);
         }
     }
@@ -309,6 +354,8 @@ struct Caller<'a, M> {
     /// What was heard and not looked at yet.
     heard: [Option<Event>; 16],
     count: usize,
+    /// The device that the user was asked for more than once, and how many acts of that may still come.
+    late: (u64, usize),
 }
 
 impl<M: Machine> Caller<'_, M> {
@@ -351,13 +398,30 @@ impl<M: Machine> Caller<'_, M> {
     /// The next act, if there is one before so much time is over.
     fn event(&mut self, patience: u64) -> Result<Option<Event>, Failure> {
         let since = now();
-        while self.count == 0 && now() - since < patience {
-            self.turn()?;
+        loop {
+            while self.count == 0 && now() - since < patience {
+                self.turn()?;
+            }
+            let event = self.heard[0].take();
+            self.heard.rotate_left(1);
+            self.count = self.count.saturating_sub(1);
+            if !event.is_some_and(|event| self.is_late(event)) {
+                return Ok(event);
+            }
         }
-        let event = self.heard[0].take();
-        self.heard.rotate_left(1);
-        self.count = self.count.saturating_sub(1);
-        Ok(event)
+    }
+
+    /// Whether this is an answer to what the user was asked again. A slow user does the same twice, and the second
+    /// time comes when the program has gone on.
+    fn is_late(&mut self, event: Event) -> bool {
+        let (device, left) = &mut self.late;
+        let again = matches!(
+            event.act,
+            Act::KeyDown(KEY_A) | Act::KeyUp(KEY_A) | Act::Moved(..)
+        );
+        let late = *left > 0 && event.device == *device && again;
+        *left -= usize::from(late);
+        late
     }
 
     /// Whether the user is a person at a real board.

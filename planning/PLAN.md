@@ -1,11 +1,11 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Plan
 
-The order of work for version 0.1.8 and after. Steps run in order, and each starts when the one before is
+The order of work for version 0.1.9 and after. Steps run in order, and each starts when the one before is
 merged. The numbers are the order.
 
-**Status: step 5 is merged. All three drivers are proved, and each runs on at least two emulated machines. The USB driver
-has a fault with a DWC3, which the Raspberry Pi 5 has: step 6. None has run on a real board.**
+**Status: step 6 is under review. All three drivers are proved, and each runs on at least two emulated machines and on the
+emulated Raspberry Pi 5. None has run on a real board.**
 
 | Step | Result | Status |
 |---|---|---|
@@ -14,7 +14,7 @@ has a fault with a DWC3, which the Raspberry Pi 5 has: step 6. None has run on a
 | 3 | SD card on SDHCI, the pilot. It is measured | merged |
 | 4 | USB on xHCI: hubs, keyboards and mice | merged |
 | 5 | Ethernet on the Cadence GEM family | merged |
-| 6 | USB in a DWC3: the order in which a controller learns where its events go | |
+| 6 | USB in a DWC3: the order in which a controller learns where its events go | under review |
 | 7 | The modes of SD cards at 1.8 volts (decision D32) | |
 
 ## The three layers
@@ -165,16 +165,16 @@ accesses to the device are counted, and their own instructions are not. No Rust 
 |---|---|---|
 | A key goes down or up | 13,188 | 26 |
 | A call when nothing has happened | 2,568 | 7 |
-| Start of the controller and of a keyboard, for 12 devices | 2,813,132 | 22,187 |
+| Start of the controller and of a keyboard, for 12 devices | 2,813,284 | 22,189 |
 
 The test fails if a key takes more than 20,000. A driver with nothing to do does not ask to be called.
 
 | Size | |
 |---|---|
-| Machine code of the cores | 21,320 bytes |
-| The cores in Lean | 1,592 lines |
-| What they have to do, in Lean: the specifications and the hardware | 2,009 lines |
-| Proofs: that the specifications keep the promises, and that the cores are the specifications | 6,829 and 4,251 lines |
+| Machine code of the cores | 21,352 bytes |
+| The cores in Lean | 1,594 lines |
+| What they have to do, in Lean: the specifications and the hardware | 2,022 lines |
+| Proofs: that the specifications keep the promises, and that the cores are the specifications | 6,954 and 4,253 lines |
 | The driver in Rust, with its registers and board parts | 944 lines |
 
 **What this says.**
@@ -241,26 +241,28 @@ The test fails if the core takes more than half as many again as the Rust versio
 
 ## Step 6: USB in a DWC3
 
-The emulated Raspberry Pi 5 got its chip RP1 on 26 December 2026. On it the USB driver hears nothing, for two reasons.
+The emulated Raspberry Pi 5 got its chip RP1 on 26 December 2026. On it the USB driver heard nothing, for two reasons.
 
-- **A fault of the driver.** It writes the two halves of the address of its table of event segments with the low one first. The
+- **A fault of the driver.** It wrote the two halves of the address of its table of event segments with the low one first. The
   xHCI in a DWC3 reads the table as soon as the low half is written, with the high half from before. Linux writes the high
   half first for each DWC3, and the emulated machine does as the chip does.
 - **The numbers of the ports.** In the emulated RP1 the port for USB 3 comes first, and the board part says last. Which is so on
   a real one is not known.
 
-**The first is also a gap in what is proved.** `lean/OdoDrive/Hardware/Xhci/Spec.lean` says that a controller uses the table only
-when it runs, and then with both halves. A DWC3 can read, and later write, at an address that was never handed over. On a
-Raspberry Pi 5 no memory lies at such an address, as far as is known. On other boards there may be some.
+**The first was also a gap in what was proved.** The model of the controller said that it uses the table only when it runs, and
+then with both halves. A DWC3 could read, and later write, at an address that was never handed over. On a Raspberry Pi 5 no
+memory lies at such an address, as far as is known. On other boards there may be some.
 
 | Row | Work | Needs |
 |---|---|---|
-| 6.1 | The model of the controller: the table can be read at each write of its address | |
+| 6.1 | The model of the controller: the table can be read at each write of its address or its size, unless it has no segment | |
 | 6.2 | An order of the writes that is right for a DWC3 and for every other xHCI, with proof | 6.1 |
 | 6.3 | A hostile controller that reads the table early, and a planted fault | 6.2 |
 | 6.4 | The test on both of RP1's controllers, with the numbers of the ports as the controller says them | 6.2 |
 
-A trial of 6.2 and 6.4 in a copy, without proof, ran the whole test on both controllers of the emulated RP1, on `virt` and on Versal.
+**The order.** Both halves of the address are written while the table has no segment, high half first. Then it gets its one
+segment, and both halves are written once more. At each of these writes a controller finds either no segment or the right
+address. QEMU's `virt` reads the table with the high half, a DWC3 with the low one, and both work.
 
 ## Machines for the tests
 
@@ -269,7 +271,7 @@ Each driver has at least two. All exist, so nothing has to be left out of the br
 | Driver | First machine | Second machine | Seen |
 |---|---|---|---|
 | SD card | `raspi5b` of `swva-technologies/rpi5_machine` | `xlnx-versal-virt`, SDHCI version 3 with ADMA2 and long addresses | both, with this driver |
-| USB | `virt` with `qemu-xhci` on PCI | `xlnx-versal-virt`, an xHCI inside a DWC3 as in RP1 | both, with this driver |
+| USB | `virt` with `qemu-xhci` on PCI | `xlnx-versal-virt`, an xHCI inside a DWC3 as in RP1 | both, with this driver. Also on `raspi5b`, with each of the two controllers in its chip RP1 |
 | Ethernet | `xlnx-versal-virt`, GEM with two queues and long addresses | `xlnx-zcu102`, another revision of it, on Cortex-A53 | both, with this driver. Also on `raspi5b`, in its chip RP1 |
 
 Cards on `virt` with `sdhci-pci` add a controller that has short addresses only.
@@ -322,6 +324,6 @@ in Odo's pull request #43, at commit `4531bc9`. They were not yet on its `main`.
 | Question | Closes in |
 |---|---|
 | How long a request takes, and whether the three drivers work on a real Raspberry Pi 5 | `docs/BOARD_TEST.md` |
-| Whether each of RP1's USB controllers has its two ports for USB 2 before the one for USB 3. In the emulated one they come after it | row 6.4 and `docs/BOARD_TEST.md` |
+| Whether each of RP1's USB controllers has its two ports for USB 2 before the one for USB 3. In the emulated one they come after it. The controller says it itself, and the test reads it there | `docs/BOARD_TEST.md` |
 | Whether a GEM can still write a frame after it says that receiving is off | `docs/BOARD_TEST.md`. RP1's data sheet does not say it |
 | How many queues RP1's GEM has, and how far it reads ahead | `docs/BOARD_TEST.md` |

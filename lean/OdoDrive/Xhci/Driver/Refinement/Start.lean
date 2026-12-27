@@ -86,7 +86,7 @@ theorem Is.address (h : Is w q m s e l n) (k : Known w) {d : UInt64} {D : Nat} (
 theorem base_lt (k : Known w) {D : Nat} (hD : D < 2 ^ 18) : (configOf w).base + D < 2 ^ 64 := by
   have := k.base; omega
 
-theorem begin_ends (h : Is w q m s 800 [] {}) (k : Known w) {most : Nat} (hm : 839 ≤ most) :
+theorem begin_ends (h : Is w q m s 800 [] {}) (k : Known w) {most : Nat} (hm : 845 ≤ most) :
     Ends w q most (begin m) (OdoDrive.Xhci.begin (configOf w) s) := by
   have b := h.c_base k
   have b1 := h.address k (lit 2048) (by decide)
@@ -99,17 +99,19 @@ theorem begin_ends (h : Is w q m s 800 [] {}) (k : Known w) {most : Nat} (hm : 8
     have := k.aligned; unfold OdoDrive.Xhci.low; omega
   have hi : ∀ {D : Nat}, D < 2 ^ 18 → OdoDrive.Xhci.high ((configOf w).base + D) < 2 ^ 32 := fun hD => high_lt (base_lt k hD)
   have sl := k.slots
-  exact ((((((((((((((((h.phase (lit 4)).cycle (lit 1) (by decide)).turn (lit 0) (by decide)).lap (lit 1) (by decide)).look
+  exact ((((((((((((((((((h.phase (lit 4)).cycle (lit 1) (by decide)).turn (lit 0) (by decide)).lap (lit 1) (by decide)).look
       h.c_ports).write (lit 800) (lit 0x10038) h.c_slots (by decide) (by omega)).write (lit 803) (lit 0x10030)
       ((low_toNat _).trans (congrArg _ b)) (by decide) (low_lt _)).write (lit 806) (lit 0x10034)
       ((high_toNat _).trans (congrArg _ b)) (by decide) (hi (D := 0) (by decide))).write (lit 809) (lit 0x10018) o1 (by decide)
       o2).write (lit 812) (lit 0x1001c) ((high_toNat _).trans (congrArg _ b1)) (by decide) (hi (by decide))).write (lit 815)
-      (lit 0x20028) (lit 1) (by decide) (by decide)).write (lit 818) (lit 0x20038) ((low_toNat _).trans (congrArg _ b2))
-      (by decide) (low_lt _)).write (lit 821) (lit 0x2003c) ((high_toNat _).trans (congrArg _ b2)) (by decide)
-      (hi (by decide))).write (lit 824) (lit 0x20030) ((low_toNat _).trans (congrArg _ b3)) (by decide) (low_lt _)).write
-      (lit 827) (lit 0x20034) ((high_toNat _).trans (congrArg _ b3)) (by decide) (hi (by decide))).write (lit 830) (lit 0x20020)
-      (lit 3) (by decide) (by decide)).write (lit 833) (lit 0x10000) (lit 5) (by decide) (by decide)
-    |>.read (lit 836) (lit 0x10004) (by decide) |>.finish (lit 839) rfl hm
+      (lit 0x20038) ((low_toNat _).trans (congrArg _ b2)) (by decide) (low_lt _)).write (lit 818) (lit 0x2003c)
+      ((high_toNat _).trans (congrArg _ b2)) (by decide) (hi (by decide))).write (lit 821) (lit 0x20034)
+      ((high_toNat _).trans (congrArg _ b3)) (by decide) (hi (by decide))).write (lit 824) (lit 0x20030)
+      ((low_toNat _).trans (congrArg _ b3)) (by decide) (low_lt _)).write (lit 827) (lit 0x20028) (lit 1) (by decide)
+      (by decide)).write (lit 830) (lit 0x20030) ((low_toNat _).trans (congrArg _ b3)) (by decide) (low_lt _)).write (lit 833)
+      (lit 0x20034) ((high_toNat _).trans (congrArg _ b3)) (by decide) (hi (by decide))).write (lit 836) (lit 0x20020)
+      (lit 3) (by decide) (by decide)).write (lit 839) (lit 0x10000) (lit 5) (by decide) (by decide)
+    |>.read (lit 842) (lit 0x10004) (by decide) |>.finish (lit 845) rfl hm
 
 /-! ### Filling the memory -/
 
@@ -345,7 +347,7 @@ theorem Is.turn_lt (h : Is w q m s e l n) : s.turn < 32 := by rw [← h.g_turn];
 
 theorem Is.g_turn' (h : Is w q m s e l n) : (m.words 45 % 32).toNat = s.turn := by rw [UInt64.toNat_mod]; exact h.g_turn
 
-theorem status_ends (h : Is w q m s 800 [] {}) (k : Known w) (v : UInt64) {most : Nat} (hm : 839 ≤ most) :
+theorem status_ends (h : Is w q m s 800 [] {}) (k : Known w) (v : UInt64) {most : Nat} (hm : 845 ≤ most) :
     Ends w q most (status m v) (OdoDrive.Xhci.status (configOf w) s v.toNat) := by
   have sl := k.slots
   have fl : ((m.words 14 + 1) * 96).toNat = (configOf w).fills := by

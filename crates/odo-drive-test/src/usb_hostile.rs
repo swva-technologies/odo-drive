@@ -111,6 +111,10 @@ pub(crate) struct Controller {
     slots_used: u32,
     segments: u32,
     table: [u32; 2],
+    /// Whether it reads the table with the low half of its address, as a DWC3 does, with the high half, or when it
+    /// begins to run. And where the table was then.
+    reads: u64,
+    latched: u64,
     dequeue: [u32; 2],
     ports: [u32; PORTS],
     /// Ports with news that no event has told yet.
@@ -164,6 +168,8 @@ impl Controller {
             slots_used: 0,
             segments: 0,
             table: [0; 2],
+            reads: seed / 2 % 3,
+            latched: 0,
             dequeue: [0; 2],
             ports: [0x2a0; PORTS],
             news: 0,
@@ -234,14 +240,27 @@ impl Controller {
         self.pair(wide(self.array) + 8 * slot as u64)
     }
 
+    /// The address of its table was written. This controller reads it with this half, unless the table has no segment.
+    fn named(&mut self, half: u64) {
+        if self.reads == half && self.segments != 0 {
+            self.latched = wide(self.table);
+            let start = self.pair(self.latched);
+            self.word(self.latched + 8);
+            self.word(start);
+        }
+    }
+
     /// The controller begins to run, and looks at what it was given.
     fn begin(&mut self) {
         self.running = true;
         self.slots = [Slot::default(); MOST + 1];
         self.command = (wide(self.commands) & !0x3f, self.commands[0] & 1, false);
         self.blame(self.segments == 1, "another number of segments");
-        let start = self.pair(wide(self.table));
-        let length = self.word(wide(self.table) + 8);
+        if self.reads == 2 {
+            self.latched = wide(self.table);
+        }
+        let start = self.pair(self.latched);
+        let length = self.word(self.latched + 8);
         let same = u64::from(length) == EVENTS && wide(self.dequeue) & !0xf == start;
         self.blame(same, "another ring of events");
         self.word(start);
@@ -277,9 +296,12 @@ impl Controller {
 
     /// Writes an event, if there is room.
     fn tell(&mut self, words: [u32; 3]) -> bool {
+        if self.wrong.is_some() {
+            return false;
+        }
         let start = wide(self.dequeue) & !0x1ff;
         let start = if self.running {
-            self.pair(wide(self.table))
+            self.pair(self.latched)
         } else {
             start
         };
@@ -724,6 +746,7 @@ impl Machine for Controller {
                 self.blame(!self.running, "a reset while it runs");
                 self.stop();
                 (self.segments, self.interrupt) = (0, false);
+                (self.table, self.latched) = ([0; 2], 0);
             }
             COMMAND if value & 1 == 0 => self.stop(),
             COMMAND => {
@@ -769,8 +792,14 @@ impl Machine for Controller {
             }
             MANAGEMENT => {}
             SEGMENTS => self.segments = value,
-            TABLE => self.table[0] = value,
-            0x2_0034 => self.table[1] = value,
+            TABLE => {
+                self.table[0] = value;
+                self.named(0);
+            }
+            0x2_0034 => {
+                self.table[1] = value;
+                self.named(1);
+            }
             DEQUEUE => self.dequeue[0] = value,
             0x2_003c => self.dequeue[1] = value,
             DOORBELL => {

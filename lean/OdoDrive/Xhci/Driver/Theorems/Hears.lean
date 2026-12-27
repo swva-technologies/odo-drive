@@ -68,7 +68,8 @@ theorem Good.enters (g : Good c s t time loans) (hp : s.phase = starting ∨ s.p
 
 theorem fine_other {P : Nat → Prop} {r v : Nat} (h0 : r ≠ usbCommand)
     (h : (0x1_0400 ≤ r ∧ r < 0x2_0028 ∨ 0x3_0000 ≤ r) ∨ r = usbStatus ∨ r = dequeueLow ∨ r = dequeueHigh) :
-    Fine c P (.write r v) := ⟨h0, aim_other h⟩
+    Fine c P (.write r v) :=
+  ⟨⟨h0, by simp only [usbStatus, dequeueLow, dequeueHigh] at h; unfold OfTable; omega⟩, aim_other h⟩
 
 theorem fine_status {P : Nat → Prop} {v : Nat} : Fine c P (.write usbStatus v) :=
   fine_other (by decide) (.inr (.inl rfl))

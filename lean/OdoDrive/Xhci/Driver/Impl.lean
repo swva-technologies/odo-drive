@@ -211,14 +211,16 @@ def begin (m : M) : M :=
   let m := write m 806 0x10034 (high b) (by decide)
   let m := write m 809 0x10018 (low (b + 2048) + 1) (by decide)
   let m := write m 812 0x1001c (high (b + 2048)) (by decide)
-  let m := write m 815 0x20028 1 (by decide)
-  let m := write m 818 0x20038 (low (b + 2560)) (by decide)
-  let m := write m 821 0x2003c (high (b + 2560)) (by decide)
+  let m := write m 815 0x20038 (low (b + 2560)) (by decide)
+  let m := write m 818 0x2003c (high (b + 2560)) (by decide)
+  let m := write m 821 0x20034 (high (b + 2112)) (by decide)
   let m := write m 824 0x20030 (low (b + 2112)) (by decide)
-  let m := write m 827 0x20034 (high (b + 2112)) (by decide)
-  let m := write m 830 0x20020 3 (by decide)
-  let m := write m 833 0x10000 5 (by decide)
-  finish (read m 836 0x10004 (by decide)) 839
+  let m := write m 827 0x20028 1 (by decide)
+  let m := write m 830 0x20030 (low (b + 2112)) (by decide)
+  let m := write m 833 0x20034 (high (b + 2112)) (by decide)
+  let m := write m 836 0x20020 3 (by decide)
+  let m := write m 839 0x10000 5 (by decide)
+  finish (read m 842 0x10004 (by decide)) 845
 
 /-- The device context of a slot. -/
 @[inline] def device (m : M) (n : UInt64) : UInt64 := base m + (m.get 14 (by decide) + 1) * 4096 + 2048 * n

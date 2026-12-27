@@ -53,6 +53,7 @@ technical choice made while planning; the maintainer can change any of them. Num
 | D45 | While frames wait to be sent, the driver tells the controller again each millisecond. It looks at the descriptors at each call and does not rely on what an interrupt says | Default |
 | D46 | The driver asks the link chip once a second whether there is a link, by the registers that every such chip has. What one chip needs beside them is data of the board part: up to four fixes, done before each new link | Default |
 | D47 | The Ethernet driver is tested in QEMU's own network, by addresses that it hands out and pings that it answers. The same program works at any home network with a real board | Default |
+| D48 | The xHCI driver writes the address of its table of events twice: before the table has a segment, and after. This one order is right for every controller, so the configuration has no field for a DWC3 | Default |
 
 ## D7: a core that lists actions
 
