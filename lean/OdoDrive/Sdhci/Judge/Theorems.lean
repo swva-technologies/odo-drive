@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
-import OdoDrive.Spec.SdhciJudge
+import OdoDrive.Sdhci.Judge.Spec
 
 /-!
 # The promises of the judge

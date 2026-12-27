@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: MIT
-import OdoDrive.Core.Sdhci
 import OdoDrive.Actions.Refinement
-import OdoDrive.Spec.SdhciWords
+import OdoDrive.Sdhci.Driver.Impl
+import OdoDrive.Sdhci.Driver.Spec
 
 /-!
 # The SD card driver's core: words
@@ -13,7 +13,9 @@ places known in advance (`Draft`), and the words of the driver's state (`Shows`)
 namespace OdoDrive.Core.Sdhci
 
 open OdoDrive.Core.Actions (between_cons between_self between_append between_congr Listed)
+
 open OdoDrive.Actions (between encode Fits)
+
 open OdoDrive.Sdhci (Config State Phase Answer Job stateIn configOf loanOf Shaped)
 
 /-! ## Numbers -/

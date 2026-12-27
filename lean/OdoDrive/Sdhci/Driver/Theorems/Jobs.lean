@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
-import OdoDrive.Theorems.SdhciTrace
+import OdoDrive.Sdhci.Driver.Theorems.Trace
 
 /-!
 # What each step of the SD card driver does to its request
@@ -9,23 +9,6 @@ step is one of them. So the promises about tickets, buffers and limits need no l
 -/
 
 namespace OdoDrive.Sdhci
-
-/-- What a request that was taken has: whole blocks. -/
-def Job.Whole : Job → Prop
-  | .read _ count buffers | .write _ count buffers => (buffers.map (·.length)).sum = 512 * count
-  | .flush => True
-
-/-- What holds of the driver's memory between two calls. -/
-structure Sane (s : State) : Prop where
-  /-- Blocks on their way are those of a request that moves blocks. -/
-  moving : s.phase = .moving ∨ s.phase = .busy ∨ s.phase = .checking →
-    ∃ job, s.loan = some job ∧ job ≠ .flush
-  /-- A question about the card's state is a flush. -/
-  asking : s.phase = .sent .status ∨ s.phase = .judged ∨ s.phase = .programming → s.loan = some .flush
-  /-- Buffers are lent while a request is open, and until the controller has reset itself. -/
-  idle : s.phase.working = false → s.phase ≠ .reset → s.loan = none
-  /-- The request has whole blocks. -/
-  whole : ∀ job, s.loan = some job → job.Whole
 
 /-- While a request is open, its buffers are lent. -/
 theorem Sane.lent {s : State} (h : Sane s) (hw : s.phase.working = true) : ∃ job, s.loan = some job := by
@@ -38,27 +21,6 @@ theorem Sane.lent {s : State} (h : Sane s) (hw : s.phase.working = true) : ∃ j
   rcases two _ hw with hp | hp
   · obtain ⟨job, hj, -⟩ := h.moving hp; exact ⟨job, hj⟩
   · exact ⟨_, h.asking hp⟩
-
-/-- The ways in which a step that starts no request can go on. -/
-inductive Fate (s : State) : Answer → Prop where
-  /-- Nothing is over. -/
-  | quiet (s' : State) (actions : List Action) : s'.loan = s.loan → s'.next = s.next → s'.now = s.now →
-      s'.phase.working = s.phase.working → (s.phase.working = true → s'.due = s.due) → Sane s' →
-      Fate s (s', actions, [])
-  /-- The request failed. Its buffers stay lent. -/
-  | failed (s' : State) (actions : List Action) : s.phase.working = true → s'.loan = s.loan →
-      s'.next = s.next → s'.now = s.now → s'.phase = .reset → Sane s' →
-      Fate s (s', actions, [.finished (s.next - 1) none])
-  /-- The request is over. If it moved blocks, its data were checked. -/
-  | over (s' : State) (actions : List Action) (moved : Option Nat) (job : Job) : s.phase.working = true →
-      s.loan = some job → s'.loan = none → s'.next = s.next → s'.now = s.now → s'.phase = .ready →
-      (∀ n, moved = some n → n ≤ (job.buffers.map (·.length)).sum) →
-      (job.buffers = [] ∨ s.phase = .checking) → Sane s' →
-      Fate s (s', actions, [.finished (s.next - 1) moved, .returned (s.next - 1)])
-  /-- The controller has reset itself, and the buffers of a request that failed come back. -/
-  | released (s' : State) (actions : List Action) (job : Job) : s.phase = .reset → s.loan = some job →
-      s'.loan = none → s'.next = s.next → s'.now = s.now → s'.phase = .slowClock → Sane s' →
-      Fate s (s', actions, [.returned (s.next - 1)])
 
 /-- A phase in which no request is open. -/
 theorem sane_idle {s : State} (hp : s.phase.working = false) (hl : s.loan = none) : Sane s where

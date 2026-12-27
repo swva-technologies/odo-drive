@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Plan
 
-The order of work for version 0.1.3 and after. Steps run in order, and each starts when the one before is
+The order of work for version 0.1.4 and after. Steps run in order, and each starts when the one before is
 merged. The numbers are the order.
 
 **Status: step 3 is merged. The SD card driver is proved and runs on two emulated machines. It has not run
@@ -137,8 +137,8 @@ Decision D33 says what the layout is. Names, statements and proofs stay as they 
 
 | Row | Work | Status |
 |---|---|---|
-| L.1 | The shared units: `Memory`, `Words`, `Actions`, `Confined` and the test core. The gates, with a list of the modules that have not moved | under review |
-| L.2 | The SD card: `Sdhci/Driver` and `Sdhci/Judge`. The build learns to link a core from two modules | |
+| L.1 | The shared units: `Memory`, `Words`, `Actions`, `Confined` and the test core. The gates, with a list of the modules that have not moved | merged |
+| L.2 | The SD card: `Sdhci/Driver` and `Sdhci/Judge`. The build learns to link a core from two modules | under review |
 | L.3 | `Hardware` and `Promises`, after step 4 is merged, which changes both. The list is then empty and goes. `CLAUDE.md` states the rule, and a document describes it | |
 
 ## Step 4: USB

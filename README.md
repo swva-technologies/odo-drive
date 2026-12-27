@@ -2,7 +2,7 @@
 # odo-drive
 
 Proved device drivers for [Odo](https://github.com/swva-technologies/odo), a virtual machine monitor
-for the seLe4n microkernel. Version `0.1.3`, MIT license.
+for the seLe4n microkernel. Version `0.1.4`, MIT license.
 
 **Status: the SD card driver is proved, and runs on two emulated machines. It has not run on a real board.** USB and
 Ethernet are not built; `cargo xtask lean` lists the promises that are open.
@@ -25,7 +25,7 @@ was given for that device, whatever the device, the cable, the card or the netwo
 | [`lean/OdoDrive/Hardware/`](lean/OdoDrive/Hardware/) | what each kind of controller follows in memory, from its standard |
 | [`lean/OdoDrive/Confined/`](lean/OdoDrive/Confined/) | the general theorem: what a driver has to show to be confined |
 | [`lean/OdoDrive/Memory/`](lean/OdoDrive/Memory/), [`Words/`](lean/OdoDrive/Words/), [`Actions/`](lean/OdoDrive/Actions/) | what all cores share: their memory and the one loop, facts about words, and lists of actions |
-| [`lean/OdoDrive/Spec/`](lean/OdoDrive/Spec/), [`Core/`](lean/OdoDrive/Core/), [`Refinement/`](lean/OdoDrive/Refinement/) | the SD card driver: what it does, the code that runs, and the proof that they agree. These files still have to move to the layout of decision D33 |
+| [`lean/OdoDrive/Sdhci/`](lean/OdoDrive/Sdhci/) | the SD card: the driver, and the judge of a controller. Each has what it does (`Spec`), the code that runs (`Impl`), the proof that they agree (`Refinement`) and the proofs of the promises (`Theorems`) |
 | [`lean/OdoDriveAudit/`](lean/OdoDriveAudit/) | the audits, the promises that are kept, and checks of the definitions |
 | [`crates/odo-drive-core/`](crates/odo-drive-core/) | registers, shared memory, barriers, and the loop that carries out a core's actions |
 | [`crates/odo-drive-sd/`](crates/odo-drive-sd/) | the SD card driver: its registers, its board parts, and the loop around its core |

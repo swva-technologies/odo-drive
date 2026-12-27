@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
-import OdoDrive.Refinement.SdhciLoops
+import OdoDrive.Sdhci.Driver.Refinement.Loops
 
 /-!
 # The SD card driver's core: taking a request
@@ -13,7 +13,9 @@ set_option linter.unusedSimpArgs false
 namespace OdoDrive.Core.Sdhci
 
 open OdoDrive.Core.Actions (Listed between_cons between_append between_congr between_length between_self)
+
 open OdoDrive.Actions (encode Fits between)
+
 open OdoDrive.Sdhci (Config State Phase Stage Answer Job stateIn configOf loanOf Shaped spans table descriptor)
 
 variable {m : M} {s : State}

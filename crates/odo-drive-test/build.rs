@@ -12,13 +12,15 @@ use std::process::Command;
 fn main() -> Result<(), Box<dyn Error>> {
     core::Core {
         name: "odo_drive_test",
-        module: "OdoDriveTest.Writer.Impl",
+        modules: &[core::Module {
+            name: "OdoDriveTest.Writer.Impl",
+            calls: &[(
+                "odo_drive_test_list",
+                "(size: u64, script: u64, count: u64, memory: *mut u64) -> *mut u64",
+                "lean_object *(uint64_t, uint64_t, uint64_t, lean_object *)",
+            )],
+        }],
         proofs: &["OdoDrive.Actions.Refinement"],
-        calls: &[(
-            "odo_drive_test_list",
-            "(size: u64, script: u64, count: u64, memory: *mut u64) -> *mut u64",
-            "lean_object *(uint64_t, uint64_t, uint64_t, lean_object *)",
-        )],
     }
     .link()?;
     let here = std::env::var("CARGO_MANIFEST_DIR")?;

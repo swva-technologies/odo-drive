@@ -1,5 +1,7 @@
 -- SPDX-License-Identifier: MIT
-import OdoDrive.Refinement.SdhciRequests
+import OdoDrive.Sdhci.Driver.Refinement.Requests
+import OdoDrive.Sdhci.Judge.Impl
+import OdoDrive.Sdhci.Judge.Spec
 
 /-!
 # The SD card driver's core: the judge

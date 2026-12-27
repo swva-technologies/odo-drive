@@ -245,6 +245,13 @@ const FAULTS: &[Fault] = &[
         Gate::Audit,
         "OdoDrive.Actions.Refinement may not import",
     ),
+    added(
+        "a file beside its directory that does more than import",
+        "lean/OdoDrive/Sdhci/Driver/Refinement.lean",
+        "\n/-- F. -/\ndef OdoDrive.f : Nat := 0\n",
+        Gate::Audit,
+        "may only import its own parts",
+    ),
     replaced(
         "a module that has moved and is still on the list",
         "lean/OdoDriveAudit/Layout.lean",
@@ -379,7 +386,7 @@ const FAULTS: &[Fault] = &[
     ),
     replaced(
         "a core that differs from its specification",
-        "lean/OdoDrive/Spec/Sdhci.lean",
+        "lean/OdoDrive/Sdhci/Driver/Spec.lean",
         "def moment : Nat := 100",
         "def moment : Nat := 101",
         Gate::Host,

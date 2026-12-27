@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
-import OdoDrive.Promises
+import OdoDrive.Sdhci.Driver.Spec
 
 /-!
 # Whether a controller and its memory can be served
@@ -49,9 +49,6 @@ def sound (m : Memory) : Bool :=
     decide ((m.grant.rings :: m.grant.buffers).Pairwise Span.Apart) &&
     decide (m.rings.Whole m.grant.rings) && m.grant.buffers.all fun b => decide (m.buffers.Whole b)
 
-/-- The most descriptors that a table has. -/
-abbrev most : Nat := 128
-
 /-- Judges a controller. -/
 def judge (w : Wishes) (m : Memory) (registers : Nat → Nat) : Except Refusal Config :=
   let says := registers 0x40
@@ -67,5 +64,46 @@ def judge (w : Wishes) (m : Memory) (registers : Nat → Nat) : Except Refusal C
   else if ¬ sound m then .error .memory
   else if entries = 0 ∨ m.grant.rings.start % (if wide then 8 else 4) ≠ 0 then .error .table
   else .ok { memory := m, wide, entries, limit := w.limit, clock, fast := bit says 21, board := w.board }
+
+end OdoDrive.Sdhci
+
+/-!
+# The judge in words
+
+The table of all words is in `OdoDrive.Sdhci.Driver.Spec`.
+-/
+
+namespace OdoDrive.Sdhci
+
+/-! ## The judge -/
+
+/-- The number of a refusal. 0 stands for none. -/
+def Refusal.number : Refusal → Nat
+  | .many => 1
+  | .version => 2
+  | .descriptors => 3
+  | .voltage => 4
+  | .clock => 5
+  | .reach => 6
+  | .memory => 7
+  | .table => 8
+
+/-- The refusal with a number. -/
+def refusalOf : Nat → Option Refusal
+  | 1 => some .many
+  | 2 => some .version
+  | 3 => some .descriptors
+  | 4 => some .voltage
+  | 5 => some .clock
+  | 6 => some .reach
+  | 7 => some .memory
+  | 8 => some .table
+  | _ => none
+
+/-- What the judge has to answer to some words: the configuration and how the driver starts, or why not. -/
+def judged (words : Nat → UInt64) : Except Refusal (Config × State) :=
+  let c := configOf words
+  (judge ⟨c.limit, (words 50).toNat, c.board⟩ c.memory
+    fun r => if r = 0x40 then (words 48).toNat else (words 49).toNat).map fun c => (c, start c)
 
 end OdoDrive.Sdhci
