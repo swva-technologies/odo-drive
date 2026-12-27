@@ -34,6 +34,16 @@ impl Vectors {
         Self::new(include_str!(concat!(env!("OUT_DIR"), "/sd.vectors")))
     }
 
+    /// The vectors of the driver of an xHCI controller.
+    pub(crate) fn xhci() -> Self {
+        Self::new(include_str!(concat!(env!("OUT_DIR"), "/xhci.vectors")))
+    }
+
+    /// The vectors of hubs, keyboards and mice.
+    pub(crate) fn usb() -> Self {
+        Self::new(include_str!(concat!(env!("OUT_DIR"), "/usb.vectors")))
+    }
+
     fn new(text: &'static str) -> Self {
         Self {
             numbers: text.split_ascii_whitespace(),
@@ -61,6 +71,16 @@ impl Vectors {
             *word = self.next()?;
         }
         Ok(part)
+    }
+
+    /// Writes words to their places: as many pairs of a place and a word as the next number says.
+    pub(crate) fn put(&mut self, into: &mut [u64]) -> Result<(), Failure> {
+        for _ in 0..self.next()? {
+            let place = usize::try_from(self.next()?).map_err(|_| self.malformed())?;
+            let word = self.next()?;
+            *into.get_mut(place).ok_or(self.malformed())? = word;
+        }
+        Ok(())
     }
 
     /// The failure of vectors that are not in their format.

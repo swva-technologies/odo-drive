@@ -39,6 +39,13 @@ technical choice made while planning; the maintainer can change any of them. Num
 | D31 | The emulated Raspberry Pi 5 is built from source, from one pinned commit of `rpi5_machine`. Its build may use Git, Make, Ninja, a C compiler, Python 3 and the headers of GLib, Pixman and libfdt | Default |
 | D32 | After the SD card pilot, USB is next and is built in the same way. The modes of SD cards at 1.8 volts come after Ethernet | Maintainer |
 | D33 | Every Lean file is the `Spec`, `Impl`, `Refinement` or `Theorems` file of a unit, as in all of the maintainer's Lean projects. Specifications can still be run | Maintainer |
+| D34 | The USB driver has two cores. One drives the controller, the other knows the devices and gives it orders that have no address in them | Default |
+| D35 | A USB controller serves at most 32 devices, hubs included, and may want at most 128 scratchpad pages. Each device gets 6 KiB of memory for rings and 1 KiB for buffers | Default |
+| D36 | Each endpoint has one transfer open at a time, and the controller one command | Default |
+| D37 | A device that fails is forgotten and set up again from the start, at most three times without a report in between. After an error of the controller, everything is | Default |
+| D38 | The register numbers in the proofs name a part and a place in it. Rust reads once where the controller has its parts | Default |
+| D39 | The hostile test holds good devices to be heard only while the controller tells the truth. Memory is checked always | Default |
+| D40 | What makes a DWC3 a host is a list of bits that Rust changes once, before the driver starts. No core decides it, because no register of it leads to memory | Default |
 
 ## D7: a core that lists actions
 
@@ -128,3 +135,20 @@ The layout elsewhere makes specifications `noncomputable`, so that nobody runs t
 test vectors are made by running the specification, and Lean refuses to run such a definition. So specifications
 stay runnable, and the audit holds the other side: nothing that is linked, or that an `Impl` file runs, may come from
 anywhere but an `Impl` file.
+
+## D34: two cores for USB
+
+Descriptors and reports are what a hostile device writes. The core that reads them hands the other one an order: which
+slot, which kind of transfer, how the device is reached. The other one checks each order and makes the addresses from its
+own configuration. So the main theorem is about the second core alone, and holds for any order at all.
+
+## D36: one at a time
+
+A keyboard sends a report every few milliseconds, and a hub is asked seldom. More transfers at once would make the driver
+faster where nobody waits, and the proof of who owns a buffer much longer.
+
+## D39: after a controller has lied
+
+A controller that said something that was not so can have another idea of its rings than the driver, also when it tells
+the truth from then on. The driver can only notice this by a limit of time. What is held in every case is what the
+promises say: no address outside, no buffer read early or lent twice, no key that goes up without having gone down.

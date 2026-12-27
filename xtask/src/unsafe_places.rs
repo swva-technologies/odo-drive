@@ -22,12 +22,18 @@ const ALLOWED: &[(&str, Option<usize>)] = &[
     // The faces of the SD card driver's cores.
     ("odo-drive-sd: calls.rs", Some(1)),
     ("crates/odo-drive-sd/src/cores.rs", Some(3)),
+    // The faces of the USB driver's cores.
+    ("odo-drive-usb: calls.rs", Some(1)),
+    ("crates/odo-drive-usb/src/cores.rs", Some(3)),
+    // Where a controller says that its registers are.
+    ("crates/odo-drive-usb/src/registers.rs", Some(3)),
     // The test program, which is never part of a product.
     ("odo-drive-test: calls.rs", Some(1)),
     ("crates/odo-drive-test/src/lists.rs", Some(1)),
     ("crates/odo-drive-test/src/memory.rs", Some(1)),
     ("crates/odo-drive-test/src/sd_measure.rs", Some(5)),
     ("crates/odo-drive-test/src/sd_machine.rs", None),
+    ("crates/odo-drive-test/src/usb_machine.rs", None),
     ("crates/odo-drive-test/src/bare_metal.rs", None),
     ("crates/odo-drive-test/src/semihosting.rs", None),
     ("crates/odo-drive-test/src/serial.rs", None),
@@ -37,8 +43,8 @@ const ALLOWED: &[(&str, Option<usize>)] = &[
 /// the other.
 const BUILDS: [&str; 3] = [
     "--workspace --all-targets",
-    "-p odo-drive-test --features board --target aarch64-unknown-none-softfloat",
-    "-p odo-drive-core -p odo-drive-sd -p odo-drive-test --target aarch64-unknown-none-softfloat",
+    "-p odo-drive-test --features usb --target aarch64-unknown-none-softfloat",
+    "-p odo-drive-core -p odo-drive-sd -p odo-drive-usb -p odo-drive-test --target aarch64-unknown-none-softfloat",
 ];
 
 /// Runs the check on the tree at `root`.

@@ -19,17 +19,26 @@ controller's registers and have another type. An action for one cannot reach the
 controller an address. What stays an assumption is that none of these registers changes where the controller
 goes (A4 of the [threat model](THREAT_MODEL.md)).
 
+For the USB driver there are two parts, both data:
+
+| Part | Says |
+|---|---|
+| a `Board` of `odo-drive-usb` | which ports of the controller are for USB 2, and how many devices each may have |
+| a list of `Bits`, only for a controller inside a DWC3 | which bits of its global registers get which value, once, before the driver starts |
+
+A list that names a register which is not in `dwc3::Global` is refused when it is used.
+
 ## How to add one
 
 1. Look up in the board's device tree and in its Linux driver what the controller needs beside the standard. Read
    for facts and copy no code.
 2. If it needs nothing, use `PLAIN` and `BoardRegisters::none()`, and go to step 5.
 3. If it needs a clock or some writes, add a module to `crates/odo-drive-sd/src/board.rs` like `bcm2712`: the layout
-   of its registers and one `Board`.
+   of its registers and one `Board`. For USB, add one to `crates/odo-drive-usb/src/board.rs` like `rp1`.
 4. If it needs something else, such as another order of steps or a register that must be read first, it does not fit.
    Tell the maintainer. That is a new field in the configuration, with a promise about it, and not a second driver.
-5. Add the machine to `run` in `crates/odo-drive-test/src/sd_machine.rs`, and to `xtask/src/machines.rs` if QEMU has
-   it.
+5. Add the machine to `run` in `crates/odo-drive-test/src/sd_machine.rs` or `usb_machine.rs`, and to
+   `xtask/src/machines.rs` or `user.rs` if QEMU has it.
 6. Name it in [`HANDOVER.md`](HANDOVER.md), with how it was tested.
 
 ## Shown on two machines
@@ -43,5 +52,13 @@ goes (A4 of the [threat model](THREAT_MODEL.md)).
 | In the test program | its addresses and its interrupt | the same |
 
 Both run the same program, byte for byte, with the same driver in it: `cargo xtask machines`.
+
+| USB | QEMU's `virt` | Xilinx Versal | Raspberry Pi 5 |
+|---|---|---|---|
+| Controller | `qemu-xhci`, on PCI | a DWC3 | two DWC3 in RP1 |
+| Board part | none | `dwc3::PLAIN`: one register | the module `rp1`: four registers |
+| Lines of code for it | 0 | 1 | 40 |
+| Lines of proof for it | 0 | 0 | 0 |
+| Run | yes, emulated | yes, emulated | not yet |
 
 On a real Versal board, high speed may need delays that its platform controller sets. That was not looked at.

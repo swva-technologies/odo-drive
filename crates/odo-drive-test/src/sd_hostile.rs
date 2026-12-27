@@ -14,35 +14,8 @@ use odo_drive_sd::{
     ROOM,
 };
 
+use crate::dice::Dice;
 use crate::vectors::{ensure, Failure};
-
-/// Numbers that look random.
-struct Dice(u64);
-
-impl Dice {
-    fn next(&mut self) -> u64 {
-        self.0 = self
-            .0
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        self.0 >> 20
-    }
-
-    /// A number below `n`.
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
-
-    /// Once in `n` times.
-    fn rarely(&mut self, n: u64) -> bool {
-        self.below(n) == 0
-    }
-
-    /// One of these.
-    fn one_of<const N: usize>(&mut self, of: [u64; N]) -> u64 {
-        of[self.next() as usize % N]
-    }
-}
 
 /// How a controller answers.
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -2,10 +2,10 @@
 # odo-drive
 
 Proved device drivers for [Odo](https://github.com/swva-technologies/odo), a virtual machine monitor
-for the seLe4n microkernel. Version `0.1.4`, MIT license.
+for the seLe4n microkernel. Version `0.1.5`, MIT license.
 
-**Status: the SD card driver is proved, and runs on two emulated machines. It has not run on a real board.** USB and
-Ethernet are not built; `cargo xtask lean` lists the promises that are open.
+**Status: the drivers for SD cards and for USB hubs, keyboards and mice are proved, and each runs on two emulated
+machines. Neither has run on a real board.** Ethernet is not built; `cargo xtask lean` lists the promises that are open.
 
 | Driver | Controllers | First board |
 |---|---|---|
@@ -26,16 +26,18 @@ was given for that device, whatever the device, the cable, the card or the netwo
 | [`lean/OdoDrive/Confined/`](lean/OdoDrive/Confined/) | the general theorem: what a driver has to show to be confined |
 | [`lean/OdoDrive/Memory/`](lean/OdoDrive/Memory/), [`Words/`](lean/OdoDrive/Words/), [`Actions/`](lean/OdoDrive/Actions/) | what all cores share: their memory and the one loop, facts about words, and lists of actions |
 | [`lean/OdoDrive/Sdhci/`](lean/OdoDrive/Sdhci/) | the SD card: the driver, and the judge of a controller. Each has what it does (`Spec`), the code that runs (`Impl`), the proof that they agree (`Refinement`) and the proofs of the promises (`Theorems`) |
+| [`lean/OdoDrive/Xhci/`](lean/OdoDrive/Xhci/), [`Usb/`](lean/OdoDrive/Usb/) | the same for USB: the driver of the controller and its judge, and what is known of devices, descriptors and reports |
 | [`lean/OdoDriveAudit/`](lean/OdoDriveAudit/) | the audits, the promises that are kept, and checks of the definitions |
 | [`crates/odo-drive-core/`](crates/odo-drive-core/) | registers, shared memory, barriers, and the loop that carries out a core's actions |
 | [`crates/odo-drive-sd/`](crates/odo-drive-sd/) | the SD card driver: its registers, its board parts, and the loop around its core |
+| [`crates/odo-drive-usb/`](crates/odo-drive-usb/) | the same for USB |
 | [`crates/odo-drive-test/`](crates/odo-drive-test/) | the test program, for the host, for QEMU and for a real board |
 | [`planning/PLAN.md`](planning/PLAN.md) | the order of work, and the machines for tests |
 | [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) | attackers, assumptions, and where the proofs stop |
 | [`docs/CALLER.md`](docs/CALLER.md) | the caller's duties, and what is assumed of a Raspberry Pi 5 |
 | [`docs/HANDOVER.md`](docs/HANDOVER.md) | for Odo: what to pin, which theorems to import, and what is not proved |
 | [`docs/ADDING_A_BOARD.md`](docs/ADDING_A_BOARD.md) | how to serve another board |
-| [`docs/BOARD_TEST.md`](docs/BOARD_TEST.md) | the test on a real Raspberry Pi 5 |
+| [`docs/BOARD_TEST.md`](docs/BOARD_TEST.md) | the tests on a real Raspberry Pi 5 |
 | [`docs/DECISIONS.md`](docs/DECISIONS.md) | decisions and their reasons |
 | [`CLAUDE.md`](CLAUDE.md) | the rules, for people and agents |
 

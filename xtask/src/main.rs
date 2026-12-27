@@ -5,6 +5,7 @@ mod checks;
 mod faults;
 mod machines;
 mod unsafe_places;
+mod user;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -21,8 +22,8 @@ cargo xtask <command>
   lint      clippy, where unsafe stands, the text checks, the versions, markdownlint and shellcheck
   test      the tests of the tools
   image     the test program on this machine and under QEMU, with its instruction counts
-  machines  the SD card driver on two emulated machines, with a real card behind it
-  board     make the program and the card for the test on a real board
+  machines  the drivers on emulated machines: a real SD card, and USB devices that a user types on
+  board     make the programs and the card for the tests on a real board
   card      compare a card that was in that test, or a copy of it, with what has to be on it
   lean      build the Lean side and run the audit
   gates     plant one fault for each gate and see that it is caught; with lean, program or
@@ -130,8 +131,11 @@ fn image(root: &Path) -> bool {
 fn lint(root: &Path) -> bool {
     let everything = "--workspace --all-targets".to_owned();
     // The code that only the target has.
-    let there = format!("-p odo-drive-core -p odo-drive-sd -p odo-drive-test --target {TARGET}");
-    let board = format!("-p odo-drive-test --features board --target {TARGET}");
+    let there = format!(
+        "-p odo-drive-core -p odo-drive-sd -p odo-drive-usb -p odo-drive-test \
+                 --target {TARGET}"
+    );
+    let board = format!("-p odo-drive-test --features usb --target {TARGET}");
     let mut good = true;
     for part in [everything, there, board] {
         let clippy = format!("clippy --locked {part} -- -D warnings");

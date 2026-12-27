@@ -35,7 +35,7 @@ enum Gate {
     Host,
     /// The test program under QEMU.
     Emulated,
-    /// The SD card driver on two emulated machines.
+    /// The drivers on emulated machines.
     Machines,
 }
 
@@ -110,10 +110,12 @@ const fn replaced(
     }
 }
 
-const PROMISES: &str = "lean/OdoDrive/Promises.lean";
-const WORDS: &str = "lean/OdoDrive/Words/Impl.lean";
+/// A file with proofs and one with a core that little is built from, so that few files have to be built again.
+const PROOFS: &str = "lean/OdoDrive/Usb/Report/Theorems.lean";
+const CORE: &str = "lean/OdoDrive/Usb/Configuration/Impl.lean";
 const WRITER: &str = "lean/OdoDriveTest/Writer/Impl.lean";
 const DRIVER: &str = "crates/odo-drive-sd/src/driver.rs";
+const USB_DRIVER: &str = "crates/odo-drive-usb/src/driver.rs";
 const CARRY: &str = "crates/odo-drive-core/src/carry.rs";
 const REGISTERS: &str = "crates/odo-drive-core/src/registers.rs";
 const SHARED: &str = "crates/odo-drive-core/src/shared.rs";
@@ -123,30 +125,30 @@ const GEM: &str = "lean/OdoDrive/Hardware/Gem.lean";
 const FAULTS: &[Fault] = &[
     added(
         "a sorry",
-        PROMISES,
+        PROOFS,
         "\n/-- F. -/\ntheorem f : 1 = 2 := sorry\n",
         Gate::Build,
         "sorry",
     ),
     added(
         "an axiom",
-        PROMISES,
+        PROOFS,
         "\n/-- F. -/\naxiom f : 1 = 2\n",
         Gate::Audit,
         "f is an axiom",
     ),
     added(
         "native_decide",
-        PROMISES,
+        PROOFS,
         "\n/-- F. -/\ntheorem f : 2 ^ 9 = 512 := by native_decide\n",
         Gate::Audit,
         "OdoDrive rests on",
     ),
     Fault {
         name: "an import of Lean",
-        file: "lean/OdoDrive/Hardware/Bus.lean",
-        replaces: Some("\n/-!\n# What passes"),
-        text: "import Lean.Data.Json\n\n/-!\n# What passes",
+        file: PROOFS,
+        replaces: Some("\n/-!\n# The readers"),
+        text: "import Lean.Data.Json\n\n/-!\n# The readers",
         imported: None,
         gate: Gate::Audit,
         says: "is reachable from OdoDrive",
@@ -187,7 +189,7 @@ const FAULTS: &[Fault] = &[
     },
     added(
         "a definition without a docstring",
-        PROMISES,
+        PROOFS,
         "\ndef f := 1\n",
         Gate::Build,
         "missing doc string",
@@ -270,7 +272,7 @@ const FAULTS: &[Fault] = &[
     ),
     added(
         "a core that no theorem is about",
-        WORDS,
+        CORE,
         "\n/-- F. -/\n@[export odo_drive_f] def f (a : UInt64) : UInt64 := a\n",
         Gate::Audit,
         "no theorem in Kept is about it",
@@ -391,6 +393,46 @@ const FAULTS: &[Fault] = &[
         "def moment : Nat := 101",
         Gate::Host,
         "Refinement",
+    ),
+    replaced(
+        "what a USB device sent read twice",
+        USB_DRIVER,
+        "            let low = u64::from(self.machine.take(from)?);",
+        "            self.machine.take(from)?;\n            let low = u64::from(self.machine.take(from)?);",
+        Gate::Host,
+        "a word was read twice",
+    ),
+    replaced(
+        "keys that go down where they go up",
+        USB_DRIVER,
+        "(true, true) => Act::KeyDown(low),\n        (false, true) => Act::KeyUp(low),",
+        "(false, true) => Act::KeyDown(low),\n        (true, true) => Act::KeyUp(low),",
+        Gate::Host,
+        "something went down twice, or up without being down",
+    ),
+    replaced(
+        "a driver that does not say when it has to be called",
+        USB_DRIVER,
+        "            .min(self.memory.devices[known::WAKE]);",
+        "            .min(u64::MAX);",
+        Gate::Host,
+        "a good device is not heard as it is",
+    ),
+    replaced(
+        "a specification that forgets devices which are gone",
+        "lean/OdoDrive/Usb/Devices/Spec.lean",
+        "At.again (if left = 0 ∧ get s At.gone = 0 then 0 else 1)",
+        "At.again (if left = 0 then 0 else 1)",
+        Gate::Host,
+        "Refinement",
+    ),
+    replaced(
+        "a doorbell in another place",
+        "crates/odo-drive-usb/src/registers.rs",
+        "3 => inside < 0x400",
+        "3 => inside < 4",
+        Gate::Machines,
+        "usb-virt: ",
     ),
     replaced(
         "another value for the board",

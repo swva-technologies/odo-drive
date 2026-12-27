@@ -41,6 +41,29 @@ theorems hold only if the duties are kept.
   failed write left on the card is not known.
 - **Not the driver's:** the slot's power, the pin that detects a card, and who may read or write which block.
 
+## The USB driver
+
+`odo_drive_usb::Driver` is the whole interface. All times are in microseconds, from a clock of the caller's.
+
+1. If the controller is inside a DWC3, call `dwc3::prepare` once with the board's `Bits`. It makes the controller a host.
+2. `registers` reads where the controller says that its registers are. Hand over only those of the xHCI standard: for a
+   DWC3, the first `dwc3::START` bytes.
+3. Make a `Device` of `odo-drive-core`: those registers, memory for rings of `rings_length` bytes, and one range for
+   buffers of `data_length` bytes. The first begins at a page of the controller, the second at a multiple of 1,024. If
+   they need care for the cache, its lines divide 256 bytes.
+4. `Driver::new` reads four registers and says whether the controller can be served, or why not. It takes the ports to
+   serve and how many devices each may have, hubs included: at most 32 together. Its `Memory` of 1,936 words is the
+   caller's, and no device may reach it.
+5. Call `poll` at once, then at every interrupt and at the time that `wake` names. Each act of a user goes to the
+   function that is handed to `poll`, with the number of its device.
+
+- **When a device goes away,** what it held goes up. A device that is plugged in again has a new number.
+- **A call returns after a fixed number of steps.** If there is more to do, `wake` says that the time is over already.
+- **Interrupts.** The driver uses the first interrupter, and acknowledges it in `poll`.
+- **After an error of the controller** the driver starts it again by itself. All devices get new numbers.
+- **Not the driver's:** the power of the sockets, the way to the controller such as PCI, the layout of the keyboard,
+  the repeating of a key that is held, the lights of a keyboard, and who may hear a key.
+
 ## Caches
 
 Descriptors ("rings") and data buffers are separate, because they need different care on a machine whose
@@ -80,7 +103,8 @@ sheet. None of it was checked on a board.
   board's own. Linux keeps the card's clock at 400 kHz or above, because register writes may get lost
   below that. The slot's power, its 1.8 V supply and the pin that detects a card are outside of the
   controller: the caller's.
-- **USB.** Two Synopsys DWC3 controllers. RP1's data sheet gives each two ports, 64 device slots
+- **USB.** Two Synopsys DWC3 controllers. The board's four sockets hang from them without a hub between, so each has two
+  ports for USB 2, and one for USB 3 after them. RP1's data sheet gives each 64 device slots
   and four interrupters. The registers that select host mode lie behind the standard ones.
 - **Ethernet.** `raspberrypi,rp1-gem` with a separate link chip at address 1 of its management bus. A GPIO of
   RP1 holds the link chip in reset; releasing it is the caller's. How many queues this GEM has, and

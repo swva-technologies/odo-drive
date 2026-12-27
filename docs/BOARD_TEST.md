@@ -1,20 +1,23 @@
 <!-- SPDX-License-Identifier: MIT -->
-# The test on a real board
+# The tests on a real board
 
 QEMU shows that the driver talks to a controller as the standard says. It cannot show timing, the electrical
-side, caches, or a write that comes late. This test is for a Raspberry Pi 5, and nobody has run it yet.
+side, caches, or a write that comes late. These tests are for a Raspberry Pi 5, and nobody has run them yet.
+There is one for the SD card and one for USB.
+
+## The SD card
 
 **The card in the slot loses its first 4 GiB.** Use one with nothing on it that matters.
 
-## What is needed
+### What is needed
 
 - a Raspberry Pi 5 that can start from a USB stick;
 - a serial cable for its three-pin debug connector, at 115,200 baud;
 - an SD card of 8 GB to 2 TB, and a USB stick with a FAT partition that holds the Pi's firmware files.
 
-## Prepare
+### Prepare
 
-1. `cargo xtask board` makes `target/board/kernel_2712.img` and `target/board/card.img`.
+1. `cargo xtask board` makes `target/board/kernel_2712.img` and `target/board/card.img`, among others.
 2. Write the second to the card with `dd`, as it is. It has no partitions, so the Pi goes on to the USB stick.
 3. Copy the first to the USB stick, beside a `config.txt` with these lines:
 
@@ -32,7 +35,7 @@ Before the first run, note what the two registers of the board part hold: `0x100
 and `0x80000000`. **If other bits are set there, stop** and add what was found to
 [the board part](../crates/odo-drive-sd/src/board.rs).
 
-## Run
+### Run
 
 Turn the Pi on. The serial port says:
 
@@ -57,7 +60,7 @@ buffers are back, it looks at them, waits 2 milliseconds and looks again. The li
 something. If that is 0, the test showed nothing. If a write came late, the driver must not be used on this
 board, and the maintainer has to know.
 
-## Still to measure on the board
+### Still to measure on the board
 
 The program does not do these. They need the caches on, and a caller.
 
@@ -69,8 +72,33 @@ The program does not do these. They need the caches on, and a caller.
 Write what was seen into [`HANDOVER.md`](HANDOVER.md), with the board's revision, the firmware's version and the
 card's name.
 
+## USB
+
+This one loses nothing. It needs the serial cable, a USB keyboard, a USB mouse, and one or two hubs. The Pi has to start
+from its own SD slot, because the USB sockets are part of the test.
+
+1. `cargo xtask board` makes `target/board/usb/kernel_2712.img`. Put it on an SD card with a FAT partition that holds the
+   Pi's firmware files, beside the `config.txt` from above with one more line: `pciex4_reset=0`. With it the firmware
+   leaves the way to the chip RP1 open.
+2. The test uses the first of the two controllers only. Plug the keyboard into any socket. If the program asks for a key
+   four times and hears none, the socket may belong to the other controller: try the next one.
+3. Turn the Pi on, and do what the serial port asks for. It waits a minute for each. For shift and 5, press shift first.
+
+| Line | Means |
+|---|---|
+| `the registers are nowhere` or `no global registers` | the way to RP1 is not open |
+| `the controller was refused`, after a reason | the controller says something of itself that was not expected |
+| `no key was heard` | no keyboard was found at this socket, or it does not know the boot protocol |
+| `another act` | something else was heard than what was asked for. It may have been the user |
+| `all is well` | the end |
+
+Try both ports of the controller, and a keyboard that is older than 2005 if there is one. Still to measure: the time from
+a key to its event, and the load of a mouse that moves without a pause. Both need a caller with interrupts and caches.
+
 ## What is not known of this board
 
 Read in Raspberry Pi's Linux and not seen: that the controller says the same of itself as in QEMU's model, that its clock
 runs at 200 MHz when the firmware is done, that interrupt 273 shows as pending to a program at EL2, and that the
-slot has power without anybody asking for it.
+slot has power without anybody asking for it. For USB: that the firmware leaves the way
+to RP1 open, that the registers are at `0x1f00200000`, that RP1 finds the main memory at `0x1000000000`, and that each
+controller has its two ports for USB 2 before the one for USB 3.

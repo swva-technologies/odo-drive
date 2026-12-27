@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 name = "OdoDrive"
-version = "0.1.4"
+version = "0.1.5"
 defaultTargets = ["OdoDrive", "OdoDriveAudit"]
 srcDir = "lean"
 
@@ -9,10 +9,10 @@ srcDir = "lean"
 name = "OdoDrive"
 leanOptions = { autoImplicit = false, relaxedAutoImplicit = false, warningAsError = true, linter.missingDocs = true }
 
-# A core that only the test program links.
+# A core that only the test program links, and what its scripts share.
 [[lean_lib]]
 name = "OdoDriveTest"
-roots = ["OdoDriveTest.Writer.Impl"]
+roots = ["OdoDriveTest.Dice.Spec", "OdoDriveTest.Writer.Impl"]
 leanOptions = { autoImplicit = false, relaxedAutoImplicit = false, warningAsError = true, linter.missingDocs = true }
 
 # Building this library checks the two above.

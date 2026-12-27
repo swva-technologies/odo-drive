@@ -35,4 +35,32 @@ theorem sd_stepper : Core.Sdhci.stepper.Promise := Core.Sdhci.stepper_keeps
 /-- The code that says how large the card is. -/
 theorem sd_counter : Core.Sdhci.counter.Promise := Core.Sdhci.counter_keeps
 
+/-- The xHCI driver, as every driver. -/
+theorem xhci_driver : Xhci.host.driver.Promise := Xhci.driver_keeps
+
+/-- And its own promise. -/
+theorem xhci_host : Xhci.host.Promise := Xhci.host_keeps
+
+/-- The judge of an xHCI controller, as a judge. -/
+theorem xhci_judge : Judge.Promise Xhci.Config.Valid Xhci.Config.memory Xhci.Config.Agrees Xhci.judge :=
+  Xhci.judge_keeps
+
+/-- The code of that judge. -/
+theorem xhci_judging : Core.Xhci.judger.Promise := Core.Xhci.judger_keeps
+
+/-- The code of the xHCI driver. -/
+theorem xhci_stepper : Core.Xhci.stepper.Promise := Core.Xhci.stepper_keeps
+
+/-- What a report of a keyboard or a mouse means. -/
+theorem usb_report : Usb.Report.Promise Usb.keyboard Usb.mouse Usb.unplugged := Usb.report_keeps
+
+/-- The reader of what a device says of itself. -/
+theorem usb_configuration : Usb.Configuration.Promise Usb.functions Usb.readBoots := Usb.configuration_keeps
+
+/-- The hubs, keyboards and mice of one controller. -/
+theorem usb_devices : ∀ perPort limit, (Usb.Devices.machine perPort limit).Promise perPort limit := Usb.Devices.machine_keeps
+
+/-- The code of all three. -/
+theorem usb_stepper : Core.Usb.devices.Promise := Core.Usb.devices_keeps
+
 end OdoDriveAudit

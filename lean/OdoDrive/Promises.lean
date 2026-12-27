@@ -494,14 +494,21 @@ structure Config.Valid (c : Config) : Prop where
   short : c.wide = false → c.memory.addressBits = 32
   /-- There is a port, and a slot for every device that the ports may take. -/
   devices : c.ports ≠ [] ∧ c.ports.Nodup ∧ 1 ≤ c.perPort ∧
-    c.ports.length * c.perPort ≤ c.slots ∧ c.slots ≤ 255
+    c.ports.length * c.perPort ≤ c.slots ∧ c.slots ≤ 32
   /-- Contexts have one of the two sizes that there are. -/
   context : c.context = 32 ∨ c.context = 64
   /-- So do pages, and the memory begins with one. -/
   page : (∃ n < 16, c.page = 2 ^ (n + 12)) ∧ c.memory.grant.rings.start % c.page = 0
-  /-- All scratchpad pages and the arrays fit. The core refuses if the rest does not. -/
-  room : c.scratchpads ≤ 1023 ∧
-    c.scratchpads * (c.page + 8) + 8 * (c.slots + 1) ≤ c.memory.grant.rings.length
+  /-- Everything that the controller follows fits: its own pages, and 6 KiB for the driver and for each slot. -/
+  room : c.scratchpads ≤ 128 ∧
+    c.scratchpads * c.page + (c.slots + 1) * 6144 ≤ c.memory.grant.rings.length
+  /-- The buffers are one range, with 1 KiB for each slot and one more, and begin at such a step. So no
+  buffer crosses a boundary of 64 KiB, which one entry of a ring may not do. -/
+  buffers : ∃ data, c.memory.grant.buffers = [data] ∧ data.start % 1024 = 0 ∧
+    (c.slots + 1) * 1024 ≤ data.length
+  /-- If the cache needs care, its lines divide the 256 bytes at which the parts of the memory begin. -/
+  lines : (∀ n, c.memory.rings = .lines n → 256 % n = 0) ∧
+    ∀ n, c.memory.buffers = .lines n → 256 % n = 0
 
 /-- What the capability registers have to say. -/
 def Config.Agrees (c : Config) (registers : Nat → Nat) : Prop :=
@@ -515,13 +522,38 @@ def Config.Agrees (c : Config) (registers : Nat → Nat) : Prop :=
 /-- The registers that `Config.Agrees` reads. -/
 def capabilities : List Nat := [structural1, structural2, capabilities1, pageSize]
 
+/-- An endpoint that sends to the host by interrupts, as a command describes it. -/
+structure Endpoint where
+  /-- Its number in the controller's contexts, 2 to 31, or 0 if there is none. -/
+  number : Nat
+  /-- How often it is asked, as the exponent that the context has. -/
+  interval : Nat
+  /-- The largest packet it sends. -/
+  packet : Nat
+  deriving DecidableEq, Repr
+
+/-- What a command tells the controller about a device. None of it is an address in memory. -/
+structure Shape where
+  /-- The first three words of the slot's context: the way to the device, its speed, its port and the hub
+  that translates for it. -/
+  slot : Nat × Nat × Nat
+  /-- The largest packet of the control endpoint. -/
+  packet : Nat
+  /-- The two endpoints that a driver of keyboards, mice and hubs may need. -/
+  first : Endpoint
+  /-- The second one. -/
+  second : Endpoint
+  deriving DecidableEq, Repr
+
 /-- What the part above, which knows devices, can ask of a controller. -/
 inductive Work where
-  /-- Move data to or from an endpoint of the device in a slot. A control transfer has the eight
-  bytes of its setup packet, and may have no data. -/
+  /-- Move data from an endpoint of the device in a slot: 0 is the control endpoint, 1 and 2 are the first and
+  the second of its `Shape`. A control transfer has the eight bytes of its setup packet, and may have no data. -/
   | transfer (slot endpoint : Nat) (setup : Option Nat) (data : Option Span)
   /-- Carry out one of the controller's commands, such as giving a device its address. -/
-  | command (kind slot : Nat)
+  | command (kind slot : Nat) (shape : Shape)
+  /-- Reset the port at this place of `Config.ports`. -/
+  | reset (place : Nat)
 
 /-- The buffers of a piece of work. -/
 def Work.buffers : Work → List Span
@@ -536,6 +568,8 @@ structure Host where
   start : Config → State
   /-- One call. -/
   step : Config → State → Input Work → State × List Action × List (News Work)
+  /-- When the caller has to call again, if no interrupt comes before. -/
+  wake : State → Nat
 
 /-- As one of the drivers of section 3. That a keyboard sends nothing for a day is no fault, so a wait
 for its next report has no limit. All other work has one. -/
@@ -554,6 +588,13 @@ def Host.driver (host : Host) : Driver where
   State := host.State
   start := host.start
   step := host.step
+
+/-- What the xHCI driver promises beside `Driver.Promise`. -/
+structure Host.Promise (host : Host) : Prop where
+  /-- While work with a limit is open, the driver asks to be called no later than at its end. -/
+  wakes_in_time : ∀ (c : Config) (h : History host.driver) k work t n most, c.Valid →
+    host.driver.Happens c h → h.Accepted k work t n → host.driver.limit c work = some most →
+      k ∉ h.finished → host.wake h.state ≤ n + most
 
 end Xhci
 
@@ -719,6 +760,8 @@ structure Machine where
   port : State → (port : Nat) → (what : List Nat) → State × List (Nat × Act)
   /-- It is now this late. -/
   time : State → (now : Nat) → State × List (Nat × Act)
+  /-- The driver of the controller says how it is. If the controller stands still, no device is left. -/
+  controller : State → (what : List Nat) → State
   /-- The devices it serves, the one that is being set up included. -/
   serves : State → List Device
   /-- The device that is being set up, and since when. There is one at a time. -/
@@ -738,6 +781,8 @@ inductive Machine.Reaches (m : Machine) : m.State → Prop where
   | port {s : m.State} (p : Nat) (what : List Nat) : m.Reaches s → m.Reaches (m.port s p what).1
   /-- Later. -/
   | time {s : m.State} (now : Nat) : m.Reaches s → m.Reaches (m.time s now).1
+  /-- After the controller. -/
+  | controller {s : m.State} (what : List Nat) : m.Reaches s → m.Reaches (m.controller s what)
 
 /-- A device is this one, or is plugged into it, or into a hub that is, and so on. -/
 inductive Behind (devices : List Device) (top : Nat) : Nat → Prop where
@@ -773,6 +818,12 @@ structure Machine.Promise (m : Machine) (perPort limit : Nat) : Prop where
   /-- A device that does not get ready holds up the others for a limited time. -/
   setting_ends : ∀ s d since now, m.Reaches s → m.setting s = some (d, since) →
     since + limit ≤ now → ∀ since', m.setting (m.time s now).1 ≠ some (d, since')
+  /-- As time goes on, only the device that is being set up can be given up, with what is behind it. -/
+  time_keeps : ∀ s now x, m.Reaches s → x ∈ m.serves s →
+    (∀ d since, m.setting s = some (d, since) → ¬ Behind (m.serves s) d x.id) → x ∈ m.serves (m.time s now).1
+  /-- Time makes no act but the end of one: what a device held that is not served any more goes up. -/
+  time_acts : ∀ s now a, m.Reaches s → a ∈ (m.time s now).2 →
+    (∀ x ∈ m.serves s, x.id ≠ a.1) ∧ ∃ k, a.2 = .up k
 
 end Usb
 

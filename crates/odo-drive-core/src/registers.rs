@@ -142,8 +142,7 @@ impl<L: Layout> Registers<L> {
     }
 }
 
-/// The registers of a board part, none of which tells the device an address. Only a list of actions writes
-/// them.
+/// The registers of a board part, none of which tells the device an address.
 pub struct BoardRegisters<L>(Window<L>);
 
 impl BoardRegisters<NoRegisters> {
@@ -172,6 +171,12 @@ impl<L: Layout> BoardRegisters<L> {
             length,
             layout,
         })
+    }
+
+    /// Gives some bits of a register another value, before the driver starts. `mask` says which.
+    pub fn adjust(&self, register: u32, mask: u32, value: u32) -> Result<(), Fault> {
+        let old = self.0.read(register)?;
+        self.0.write(register, old & !mask | value & mask)
     }
 
     #[inline]

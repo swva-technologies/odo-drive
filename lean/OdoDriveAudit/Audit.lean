@@ -3,6 +3,7 @@ import Lean
 import OdoDrive
 import OdoDriveAudit.Kept
 import OdoDriveAudit.Layout
+import OdoDriveTest.Dice.Spec
 import OdoDriveTest.Writer.Impl
 
 /-!
@@ -20,9 +21,9 @@ from source text:
   are in `OdoDriveAudit.Layout`, and a module outside of them is refused.
 * **Coverage.** Every file under `lean/OdoDrive/` and `lean/OdoDriveTest/` is a module this audit loaded.
 
-* **Promises.** A theorem in `OdoDriveAudit.Kept` states a whole list of promises and assumes nothing. One
-  about a core is about the code that runs: `running` and `rounds` name the exported function, and
-  `specification` reaches no core. Every exported function of `OdoDrive` has such a theorem.
+* **Promises.** A theorem in `OdoDriveAudit.Kept` states a whole list of promises and assumes nothing, though it
+  may be for all numbers. One about a core is about the code that runs: `running` and `rounds` name the exported
+  function, and `specification` reaches no core. Every exported function of `OdoDrive` has such a theorem.
 
 It also says which lists of promises are still open. `cargo xtask lean` elaborates this file every time, since a cached
 build would not notice a new file that nothing imports.
@@ -73,10 +74,15 @@ partial def reachesCore (env : Environment) (term : Expr) : Bool :=
     own.anyM visit
   (term.getUsedConstants.anyM visit |>.run {}).1
 
+/-- A statement without the numbers that it is for all of. That a number is any number is no assumption. -/
+partial def forNumbers : Expr → Expr
+  | .forallE _ (.const ``Nat _) body _ => forNumbers body.consumeMData
+  | e => e
+
 /-- What is wrong with a theorem of `Kept`, or the exported functions that it is about. -/
 def judgeKept (env : Environment) (promised : Array Name) (t : TheoremVal) :
     Except String (Name × Array Name) := do
-  let type := t.type.consumeMData
+  let type := forNumbers t.type.consumeMData
   if type.isForall then throw s!"{t.name} rests on an assumption"
   let some list := type.getAppFn.constName? | throw s!"{t.name} is not about a list of promises"
   unless promised.contains list do throw s!"{t.name} is not about a list of promises"

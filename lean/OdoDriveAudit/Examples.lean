@@ -67,7 +67,8 @@ example : Sdhci.Config.Valid ⟨memory, true, 128, 1000, 200, true, []⟩ :=
 
 example : Xhci.Config.Valid
     ⟨memory, true, 2, [1, 2], 1, 32, 4096, 0, 1000⟩ :=
-  ⟨memory_valid, by decide, by decide, by decide, ⟨⟨0, by decide, by decide⟩, by decide⟩, by decide⟩
+  ⟨memory_valid, by decide, by decide, by decide, ⟨⟨0, by decide, by decide⟩, by decide⟩, by decide,
+    ⟨_, rfl, by decide, by decide⟩, by simp [memory], fun n h => by cases h; decide⟩
 
 example : Gem.Config.Valid ⟨memory, true, 2, 64, 64, 1536, 1000⟩ :=
   ⟨memory_valid, by decide, by simp [memory], by decide, by decide, by decide⟩

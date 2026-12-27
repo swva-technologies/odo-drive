@@ -1,0 +1,376 @@
+// SPDX-License-Identifier: MIT
+//! The whole USB driver on emulated machines, with hubs, keyboards and mice behind it.
+//!
+//! The same program runs on all. It gets the name of the machine from its command line, and only [`run`]
+//! depends on it: the rest is what any caller does. Like a caller, it calls the driver only when
+//! the controller raises its interrupt or when the time comes that the driver named.
+//!
+//! `cargo xtask machines` plays the user: it reads what this program asks for, presses keys, moves the mouse,
+//! and takes devices out and puts them back.
+
+#![allow(unsafe_code)]
+
+use core::arch::asm;
+use core::fmt::Write;
+use core::ptr::NonNull;
+
+use odo_drive_core::{BoardRegisters, Device, Machine, Region};
+use odo_drive_usb::{
+    data_length, dwc3, registers, rings_length, Act, Board, Button, Driver, Event, Limits, Memory,
+};
+
+use crate::sd_machine::{address, now, pending, Counting, Lent};
+use crate::vectors::{ensure, Failure};
+
+/// The most devices on any of these machines.
+const DEVICES: usize = 32;
+/// The size of the controllers' pages. None of them asks for scratchpads.
+const PAGE: usize = 4096;
+
+/// Memory for rings, which begins with a page.
+#[repr(C, align(4096))]
+struct Rings([u8; rings_length(DEVICES, 0, PAGE)]);
+
+/// The parts of a machine that a caller has to know.
+struct Place {
+    /// The registers of the controller, and how many bytes they have.
+    registers: (usize, usize),
+    /// The register of the interrupt controller that shows whether this interrupt is raised, and its bit. Without
+    /// one, the driver is called every millisecond.
+    pending: Option<(usize, u32)>,
+    /// How far the device's addresses of the main memory are above ours.
+    above: u64,
+    /// How long the user may take, in microseconds.
+    patience: u64,
+    /// How many bits an address has for the device.
+    bits: u64,
+}
+
+/// Runs everything on the machine with this name. `false` if it has no controller that is known here.
+pub(crate) fn run(name: &str, out: &mut impl Write) -> Result<bool, Failure> {
+    let (place, board) = if name.contains("usb-virt") {
+        plug_in();
+        let place = Place {
+            registers: (WINDOW, 0x4000),
+            pending: Some(pending(0x0800_0000, 3 + 1)),
+            above: 0,
+            patience: PATIENCE,
+            bits: 64,
+        };
+        let board = Board {
+            ports: &[1, 2, 3, 4, 5, 6, 7, 8],
+            devices: 4,
+        };
+        (place, board)
+    } else if name.contains("usb-versal") {
+        let place = Place {
+            registers: (0xfe20_0000, dwc3::START),
+            pending: Some(pending(0xf900_0000, 22)),
+            above: 0,
+            patience: PATIENCE,
+            bits: 44,
+        };
+        // SAFETY: these are the global registers of this DWC3, and nothing else uses them.
+        let global = unsafe {
+            BoardRegisters::new(
+                address(0xfe20_0000 + dwc3::START),
+                dwc3::LENGTH,
+                dwc3::Global,
+            )
+        };
+        dwc3::prepare(&global, dwc3::PLAIN).map_err(|_| Failure("no global registers", 0))?;
+        let board = Board {
+            ports: &[1],
+            devices: 2,
+        };
+        (place, board)
+    } else if name.contains("usb-rp1") {
+        // The first of the two, as a processor of a Raspberry Pi 5 sees it when the firmware has left the way to
+        // the chip RP1 open. The driver's own checks find out if it has not: then every register reads as ones.
+        const FIRST: usize = 0x1f_0020_0000;
+        // SAFETY: these are the global registers of this DWC3, and nothing else uses them.
+        let global = unsafe {
+            BoardRegisters::new(address(FIRST + dwc3::START), dwc3::LENGTH, dwc3::Global)
+        };
+        dwc3::prepare(&global, dwc3::rp1::BITS).map_err(|_| Failure("no global registers", 0))?;
+        let place = Place {
+            registers: (FIRST, dwc3::START),
+            pending: None,
+            above: 0x10_0000_0000,
+            bits: 40,
+            patience: 60_000_000,
+        };
+        (place, dwc3::rp1::BOARD)
+    } else {
+        return Ok(false);
+    };
+    on(&place, &board, out)?;
+    Ok(true)
+}
+
+/// Where the controller's registers go on QEMU's `virt`, whose window for such devices begins there.
+const WINDOW: usize = 0x1000_0000;
+
+/// On QEMU's `virt` the controller is a PCI device, the first behind the bridge. It gets a place for its
+/// registers, and may use memory.
+fn plug_in() {
+    /// The configuration of the devices, without high memory, and that of device 1.
+    const CONFIGURATION: usize = 0x3f00_0000 + (1 << 15);
+    for (offset, value) in [(0x10, WINDOW as u32), (0x14, 0), (0x04, 0x6)] {
+        // SAFETY: this is the configuration space of that device, and nothing else uses it.
+        unsafe {
+            address(CONFIGURATION + offset)
+                .cast::<u32>()
+                .write_volatile(value);
+        }
+    }
+}
+
+/// Everything on one machine.
+fn on(place: &Place, board: &Board, out: &mut impl Write) -> Result<(), Failure> {
+    let mut rings = Rings([0; rings_length(DEVICES, 0, PAGE)]);
+    let mut data = Lent([0; data_length(DEVICES) + 1024]);
+    let mut memory = Memory::EMPTY;
+    let rings_at = NonNull::from(&mut rings.0).cast::<u8>();
+    let data_at = NonNull::from(&mut data.0).cast::<u8>();
+    let gap = data_at.addr().get().next_multiple_of(1024) - data_at.addr().get();
+    let bytes = core::cell::Cell::new([0; 2]);
+    // SAFETY: the registers are those of a controller of the kind that `Xhci` describes, which is quiet after
+    // the machine's start. Both parts of the memory live as long as the device, are used by nothing else, and
+    // have the same addresses for the device as here.
+    let device = unsafe {
+        let region = |start: NonNull<u8>, length| {
+            let address = start.addr().get() as u64 + place.above;
+            Region::new(start, address, length).ok_or(Failure("no region", 0))
+        };
+        let (start, length) = place.registers;
+        Device {
+            registers: registers(address(start), length)
+                .map_err(|_| Failure("the registers are nowhere", 0))?,
+            board: BoardRegisters::none(),
+            descriptors: region(rings_at, rings.0.len())?,
+            rings: Counting(&bytes),
+            buffers: &[region(data_at.add(gap), data_length(DEVICES))?],
+            data: Counting(&bytes),
+        }
+    };
+    let driver = Driver::new(
+        &mut memory,
+        device,
+        board.ports,
+        board.devices,
+        place.bits,
+        Limits::default(),
+    )
+    .map_err(|why| {
+        let _ = writeln!(out, "{why:?}");
+        Failure("the controller was refused", 0)
+    })?;
+    let mut caller = Caller {
+        driver,
+        pending: place.pending,
+        patience: place.patience,
+        calls: 0,
+        heard: [None; 16],
+        count: 0,
+    };
+    script(&mut caller, out)
+}
+
+/// The keys that the user presses, by the HID Usage Tables: A, B, 5 and the left Shift.
+const KEYS: [u8; 4] = [4, 5, 34, 225];
+/// How long the user of an emulated machine waits before pressing a key again that was not heard, in microseconds.
+/// That is longer than `cargo xtask machines` holds a key.
+const PATIENCE: u64 = 3_000_000;
+
+/// What happens on every machine. At the start there is a keyboard in one of the controller's own ports.
+fn script<M: Machine>(caller: &mut Caller<'_, M>, out: &mut impl Write) -> Result<(), Failure> {
+    let [a, b, five, shift] = KEYS;
+    let first = typed(caller, out, a)?;
+    say(out, "press shift and 5");
+    let mut heard = [None; 4];
+    for one in &mut heard {
+        *one = caller.event(caller.patience)?;
+    }
+    let together = [
+        Act::KeyDown(shift),
+        Act::KeyDown(five),
+        Act::KeyUp(shift),
+        Act::KeyUp(five),
+    ];
+    // Both go down in this order, and up in any.
+    let all = |act| heard.contains(&Some(Event { device: first, act }));
+    ensure(
+        together.into_iter().all(all),
+        "shift and 5 were not heard",
+        0,
+    )?;
+    ensure(
+        heard[0].map(|e| e.act) == Some(together[0]),
+        "5 came before shift",
+        0,
+    )?;
+
+    // A key that is held when its keyboard goes away goes up at once.
+    say(out, "hold b");
+    caller.expect(first, Act::KeyDown(b))?;
+    say(out, "take the keyboard out");
+    let since = now();
+    caller.expect(first, Act::KeyUp(b))?;
+    ensure(
+        now() - since < 700_000 || caller.by_hand(),
+        "the user let go before the driver did",
+        0,
+    )?;
+
+    say(out, "put the hubs in");
+    say(out, "put a keyboard in behind them");
+    let second = typed(caller, out, a)?;
+    ensure(second > first, "two devices have the same number", 0)?;
+    say(out, "take that keyboard out");
+    say(out, "put a mouse in behind them");
+    let mouse = moved(caller, out)?;
+    ensure(mouse > second, "two devices have the same number", 1)?;
+
+    // The same for a button, when the hub before the mouse goes away.
+    say(out, "press the left button");
+    caller.expect(mouse, Act::ButtonDown(Button::Left))?;
+    say(out, "take the hubs out");
+    caller.expect(mouse, Act::ButtonUp(Button::Left))?;
+    say(out, "put the keyboard back");
+    let third = typed(caller, out, a)?;
+    ensure(third > mouse, "two devices have the same number", 2)?;
+
+    // Nobody does anything: then there is no reason to call.
+    let (since, calls) = (now(), caller.calls);
+    ensure(caller.event(2_000_000)?.is_none(), "an act of nobody", 0)?;
+    let idle = caller.calls - calls;
+    let _ = writeln!(
+        out,
+        "{} calls in all, {idle} in the last {} ms",
+        caller.calls,
+        (now() - since) / 1000
+    );
+    // Those are the ones that `Caller::turn` makes without a reason.
+    ensure(
+        idle <= 4 || caller.pending.is_none(),
+        "an idle driver wants to be called",
+        idle,
+    )?;
+    say(out, "all is well");
+    Ok(())
+}
+
+/// Tells the user something.
+fn say(out: &mut impl Write, what: &str) {
+    let _ = writeln!(out, "{what}");
+}
+
+/// Has the user press A until a keyboard is ready to hear it, and says which one did.
+fn typed<M: Machine>(
+    caller: &mut Caller<'_, M>,
+    out: &mut impl Write,
+    key: u8,
+) -> Result<u64, Failure> {
+    for _ in 0..4 {
+        say(out, "press a");
+        if let Some(event) = caller.event(caller.patience)? {
+            ensure(event.act == Act::KeyDown(key), "another key", 0)?;
+            caller.expect(event.device, Act::KeyUp(key))?;
+            return Ok(event.device);
+        }
+    }
+    Err(Failure("no key was heard", 0))
+}
+
+/// Has the user move the mouse until it is ready, and says which one it is.
+fn moved<M: Machine>(caller: &mut Caller<'_, M>, out: &mut impl Write) -> Result<u64, Failure> {
+    for _ in 0..4 {
+        say(out, "move the mouse 5 to the right and 3 up");
+        if let Some(event) = caller.event(caller.patience)? {
+            // A person does not move it so exactly.
+            let right = match event.act {
+                Act::Moved(x, y) => (x, y) == (5, -3) || caller.by_hand(),
+                _ => false,
+            };
+            ensure(right, "another way", 0)?;
+            return Ok(event.device);
+        }
+    }
+    Err(Failure("no mouse was heard", 0))
+}
+
+/// The caller's loop.
+struct Caller<'a, M> {
+    driver: Driver<'a, M>,
+    pending: Option<(usize, u32)>,
+    patience: u64,
+    calls: usize,
+    /// What was heard and not looked at yet.
+    heard: [Option<Event>; 16],
+    count: usize,
+}
+
+impl<M: Machine> Caller<'_, M> {
+    /// Waits for a reason to call, and calls.
+    fn turn(&mut self) -> Result<(), Failure> {
+        let raised = || {
+            let Some((register, bit)) = self.pending else {
+                return false;
+            };
+            // SAFETY: reading this register of the interrupt controller changes nothing.
+            unsafe { address(register).cast::<u32>().read_volatile() & bit != 0 }
+        };
+        let since = now();
+        let most = if self.pending.is_some() {
+            1_000_000
+        } else {
+            1000
+        };
+        let wake = self.driver.wake().unwrap_or(u64::MAX).min(since + most);
+        let mut time = since;
+        while time < wake && !raised() {
+            // SAFETY: this only lets others run. QEMU takes devices out and puts them in only between the turns
+            // of an emulated processor.
+            unsafe { asm!("yield", options(nomem, nostack, preserves_flags)) };
+            time = now();
+        }
+        self.calls += 1;
+        let (heard, count) = (&mut self.heard, &mut self.count);
+        self.driver
+            .poll(time, |event| {
+                if let Some(into) = heard.get_mut(*count) {
+                    *into = Some(event);
+                }
+                *count += 1;
+            })
+            .map_err(|_| Failure("a fault", self.calls))?;
+        ensure(self.count <= self.heard.len(), "too much was heard", 0)
+    }
+
+    /// The next act, if there is one before so much time is over.
+    fn event(&mut self, patience: u64) -> Result<Option<Event>, Failure> {
+        let since = now();
+        while self.count == 0 && now() - since < patience {
+            self.turn()?;
+        }
+        let event = self.heard[0].take();
+        self.heard.rotate_left(1);
+        self.count = self.count.saturating_sub(1);
+        Ok(event)
+    }
+
+    /// Whether the user is a person at a real board.
+    fn by_hand(&self) -> bool {
+        self.patience != PATIENCE
+    }
+
+    /// The next act has to be this one. A mouse in a hand also moves a little.
+    fn expect(&mut self, device: u64, act: Act) -> Result<(), Failure> {
+        let mut event = self.event(self.patience)?;
+        while self.by_hand() && matches!(event.map(|e| e.act), Some(Act::Moved(..))) {
+            event = self.event(self.patience)?;
+        }
+        ensure(event == Some(Event { device, act }), "another act", 0)
+    }
+}
