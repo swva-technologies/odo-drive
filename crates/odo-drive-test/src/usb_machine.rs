@@ -143,16 +143,120 @@ fn on(place: &Place, board: &Board, out: &mut impl Write) -> Result<(), Failure>
         driver,
         pending: place.pending,
         calls: 0,
+        heard: [None; 16],
+        count: 0,
     };
-    let _ = writeln!(out, "ready");
-    let since = now();
-    while now() - since < 600_000_000 {
-        caller.turn(&mut |event| {
-            let _ = writeln!(out, "{event:?}");
-        })?;
+    script(&mut caller, out)
+}
+
+/// The keys that the user presses, by the HID Usage Tables: A, B, 5 and the left Shift.
+const KEYS: [u8; 4] = [4, 5, 34, 225];
+/// How long the user waits before pressing a key again that was not heard, in microseconds. That is longer than
+/// `cargo xtask machines` holds a key.
+const PATIENCE: u64 = 3_000_000;
+
+/// What happens on every machine. At the start there is a keyboard in one of the controller's own ports.
+fn script<M: Machine>(caller: &mut Caller<'_, M>, out: &mut impl Write) -> Result<(), Failure> {
+    let [a, b, five, shift] = KEYS;
+    let first = typed(caller, out, a)?;
+    say(out, "press shift and 5");
+    let mut heard = [None; 4];
+    for one in &mut heard {
+        *one = caller.event(PATIENCE)?;
     }
-    let _ = writeln!(out, "{} calls", caller.calls);
-    ensure(true, "", 0)
+    let together = [
+        Act::KeyDown(shift),
+        Act::KeyDown(five),
+        Act::KeyUp(shift),
+        Act::KeyUp(five),
+    ];
+    // Both go down in this order, and up in any.
+    let all = |act| heard.iter().any(|&e| e == Some(Event { device: first, act }));
+    ensure(together.into_iter().all(all), "shift and 5 were not heard", 0)?;
+    ensure(
+        heard[0].map(|e| e.act) == Some(together[0]),
+        "5 came before shift",
+        0,
+    )?;
+
+    // A key that is held when its keyboard goes away goes up at once.
+    say(out, "hold b");
+    caller.expect(first, Act::KeyDown(b))?;
+    say(out, "take the keyboard out");
+    let since = now();
+    caller.expect(first, Act::KeyUp(b))?;
+    ensure(
+        now() - since < 700_000,
+        "the user let go before the driver did",
+        0,
+    )?;
+
+    say(out, "put the hubs in");
+    say(out, "put a keyboard in behind them");
+    let second = typed(caller, out, a)?;
+    ensure(second > first, "two devices have the same number", 0)?;
+    say(out, "take that keyboard out");
+    say(out, "put a mouse in behind them");
+    let mouse = moved(caller, out)?;
+    ensure(mouse > second, "two devices have the same number", 1)?;
+
+    // The same for a button, when the hub before the mouse goes away.
+    say(out, "press the left button");
+    caller.expect(mouse, Act::ButtonDown(Button::Left))?;
+    say(out, "take the hubs out");
+    caller.expect(mouse, Act::ButtonUp(Button::Left))?;
+    say(out, "put the keyboard back");
+    let third = typed(caller, out, a)?;
+    ensure(third > mouse, "two devices have the same number", 2)?;
+
+    // Nobody does anything: then there is no reason to call.
+    let (since, calls) = (now(), caller.calls);
+    ensure(caller.event(2_000_000)?.is_none(), "an act of nobody", 0)?;
+    let idle = caller.calls - calls;
+    let _ = writeln!(
+        out,
+        "{} calls in all, {idle} in the last {} ms",
+        caller.calls,
+        (now() - since) / 1000
+    );
+    // Those are the ones that `Caller::turn` makes without a reason.
+    ensure(idle <= 4, "an idle driver wants to be called", idle)?;
+    say(out, "all is well");
+    Ok(())
+}
+
+/// Tells the user something.
+fn say(out: &mut impl Write, what: &str) {
+    let _ = writeln!(out, "{what}");
+}
+
+/// Has the user press A until a keyboard is ready to hear it, and says which one did.
+fn typed<M: Machine>(
+    caller: &mut Caller<'_, M>,
+    out: &mut impl Write,
+    key: u8,
+) -> Result<u64, Failure> {
+    for _ in 0..4 {
+        say(out, "press a");
+        if let Some(event) = caller.event(PATIENCE)? {
+            ensure(event.act == Act::KeyDown(key), "another key", 0)?;
+            caller.expect(event.device, Act::KeyUp(key))?;
+            return Ok(event.device);
+        }
+    }
+    Err(Failure("no key was heard", 0))
+}
+
+/// Has the user move the mouse until it is ready, and says which one it is.
+fn moved<M: Machine>(caller: &mut Caller<'_, M>, out: &mut impl Write) -> Result<u64, Failure> {
+    for _ in 0..4 {
+        say(out, "move the mouse 5 to the right and 3 up");
+        if let Some(event) = caller.event(PATIENCE)? {
+            ensure(event.act == Act::Moved(5, -3), "another way", 0)?;
+            return Ok(event.device);
+        }
+    }
+    Err(Failure("no mouse was heard", 0))
 }
 
 /// The caller's loop.
@@ -160,11 +264,14 @@ struct Caller<'a, M> {
     driver: Driver<'a, M>,
     pending: (usize, u32),
     calls: usize,
+    /// What was heard and not looked at yet.
+    heard: [Option<Event>; 16],
+    count: usize,
 }
 
 impl<M: Machine> Caller<'_, M> {
     /// Waits for a reason to call, and calls.
-    fn turn(&mut self, hear: &mut impl FnMut(Event)) -> Result<(), Failure> {
+    fn turn(&mut self) -> Result<(), Failure> {
         let (register, bit) = self.pending;
         let raised = || {
             // SAFETY: reading this register of the interrupt controller changes nothing.
@@ -184,8 +291,33 @@ impl<M: Machine> Caller<'_, M> {
             time = now();
         }
         self.calls += 1;
+        let (heard, count) = (&mut self.heard, &mut self.count);
         self.driver
-            .poll(time, hear)
-            .map_err(|_| Failure("a fault", self.calls))
+            .poll(time, |event| {
+                if let Some(into) = heard.get_mut(*count) {
+                    *into = Some(event);
+                }
+                *count += 1;
+            })
+            .map_err(|_| Failure("a fault", self.calls))?;
+        ensure(self.count <= self.heard.len(), "too much was heard", 0)
+    }
+
+    /// The next act, if there is one before so much time is over.
+    fn event(&mut self, patience: u64) -> Result<Option<Event>, Failure> {
+        let since = now();
+        while self.count == 0 && now() - since < patience {
+            self.turn()?;
+        }
+        let event = self.heard[0].take();
+        self.heard.rotate_left(1);
+        self.count = self.count.saturating_sub(1);
+        Ok(event)
+    }
+
+    /// The next act has to be this one.
+    fn expect(&mut self, device: u64, act: Act) -> Result<(), Failure> {
+        let event = self.event(PATIENCE)?;
+        ensure(event == Some(Event { device, act }), "another act", 0)
     }
 }

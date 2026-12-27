@@ -5,6 +5,7 @@ mod checks;
 mod faults;
 mod machines;
 mod unsafe_places;
+mod user;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};

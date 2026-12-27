@@ -227,6 +227,8 @@ pub(crate) fn both(root: &Path) -> bool {
         // All are waited for.
         runs.map(|run| run.join().unwrap_or(false)) == [true; 3]
     });
+    // After those, because here a user waits for answers.
+    let good = crate::user::both(&program, &work) && good;
     let _ = fs::remove_dir_all(&work);
     good
 }
@@ -296,7 +298,7 @@ fn one(
 }
 
 /// Gives QEMU an order, and waits until it was carried out: then it asks for the next one, or is gone.
-fn order(monitor: &Path, order: &str) -> std::io::Result<()> {
+pub(crate) fn order(monitor: &Path, order: &str) -> std::io::Result<()> {
     let mut monitor = UnixStream::connect(monitor)?;
     writeln!(monitor, "{order}")?;
     let mut answer = Vec::new();
