@@ -121,6 +121,7 @@ const CARRY: &str = "crates/odo-drive-core/src/carry.rs";
 const REGISTERS: &str = "crates/odo-drive-core/src/registers.rs";
 const SHARED: &str = "crates/odo-drive-core/src/shared.rs";
 const ROOT_MODULE: &str = "lean/OdoDrive.lean";
+const USB_JUDGE: &str = "lean/OdoDrive/Xhci/Judge/Spec.lean";
 const GEM: &str = "lean/OdoDrive/Hardware/Gem/Spec.lean";
 
 const FAULTS: &[Fault] = &[
@@ -197,6 +198,14 @@ const FAULTS: &[Fault] = &[
         gate: Gate::Build,
         says: "Examples.lean",
     },
+    replaced(
+        "a judge that forgets how far a chip reaches",
+        USB_JUDGE,
+        "w.chip.reach < m.addressBits ∨ ",
+        "",
+        Gate::Build,
+        "Judge/Theorems.lean",
+    ),
     replaced(
         "a register for an address that counts as known",
         "lean/OdoDrive/Hardware/Sdhci/Spec.lean",
@@ -435,6 +444,30 @@ const FAULTS: &[Fault] = &[
         "            self.machine.take(from)?;\n            let low = u64::from(self.machine.take(from)?);",
         Gate::Host,
         "a word was read twice",
+    ),
+    replaced(
+        "a chip that is taken for one with a longer reach",
+        USB_DRIVER,
+        "host[word::REACH] = chip.reach;",
+        "host[word::REACH] = 64;",
+        Gate::Host,
+        "another verdict",
+    ),
+    replaced(
+        "a chip that keeps old addresses and is taken for another",
+        USB_DRIVER,
+        "host[word::KEEPS] = chip.keeps.into();",
+        "host[word::KEEPS] = 0;",
+        Gate::Host,
+        "another verdict",
+    ),
+    replaced(
+        "an SD controller that is taken for one with a longer reach",
+        DRIVER,
+        "memory[word::REACH] = board.reach;",
+        "memory[word::REACH] = 64;",
+        Gate::Host,
+        "another verdict",
     ),
     replaced(
         "keys that go down where they go up",

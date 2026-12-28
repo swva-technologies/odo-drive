@@ -35,7 +35,7 @@ def Valid (m : Memory) : Prop := m.Valid ∧ 8 ≤ m.grant.rings.length ∧ 0 < 
 
 /-- A driver that hands over every buffer that `checks` lets through. -/
 def driver (checks : Memory → Span → Bool) : Driver where
-  hardware := hardware
+  hardware _ := hardware
   Config := Memory
   Valid := Valid
   capabilities := [4]

@@ -13,6 +13,7 @@ For the SD card driver it is a `Board` of `odo-drive-sd`, which is data:
 |---|---|
 | `clock` | the controller's clock in MHz, if the controller does not say it or says it wrongly. Otherwise 0 |
 | `writes` | up to 8 registers of the board and what each gets, after every reset of the controller |
+| `reach` | how many bits of an address the controller can really use: 64, or 32 for those of the [list](SOURCES.md) that lose the rest |
 
 Whether the slot can be switched is not in it. The caller says so with a `Slot`, because it is the one that switches. A new
 board needs the two switches in its caller: that for the power, and that for signals at 1.8 volts.
@@ -22,11 +23,12 @@ controller's registers and have another type. An action for one cannot reach the
 controller an address. What stays an assumption is that none of these registers changes where the controller
 goes (A4 of the [threat model](THREAT_MODEL.md)).
 
-For the USB driver there are two parts, both data:
+For the USB driver there are three parts, all data:
 
 | Part | Says |
 |---|---|
 | a `Board` of `odo-drive-usb` | which ports of the controller are for USB 2, and how many devices each may have |
+| a `Chip` | how many bits of an address the controller's chip can use, and whether it keeps old ones over a reset. `Chip::STANDARD` unless it is in the [list](SOURCES.md) |
 | a list of `Bits`, only for a controller inside a DWC3 | which bits of its global registers get which value, once, before the driver starts |
 
 A list that names a register which is not in `dwc3::Global` is refused when it is used.
@@ -43,8 +45,8 @@ For the Ethernet driver it is a `Board` of `odo-drive-net`, which is data too:
 ## How to add one
 
 1. Look up in the board's device tree and in its Linux driver what the controller needs beside the standard. Read
-   for facts and copy no code. Look also in the list of [controllers that do not follow their standard](SOURCES.md): the
-   theorems do not hold for those.
+   for facts and copy no code. Look also in the list of [controllers that do not follow their standard](SOURCES.md): for some
+   the theorems hold only with the right setting.
 2. If it needs nothing, use `PLAIN` and `BoardRegisters::none()`, and go to step 5.
 3. If it needs a clock or some writes, add a module to `crates/odo-drive-sd/src/board.rs` like `bcm2712`: the layout
    of its registers and one `Board`. For USB, add one to `crates/odo-drive-usb/src/board.rs` like `rp1`,

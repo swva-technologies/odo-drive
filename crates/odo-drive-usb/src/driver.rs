@@ -3,6 +3,7 @@
 
 use odo_drive_core::{carry_out, Answer, Fault, Machine};
 
+use crate::board::Chip;
 use crate::cores::{self, Controller, Devices, Memory};
 use crate::registers::{CAPABILITIES1, PAGE_SIZE, STRUCTURAL1, STRUCTURAL2};
 
@@ -34,6 +35,8 @@ mod word {
     pub(super) const GIVEN: usize = 50;
     pub(super) const PORT: usize = 51;
     pub(super) const STATUS: usize = 52;
+    pub(super) const REACH: usize = 53;
+    pub(super) const KEEPS: usize = 54;
     pub(super) const ANSWERED: usize = 56;
     /// Four times a kind, a ticket and how many bytes. The first one is the judge's refusal too.
     pub(super) const NEWS: Range<usize> = 57..69;
@@ -130,7 +133,7 @@ pub enum Refusal {
     Devices,
     /// The controller does not say one size of pages.
     Page,
-    /// Addresses have more than 32 bits, and the controller takes only short ones.
+    /// Addresses have more than 32 bits, and the controller takes only short ones, or more than its [`Chip`] can use.
     Reach,
     /// The controller wants more than 128 scratchpad pages.
     Scratchpads,
@@ -192,12 +195,14 @@ impl<'a, M: Machine> Driver<'a, M> {
     /// Reads what the controller says of itself, once, and lets the core judge it. Nothing is written to the
     /// controller before the first [`Driver::poll`], which the caller owes at once.
     ///
-    /// Only the first range of the machine's memory for buffers is used. `ports` are those to serve, from 1
+    /// `chip` is what the caller knows of the controller's chip: [`Chip::STANDARD`] unless it is listed there or in
+    /// `docs/SOURCES.md`. Only the first range of the machine's memory for buffers is used. `ports` are those to serve, from 1
     /// on and rising, with at most `devices` devices at each. `address_bits` is how many bits the device's
     /// addresses have on this machine: 32 to 64.
     pub fn new(
         memory: &'a mut Memory,
         mut machine: M,
+        chip: Chip,
         ports: &[u8],
         devices: u8,
         address_bits: u64,
@@ -214,6 +219,8 @@ impl<'a, M: Machine> Driver<'a, M> {
         host[word::RING_LINE] = lines.rings;
         host[word::BUFFER_LINE] = lines.buffers;
         host[word::ADDRESS_BITS] = address_bits;
+        host[word::REACH] = chip.reach;
+        host[word::KEEPS] = chip.keeps.into();
         // One too many is enough for the judge to say so.
         host[word::PORTS] = ports.len() as u64;
         host[word::PER_PORT] = devices.into();

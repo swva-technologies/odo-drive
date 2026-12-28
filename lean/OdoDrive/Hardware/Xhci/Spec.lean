@@ -80,6 +80,28 @@ abbrev Register (t : Trace) := t.Register resets (· == usbCommand)
 /-- The controller may be running. -/
 def Runs (t : Trace) : Prop := ∃ v, Register t usbCommand v ∧ bit v 0
 
+/-- What a chip does otherwise than the standard says. Its registers do not tell, so the caller has to know the chip. -/
+structure Chip where
+  /-- How many bits of an address it can use. One that follows the standard has 64 if it says that it takes long addresses,
+  and the driver looks at what it says too. -/
+  reach : Nat
+  /-- Over a reset it keeps the upper halves of the addresses in its registers, and may put one of them before a new lower half. -/
+  keeps : Bool
+  deriving DecidableEq, Repr
+
+/-- A chip that does what the standard says. -/
+def Chip.standard : Chip := ⟨64, false⟩
+
+/-- What the controller may take for the upper half of an address, from this register. A chip that keeps them may take any that
+was ever written there. When the driver got it, none but zero was (duty C12). -/
+def Upper (chip : Chip) (t : Trace) (register value : Nat) : Prop :=
+  Register t register value ∨ chip.keeps = true ∧ (value = 0 ∨ .write register value ∈ t)
+
+/-- How many entries a controller may read ahead of the one it is at: a page of them. The standard has it read no further than
+to the link at the end of a ring. Some chips read on, and do nothing with what they find there. The driver leaves room for that
+behind every ring, so no chip has to be told apart. -/
+def ahead : Nat := 256
+
 /-- A context may have this size. -/
 def ContextSize (t : Trace) (size : Nat) : Prop :=
   (size = 32 ∨ size = 64) ∧
@@ -121,8 +143,8 @@ def Points (t : Trace) (at_ low address : Nat) : Prop :=
   ∃ a b, t.Word at_ a ∧ t.Word (at_ + 4) b ∧ address = OdoDrive.wide (a / 2 ^ low * 2 ^ low) b
 
 /-- An address in a pair of registers, likewise. -/
-def Aims (t : Trace) (first second low address : Nat) : Prop :=
-  ∃ a b, Register t first a ∧ Register t second b ∧
+def Aims (chip : Chip) (t : Trace) (first second low address : Nat) : Prop :=
+  ∃ a b, Register t first a ∧ Upper chip t second b ∧
     address = OdoDrive.wide (a / 2 ^ low * 2 ^ low) b
 
 /-- The entry of a ring at this address belongs to the controller, and has this last word. -/
@@ -160,16 +182,16 @@ def Names (t : Trace) (interrupter : Nat) : Prop :=
 It begins when it runs, but some do not wait for that with a table of segments. The controller in a DWC3 reads it as soon as the
 low half of its address is written, with the high half that is there. Others do so with the high half. So any
 write to these registers may make a controller read the table, unless it has no segments. -/
-def walk : Hardware where
+def walk (chip : Chip) : Hardware where
   Place := Place
   Begins t p := match p with
-    | .array a => Runs t ∧ Aims t arrayLow arrayHigh 6 a
+    | .array a => Runs t ∧ Aims chip t arrayLow arrayHigh 6 a
     -- It takes the address of the command ring when that is written or when it starts, and goes on by itself from there.
-    | .command a cycle => Runs t ∧ Aims t commandLow commandHigh 6 a ∧
+    | .command a cycle => Runs t ∧ Aims chip t commandLow commandHigh 6 a ∧
         (∃ v, Register t commandLow v ∧ bit v 0 = cycle) ∧
         ∃ r v before, t = .write r v :: before ∧ (r = usbCommand ∨ r = commandLow ∨ r = commandHigh)
     | .table i a => (Runs t ∨ Names t i) ∧ i < interrupters ∧ (∃ n, Register t (segments i) n ∧ bits n 0 16 ≠ 0) ∧
-        Aims t (tableLow i) (tableHigh i) 6 a
+        Aims chip t (tableLow i) (tableHigh i) 6 a
     | _ => False
   Moves t p q := match p, q with
     -- The first entry of the array is for the scratchpads, the others for devices.
@@ -185,7 +207,7 @@ def walk : Hardware where
         Points t a 4 b ∧ slot = bits last 24 8
     -- They also give the context of the device to the controller. The array is one that it had while it ran.
     | .command a c, .context slot b => ∃ last first before, Ready t a c last ∧ kind last ∈ [11, 12, 13] ∧
-        slot = bits last 24 8 ∧ before <:+ t ∧ Runs before ∧ Aims before arrayLow arrayHigh 6 first ∧
+        slot = bits last 24 8 ∧ before <:+ t ∧ Runs before ∧ Aims chip before arrayLow arrayHigh 6 first ∧
         Points t (first + 8 * slot) 6 b
     -- Set TR Dequeue Pointer names a place in an endpoint's ring.
     | .command a c, .transfer slot b c' => ∃ last low, Ready t a c last ∧ kind last = 16 ∧
@@ -204,11 +226,11 @@ def walk : Hardware where
     | .input _ a => ∃ size, ContextSize t size ∧ s = ⟨a, 33 * size⟩
     | .table i a => ∃ n, Register t (segments i) n ∧ s = ⟨a, 16 * bits n 0 16⟩
     | .events a count => s = ⟨a, 16 * count⟩
-    | .command a c => s = ⟨a, 16⟩ ∨
+    | .command a c => s = ⟨a, 16 * (ahead + 1)⟩ ∨
         -- A command of a type not listed here may name memory in a way this file does not know.
         ∃ last, Ready t a c last ∧
           kind last ∉ [0, 6, 9, 10, 11, 12, 13, 14, 15, 16, 17, 23]
-    | .transfer _ a c => s = ⟨a, 16⟩ ∨ ∃ last, Ready t a c last ∧
+    | .transfer _ a c => s = ⟨a, 16 * (ahead + 1)⟩ ∨ ∃ last, Ready t a c last ∧
         -- Normal and Data Stage name a buffer, unless bit 6 says that the data are in the entry.
         ((kind last ∈ [1, 3] ∧ ¬ bit last 6 ∧
             ∃ b size, Points t a 0 b ∧ t.Word (a + 8) size ∧ s = ⟨b, bits size 0 17⟩) ∨
@@ -261,7 +283,7 @@ def Stopped (t : Trace) : Prop :=
 
 A ring serves one endpoint here. If a driver gave one to two of them, an event of the first would say nothing of the
 second. -/
-def Leaves (e : Event) (t : Trace) (p : Place) : Prop :=
+def Leaves (chip : Chip) (e : Event) (t : Trace) (p : Place) : Prop :=
   -- It stands still, and was told to and not told otherwise since.
   (∃ v, e = .read usbStatus v ∧ bit v 0 ∧ ¬ Runs t) ∨
   (∃ words, Tells e t words ∧
@@ -277,30 +299,30 @@ def Leaves (e : Event) (t : Trace) (p : Place) : Prop :=
         | .command _ _ => ¬ Beyond t (.command (about words) cycle) p
         -- What it named is left too, if the ring has no other command after it. The rings and the context of a device are
         -- left when Disable Slot (type 10) succeeded.
-        | .input _ _ => ∀ q r, Beyond t (.command (about words) cycle) q → ¬ walk.Moves t q r
+        | .input _ _ => ∀ q r, Beyond t (.command (about words) cycle) q → ¬ (walk chip).Moves t q r
         | .transfer slot _ _ | .context slot _ => code words = 1 ∧ kind last = 10 ∧ slot = bits last 24 8 ∧
-            ∀ q r, Beyond t (.command (about words) cycle) q → ¬ walk.Moves t q r
+            ∀ q r, Beyond t (.command (about words) cycle) q → ¬ (walk chip).Moves t q r
         | _ => False))) ∨
   -- While the command ring stands still, no command is at work, and a new address takes the place of the old one.
   ∃ v, e = .write commandLow v ∧ Stopped t ∧ ((∃ a c, p = .command a c) ∨ ∃ slot a, p = .input slot a)
 
 /-- What the controller may be using of the descriptors at this place. -/
-def Uses (t : Trace) (p : Place) (s : Span) : Prop :=
+def Uses (chip : Chip) (t : Trace) (p : Place) (s : Span) : Prop :=
   match p with
   | .command a c => s = ⟨a, 16⟩ ∧ (∃ last, Ready t a c last) ∧ ¬ Stopped t
   | .transfer _ a c => s = ⟨a, 16⟩ ∧ ∃ last, Ready t a c last
   -- A context that no command gave to it is not looked at. The one that a command gave to it is at `context`.
   | .device _ => False
-  | _ => walk.Touches t p s
+  | _ => (walk chip).Touches t p s
 
-/-- An xHCI controller. -/
-def hardware : Hardware where
+/-- An xHCI controller in a chip of this kind. -/
+def hardware (chip : Chip) : Hardware where
   Place := Place
-  Begins := walk.Begins
-  Moves := walk.Moves
-  Touches := walk.Touches
-  Writes := walk.Writes
-  Owner := walk.Owner
+  Begins := (walk chip).Begins
+  Moves := (walk chip).Moves
+  Touches t p s := (walk chip).Touches t p s ∨ ∃ s', (walk chip).Touches t p s' ∧ s'.Past chip.reach
+  Writes := (walk chip).Writes
+  Owner := (walk chip).Owner
   Done e t s :=
     (∃ at_ words entry, e = .load at_ words 3 ∧ New t at_ words ∧
       entry = OdoDrive.wide (words.getD 0 0) (words.getD 1 0) ∧
@@ -314,13 +336,13 @@ def hardware : Hardware where
         -- the rings of that slot lead to this range.
         (kind (words.getD 3 0) = 33 ∧ bits (words.getD 2 0) 24 8 = 1 ∧
           ∃ last, t.Wrote (entry + 12) last ∧ kind last = 10 ∧
-            ∀ slot a c last' b size, walk.Follows t (.transfer slot a c) →
+            ∀ slot a c last' b size, (walk chip).Follows t (.transfer slot a c) →
               Ready t a c last' → kind last' ∈ [1, 3] → Points t a 0 b → t.Word (a + 8) size →
               ¬ s.Apart ⟨b, bits size 0 17⟩ → slot = bits last 24 8))) ∨
     -- Or the controller stands still, and was told to and not told otherwise since.
     ∃ v, e = .read usbStatus v ∧ bit v 0 ∧ ¬ Runs t
-  Leaves := Leaves
-  Uses := Uses
+  Leaves := Leaves chip
+  Uses := Uses chip
   Known := Known
 
 end OdoDrive.Xhci

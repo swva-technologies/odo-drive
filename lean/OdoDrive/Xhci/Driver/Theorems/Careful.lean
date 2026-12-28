@@ -15,10 +15,10 @@ variable {c : Config} {s s' : State} {t : Trace} {time : Nat} {loans : Loans Wor
 /-! ## A controller that stands still -/
 
 /-- It is nowhere, and does not run. -/
-def Asleep (t : Trace) : Prop := hardware.Away t ∧ ¬ Runs t
+def Asleep (c : Config) (t : Trace) : Prop := (hardware c.chip).Away t ∧ ¬ Runs t
 
 /-- It stays so after an event that does not wake it. -/
-theorem Asleep.next {e : Event} (h : Asleep t) (r : ¬ Runs (e :: t)) (n : ∀ r v, e = .write r v → r = usbCommand) : Asleep (e :: t) := by
+theorem Asleep.next {e : Event} (h : Asleep c t) (r : ¬ Runs (e :: t)) (n : ∀ r v, e = .write r v → r = usbCommand) : Asleep c (e :: t) := by
   refine ⟨Hardware.away_next (fun p b => ?_) fun p f => absurd f (h.1 p), r⟩
   cases p with
   | array | command => exact r b.1
@@ -31,17 +31,17 @@ theorem Asleep.next {e : Event} (h : Asleep t) (r : ¬ Runs (e :: t)) (n : ∀ r
       unfold usbCommand segments tableLow tableHigh at hr; omega
   | _ => exact b.elim
 
-theorem Asleep.reads (h : Asleep t) (r v : Nat) : Asleep (.read r v :: t) :=
+theorem Asleep.reads (h : Asleep c t) (r v : Nat) : Asleep c (.read r v :: t) :=
   h.next (fun ⟨w, h1, h2⟩ => h.2 ⟨w, register_read.mp h1, h2⟩) nofun
 
-theorem Asleep.loads (h : Asleep t) (a f : Nat) (ws : List Nat) : Asleep (.load a ws f :: t) :=
+theorem Asleep.loads (h : Asleep c t) (a f : Nat) (ws : List Nat) : Asleep c (.load a ws f :: t) :=
   h.next (fun ⟨w, h1, h2⟩ => h.2 ⟨w, register_load.mp h1, h2⟩) nofun
 
-theorem Asleep.stores (h : Asleep t) (a l : Nat) (ws : List Nat) : Asleep (.store a ws l :: t) :=
+theorem Asleep.stores (h : Asleep c t) (a l : Nat) (ws : List Nat) : Asleep c (.store a ws l :: t) :=
   h.next (fun ⟨w, h1, h2⟩ => h.2 ⟨w, register_store.mp h1, h2⟩) nofun
 
 /-- **It says that it stands still,** and was told to. -/
-theorem asleep_still {v : Nat} (r : ¬ Runs t) (h : bit v 0 = true) : Asleep (.read usbStatus v :: t) := by
+theorem asleep_still {v : Nat} (r : ¬ Runs t) (h : bit v 0 = true) : Asleep c (.read usbStatus v :: t) := by
   refine ⟨Hardware.away_next (fun p b => ?_) fun p _ => .inl ⟨v, rfl, h, r⟩, fun ⟨w, h1, h2⟩ => r ⟨w, register_read.mp h1, h2⟩⟩
   have r' : ¬ Runs (.read usbStatus v :: t) := fun ⟨w, h1, h2⟩ => r ⟨w, register_read.mp h1, h2⟩
   cases p with
@@ -60,9 +60,9 @@ def Blank (c : Config) (t : Trace) (n : Nat) : Prop := ∀ i, i < n → Cell t (
 /-- What holds between two calls. -/
 structure Kempt (c : Config) (s : State) (t : Trace) : Prop where
   /-- Nothing was written under the controller's eyes. -/
-  careful : t.Kept hardware.Careful
+  careful : t.Kept (hardware c.chip).Careful
   /-- It stands still from when it said so to when it is told to run. -/
-  asleep : s.phase = halting ∧ 1 ≤ s.step ∨ resetting ≤ s.phase ∧ s.phase ≤ filling → Asleep t
+  asleep : s.phase = halting ∧ 1 ≤ s.step ∨ resetting ≤ s.phase ∧ s.phase ≤ filling → Asleep c t
   /-- Then all lanes are closed. -/
   fresh : (s.phase = halting → ∀ k, k < s.step → s.lanes k = .fresh) ∧
     (resetting ≤ s.phase → s.phase ≤ filling → ∀ k, k ≤ 4 * c.slots + 3 → s.lanes k = .fresh)
@@ -103,7 +103,7 @@ theorem Kempt.told (z : c.Sizes) (k : Kempt c s t) {e : Event} (kn : Trace.Kept 
       ⟨J, (h1.light z (e := .load a ws f) trivial kn).2, h2⟩⟩
 
 /-- The controller is told to stand still. -/
-theorem kempt_halts (k : t.Kept hardware.Careful) (h : s'.phase = halting ∧ s'.step = 0) : Kempt c s' (.write usbCommand 0 :: t) := by
+theorem kempt_halts (k : t.Kept (hardware c.chip).Careful) (h : s'.phase = halting ∧ s'.step = 0) : Kempt c s' (.write usbCommand 0 :: t) := by
   obtain ⟨h1, h2⟩ := h
   refine ⟨⟨.inl (by decide), k⟩, fun h => ?_, ⟨fun _ k hk => by omega, fun h => ?_⟩, fun h => ?_, fun h => ?_⟩
   · rw [h1, h2] at h; exact absurd h (by decide)
@@ -112,7 +112,7 @@ theorem kempt_halts (k : t.Kept hardware.Careful) (h : s'.phase = halting ∧ s'
   · rw [h1] at h; exact absurd h (by decide)
 
 /-- **The controller has failed.** -/
-theorem kempt_fails (k : t.Kept hardware.Careful) (s : State) : Kempt c (fail s).1 (added (fail s).2.1 ++ t) :=
+theorem kempt_fails (k : t.Kept (hardware c.chip).Careful) (s : State) : Kempt c (fail s).1 (added (fail s).2.1 ++ t) :=
   kempt_halts k ⟨rfl, rfl⟩
 
 /-- What a step leaves that works or fails. -/
@@ -126,7 +126,7 @@ theorem settled_ite {P : Prop} [Decidable P] {p : Nat} {a b : Answer} (h : Settl
 theorem settled_fails {p : Nat} : Settled p (fail s) := .inr ⟨rfl, rfl⟩
 
 /-- After a step of a controller that runs. -/
-theorem Works.kempt {a : Answer} (w : Works c t a) (k : t.Kept hardware.Careful) (kn : (added a.2.1 ++ t).Kept (Allows c)) (r : Settled running a) :
+theorem Works.kempt {a : Answer} (w : Works c t a) (k : t.Kept (hardware c.chip).Careful) (kn : (added a.2.1 ++ t).Kept (Allows c)) (r : Settled running a) :
     Kempt c a.1 (added a.2.1 ++ t) := by
   obtain ⟨w1, w2⟩ := w kn
   rcases r with r | ⟨r, r'⟩
@@ -140,8 +140,8 @@ theorem Works.kempt {a : Answer} (w : Works c t a) (k : t.Kept hardware.Careful)
 /-! ## The start -/
 
 /-- One more cell is filled. -/
-theorem blank_store (z : c.Sizes) {n : Nat} (h : t.Kept hardware.Careful ∧ Asleep t ∧ Blank c t n) :
-    Trace.Kept hardware.Careful (.store (c.base + 16 * n) (initial c n) 3 :: t) ∧ Asleep (.store (c.base + 16 * n) (initial c n) 3 :: t) ∧
+theorem blank_store (z : c.Sizes) {n : Nat} (h : t.Kept (hardware c.chip).Careful ∧ Asleep c t ∧ Blank c t n) :
+    Trace.Kept (hardware c.chip).Careful (.store (c.base + 16 * n) (initial c n) 3 :: t) ∧ Asleep c (.store (c.base + 16 * n) (initial c n) 3 :: t) ∧
       Blank c (.store (c.base + 16 * n) (initial c n) 3 :: t) (n + 1) := by
   obtain ⟨h1, h2, h3⟩ := h
   refine ⟨⟨h2.1.careful, h1⟩, h2.stores _ _ _, fun i hi => ?_⟩
@@ -171,7 +171,7 @@ theorem Blank.dark {n i : Nat} (h : Blank c t n) (hi : i < n) (r : i = 128 ∨ 1
 /-- Nothing is asked for yet. -/
 def Plan.first : Plan := ⟨true, .idle, 0, 0, fun _ _ => true, fun _ _ => .idle, fun _ => False⟩
 
-theorem live_first (z : c.Sizes) (a : hardware.Away t) (b : Blank c t c.cells) : Live c .first t := by
+theorem live_first (z : c.Sizes) (a : (hardware c.chip).Away t) (b : Blank c t c.cells) : Live c .first t := by
   have hz := z.slots
   refine ⟨fun p f => absurd f (a p), ?_, nofun, fun n l h1 h2 h3 => ?_, fun g => (by cases g.1), fun g => (by cases g.1)⟩
   · have := b.dark (i := 128) (by unfold Config.cells; omega) (.inl rfl)
@@ -182,8 +182,8 @@ theorem live_first (z : c.Sizes) (a : hardware.Away t) (b : Blank c t c.cells) :
 
 /-- Registers are written before the controller runs. -/
 theorem Live.presets (z : c.Sizes) {J : Plan} {l : List Action} (h : ∀ a ∈ l, ∃ r v, a = .write r v ∧ r ≠ usbCommand ∧ Known r) (hr : ¬ Runs t)
-    (live : Live c J t) (careful : t.Kept hardware.Careful) (k : (added l ++ t).Kept (Allows c)) :
-    (added l ++ t).Kept hardware.Careful ∧ Live c J (added l ++ t) ∧ ¬ Runs (added l ++ t) := by
+    (live : Live c J t) (careful : t.Kept (hardware c.chip).Careful) (k : (added l ++ t).Kept (Allows c)) :
+    (added l ++ t).Kept (hardware c.chip).Careful ∧ Live c J (added l ++ t) ∧ ¬ Runs (added l ++ t) := by
   induction l generalizing t with
   | nil => exact ⟨careful, live, hr⟩
   | cons a l ih =>
@@ -254,7 +254,7 @@ theorem Kempt.status (z : c.Sizes) (g : Good c s t time loans) (k : Kempt c s t)
   · next hp =>
     split
     · next hv =>
-      have sleep : Asleep (.read usbStatus v :: t) := asleep_still (fun ⟨w, h1, h2⟩ => by rw [g.still (.inl hp) w h1] at h2; cases h2) hv
+      have sleep : Asleep c (.read usbStatus v :: t) := asleep_still (fun ⟨w, h1, h2⟩ => by rw [g.still (.inl hp) w h1] at h2; cases h2) hv
       have fresh : ∀ k, k < s.step + 1 → (s.set s.step .fresh).lanes k = .fresh := fun k' h => by
         rw [set_lane]; split
         · rfl
@@ -265,7 +265,7 @@ theorem Kempt.status (z : c.Sizes) (g : Good c s t time loans) (k : Kempt c s t)
         refine ⟨k'.careful, fun _ => sleep, ⟨fun _ => fresh, fun h => ?_⟩, fun h => ?_, fun h => ?_⟩
         all_goals simp only [State.set, hp] at h; exact absurd h (by decide)
       · intro _
-        have reset : Asleep (.write usbCommand 2 :: .read usbStatus v :: t) :=
+        have reset : Asleep c (.write usbCommand 2 :: .read usbStatus v :: t) :=
           sleep.next (fun ⟨w, h1, h2⟩ => by rw [register_reset (by decide)] at h1; subst h1; cases h2) fun _ _ h => by cases h; rfl
         refine ⟨⟨.inl (by decide), k'.careful⟩, fun _ => reset, ⟨nofun, fun _ _ j hj => fresh j (by omega)⟩, nofun, fun h => ?_⟩
         exact absurd h (by simp only; decide)

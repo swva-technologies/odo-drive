@@ -71,7 +71,7 @@ def given : Dice Sparse := do
   let mut m : Sparse :=
     [(8, ranges), (9, ← oneOf [0, 0, 64, 4]), (10, ← oneOf [0, 0, 64, 128]), (11, bits), (14, ← oneOf [0, 1000, 5000000]),
       (17, writes), (48, 0x012900b2 + 2 ^ 28 * (← below 2) + (← below 256) * 2 ^ 8), (49, ← oneOf [2, 2, 3, 5, 0x9902]),
-      (50, ← oneOf [0, 0, 200, 100, 800]), (52, ← oneOf [2, 2, 7, 0, 0x8000077]), (53, ← oneOf [1, 1, 1, 0, 2]),
+      (50, ← oneOf [0, 0, 200, 100, 800]), (52, ← oneOf [2, 2, 7, 0, 0x8000077]), (53, ← oneOf [1, 1, 1, 0, 2]), (54, ← oneOf [64, 64, bits, bits]),
       (64, high + 0x10000), (65, ← oneOf [1536, 1536, 64, 256, 3072])]
   if bits ≠ 32 then m := m ++ [(48, 0x112900b2 + (1 + (← below 255)) * 2 ^ 8)]
   -- In some, a multiple of 128 MiB lies in the first range, 0x1100 bytes after its start.
@@ -85,13 +85,16 @@ def given : Dice Sparse := do
     let pairs := [(48, 0x012900b2), (48, 0x102900b2), (64, high + 0x10004), (65, 0)]
     m := m ++ [pairs.getD (← below 4) (0, 0)]
   else if ← rarely 4 then
-    let at_ ← oneOf [9, 10, 11, 48, 49, 50, 64, 65, 66, 67, 68, 69]
+    let at_ ← oneOf [9, 10, 11, 48, 49, 50, 54, 64, 65, 66, 67, 68, 69]
     let v ← match ← below 4 with
       | 0 => full
       | 1 => below 256
       | 2 => pure (high + 0x100000)
       | _ => pure (2 ^ bits - 0x80)
     m := m ++ [(at_, v)]
+  else if ← rarely 10 then
+    -- A controller that cannot use all bits of these addresses.
+    m := m ++ [(54, bits - 1 - (← below 5))]
   return m
 
 /-- What a card and its controller would say, if all went well. -/
@@ -252,7 +255,7 @@ def anything : Dice (List Nat) := do
 def main : IO Unit := do
   let all : Dice (List (List Nat)) := do
     let short ← (List.range 200).mapM fun _ => life 0
-    let long ← (List.range 50).mapM fun _ => life 250
+    let long ← (List.range 70).mapM fun _ => life 250
     return short ++ long ++ (← (List.range 1200).mapM fun _ => anything)
   for line in (all.run 2026).1 do
     IO.println (" ".intercalate (line.map toString))

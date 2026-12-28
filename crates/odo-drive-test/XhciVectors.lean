@@ -65,16 +65,22 @@ def given : Dice Sparse := do
   let page ← if ← rarely 8 then oneOf [2, 4, 0, 3, 65536] else pure 1
   let pads ← oneOf [0, 0, 1, 31, 33, 128]
   let gap ← oneOf [1, 1, 2]
+  let keeps ← oneOf [0, 0, 1, 2 ^ 40]
   let mut m : Sparse :=
     [(8, top + 0x100000), (9, 4096 * page * pads + (slots + 1) * 6144), (10, ← oneOf [0, 0, 64]), (11, ← oneOf [0, 0, 64, 128]),
-      (12, bits), (15, ports), (16, perPort), (20, ← oneOf [1000, 1000000, 2 ^ 63]), (21, top + 0x8000000), (22, 0x8400),
+      (12, bits), (15, ports), (16, perPort), (20, ← oneOf [1000, 1000000, 2 ^ 63]), (53, ← oneOf [64, 64, bits, bits]),
+      (54, if bits = 32 then keeps else 0), (21, top + 0x8000000), (22, 0x8400),
       (72, (← oneOf [slots, 32, 64, 255]) + 256 + 2 ^ 24 * (← oneOf [ports * gap, 255])),
       (73, 2 ^ 21 * (pads / 32) + 2 ^ 27 * (pads % 32)), (74, 1 + 4 * (← below 2) + 2 ^ 16 * (← below 9)), (75, page)]
   for i in List.range (min ports 32) do
     m := m ++ [(96 + i, gap * (i + 1))]
-  if ← rarely 3 then
+  if ← rarely 10 then
+    -- A chip that cannot use all bits of these addresses, or keeps upper halves.
+    let one ← if ← rarely 2 then pure [(53, bits - 1 - (← below 5))] else pure [(54, 1 + (← half))]
+    m := m ++ one
+  else if ← rarely 3 then
     -- Something is wrong.
-    let at_ ← oneOf [8, 9, 10, 11, 12, 15, 16, 21, 22, 72, 73, 74, 75, 96, 97]
+    let at_ ← oneOf [8, 9, 10, 11, 12, 15, 16, 21, 22, 53, 54, 72, 73, 74, 75, 96, 97]
     let v ← match ← below 5 with
       | 0 => full
       | 1 => below 256

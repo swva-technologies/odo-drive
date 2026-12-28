@@ -135,14 +135,14 @@ structure Inv (c : Config) (s : State) (t : Trace) (time : Nat) (said : List (Sa
 abbrev Says (c : Config) := OdoDrive.Says driver c
 
 /-- A request without buffers has none that could be in use. -/
-theorem free_none {x : Loan Work} (h : x.request.buffers = []) (t : Trace) : x.Free driver t := by
+theorem free_none {c : Config} {x : Loan Work} (h : x.request.buffers = []) (t : Trace) : x.Free driver c t := by
   intro s hs
   have : s ∈ x.request.buffers := hs
   rw [h] at this; cases this
 
 /-- The controller has shown right now that it is done with these buffers. -/
-theorem free_now {x : Loan Work} {e : Event} {t : Trace} (h : x.trace <:+ t)
-    (d : ∀ s ∈ x.request.buffers, hardware.Done e t s) : x.Free driver (e :: t) :=
+theorem free_now {c : Config} {x : Loan Work} {e : Event} {t : Trace} (h : x.trace <:+ t)
+    (d : ∀ s ∈ x.request.buffers, (hardware c.chip).Done e t s) : x.Free driver c (e :: t) :=
   fun s hs => ⟨[], e, t, rfl, h, d s hs, nofun⟩
 
 /-! ## What a step gives -/

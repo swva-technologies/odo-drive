@@ -663,6 +663,7 @@ says what they mean, so that the theorem about the core is about every content t
 | 45, 46 | how many blocks the card has, and what the slot has to give it (0 no power, 1 high, 2 low), if that was asked |
 | 47 | whether signals at 1.8 volts are allowed |
 | 48 to 53 | for the judge: two registers, the wish for a clock, its answer, the third register, and whether the caller can switch the slot |
+| 54 | how many bits of an address the controller can use |
 | 64 to 95 | the range for the table, and those for buffers: start and length |
 | 96 to 103 | what to write to the board: register and value, 32 bits each |
 | 128 to 383 | the buffers that are lent |
@@ -741,6 +742,7 @@ def configOf (words : Nat → UInt64) : Config where
       addressBits := (words 11).toNat
       rings := sharingOf (words 9).toNat
       buffers := sharingOf (words 10).toNat }
+  reach := (words 54).toNat
   wide := words 12 = 1
   entries := (words 13).toNat
   limit := (words 14).toNat
@@ -969,7 +971,7 @@ def Sent (t0 t : Trace) : Prop :=
 
 /-- After `t0` the controller showed that it is done with every buffer, and the driver told it nothing
 since. -/
-def Shown (t0 t : Trace) : Prop := ∀ s, hardware.Released t0 t s
+def Shown (c : Config) (t0 t : Trace) : Prop := ∀ s, (hardware c.reach).Released t0 t s
 
 /-- The controller was told which kind of descriptors to use, and none of the ways of version 4. -/
 def Wired (c : Config) (t : Trace) : Prop :=
@@ -989,7 +991,7 @@ structure Traced (c : Config) (p : Phase) (t0 t : Trace) : Prop where
   /-- Blocks are on their way. -/
   sent : p = .moving → Sent t0 t
   /-- They have arrived. -/
-  shown : p = .busy ∨ p = .checking → Shown t0 t
+  shown : p = .busy ∨ p = .checking → Shown c t0 t
 
 /-! ## Actions -/
 
@@ -1217,7 +1219,7 @@ structure Inv (c : Config) (s : State) (t : Trace) (time : Nat) (said : List (Sa
   /-- Buffers come back, and requests succeed, only when the controller is done. -/
   real : ∀ t0 n k q x, ⟨t0, n, .accepted k q⟩ ∈ said → x ∈ said →
     (x.news = .returned k ∨ ∃ m, x.news = .finished k (some m)) →
-    ∀ b ∈ q.buffers, hardware.Released t0 x.trace b
+    ∀ b ∈ q.buffers, (hardware c.reach).Released t0 x.trace b
   /-- No more is said to be moved than the buffers have. -/
   most : ∀ t0 n k q x m, ⟨t0, n, .accepted k q⟩ ∈ said → x ∈ said → x.news = .finished k (some m) →
     m ≤ (q.buffers.map (·.length)).sum

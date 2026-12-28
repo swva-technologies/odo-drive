@@ -12,12 +12,16 @@ pub struct Board {
     /// Registers of the board, and what each gets after every reset of the controller, in this order. At
     /// most 8.
     pub writes: &'static [(u32, u32)],
+    /// How many bits of an address the controller can really use, at most 64. Some say that they take long
+    /// addresses and do not: these have 32, and `docs/SOURCES.md` lists them. The judge refuses addresses with more.
+    pub reach: u64,
 }
 
 /// A board whose controller needs nothing more, and says its clock itself. With `BoardRegisters::none()`.
 pub const PLAIN: Board = Board {
     clock: 0,
     writes: &[],
+    reach: 64,
 };
 
 /// The Raspberry Pi 5: `brcm,bcm2712-sdhci`, as Raspberry Pi's Linux sets it up for a removable card. The device
@@ -59,5 +63,6 @@ pub mod bcm2712 {
             // The limit is set here and not by the board's straps, and it is off.
             (SPEED_LIMIT, 0x8000_0000),
         ],
+        reach: 64,
     };
 }

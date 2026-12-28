@@ -19,6 +19,8 @@ theorems hold only if the duties are kept.
 | C9 | When a driver says that its controller did not stop, cut the controller's power or reset it by other means before that memory is used for anything else |
 | C10 | When a driver answers with a `Fault`, stop the device by other means and start the driver again. The proofs rule a fault out, so one means that a duty was not kept or that the Rust part has a bug |
 | C11 | If an SD card's slot was called `Switched`: after `Driver::new` and after each call, give the slot what `Driver::supply` says, before the next call. `Off` is no power and signals at 3.3 volts. If the slot is `Fixed`, hand over a card whose signals are at 3.3 volts |
+| C12 | If an xHCI controller is a `Chip` that `keeps` upper halves, such as the uPD72020x: make sure that nobody, firmware included, gave it an address of 4 GiB or above since it last had no power |
+| C13 | Say truthfully which chip a controller is: `Chip` for USB, `reach` in the `Board` for an SD card. Look in [`SOURCES.md`](SOURCES.md). The controller does not say it |
 
 ## The SD card driver
 
@@ -61,7 +63,8 @@ theorems hold only if the duties are kept.
 3. Make a `Device` of `odo-drive-core`: those registers, memory for rings of `rings_length` bytes, and one range for
    buffers of `data_length` bytes. The first begins at a page of the controller, the second at a multiple of 1,024. If
    they need care for the cache, its lines divide 256 bytes.
-4. `Driver::new` reads four registers and says whether the controller can be served, or why not. It takes the ports to
+4. `Driver::new` reads four registers and says whether the controller can be served, or why not. It takes the
+   `Chip`, which is `Chip::STANDARD` for all that are not listed there, the ports to
    serve and how many devices each may have, hubs included: at most 32 together. Its `Memory` of 1,936 words is the
    caller's, and no device may reach it.
 5. Call `poll` at once, then at every interrupt and at the time that `wake` names. Each act of a user goes to the

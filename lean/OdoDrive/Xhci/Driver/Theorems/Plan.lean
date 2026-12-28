@@ -226,14 +226,17 @@ structure Plan.Shows (J : Plan) (c : Config) (t : Trace) : Prop where
 /-- The controller is where the plan has it, and the memory is as it says. -/
 structure Live (c : Config) (J : Plan) (t : Trace) : Prop where
   /-- The controller. -/
-  at_ : ∀ p, hardware.At t p → J.In c t p
+  at_ : ∀ p, (hardware c.chip).At t p → J.In c t p
   /-- The memory. -/
   shows : J.Shows c t
 
 theorem links_pos (lane : Nat) : 1 ≤ links lane ∧ links lane ≤ 3 := by unfold links; split <;> omega
 
-theorem at_prepared (z : c.Sizes) (k : t.Kept (Allows c)) {p : Place} (f : hardware.At t p) : Prepared c t p :=
-  (rules z).follows f.follows k
+theorem at_prepared (z : c.Sizes) (k : t.Kept (Allows c)) {p : (hardware c.chip).Place} (f : (hardware c.chip).At t p) : Prepared c t p := by
+  induction f with
+  | begins b => exact begins z k b
+  | moves _ m ih => exact moves z k (ih k) m
+  | stays _ _ _ ih => exact stays k.1 (ih k.2)
 
 /-- **Where the controller goes on to,** if `command` says where it can be in the command ring. -/
 theorem Plan.moves_from {J : Plan} {command : Nat → Bool → Prop} (z : c.Sizes) (k : t.Kept (Allows c))
@@ -246,7 +249,7 @@ theorem Plan.moves_from {J : Plan} {command : Nat → Bool → Prop} (z : c.Size
     (first : ∀ y last, command (c.base + 2048) y → Ready t (c.base + 2048) y last → Xhci.kind last ∈ [11, 12, 13] →
       J.Gives ∧ bits last 24 8 = J.slot)
     {I : Place → Prop} (com : ∀ a y, I (.command a y) ↔ command a y) (other : ∀ p, (∀ a y, p ≠ .command a y) → (I p ↔ J.In c t p))
-    {p q : Place} (f : hardware.At t p) (i : I p) (m : walk.Moves t p q) : I q := by
+    {p q : Place} (f : (hardware c.chip).At t p) (i : I p) (m : (walk c.chip).Moves t p q) : I q := by
   obtain ⟨at_, told, fill, held⟩ := at_prepared z k f
   -- Only the first entry of the command ring is a command.
   have first : ∀ {a : Nat} {y : Bool} {last : Nat}, Xhci.At c (.command a y) → command a y → Ready t a y last →
@@ -290,8 +293,8 @@ theorem Plan.moves_from {J : Plan} {command : Nat → Bool → Prop} (z : c.Size
     exact (other _ (by intro _ _ e; cases e)).mpr ⟨lane, hl, i.next (lanes _ _ at_.1.1 at_.1.2 hl) m⟩
 
 /-- **From where the plan has it the controller goes only to other such places.** -/
-theorem Plan.moves {J : Plan} (z : c.Sizes) (k : t.Kept (Allows c)) (h : J.Shows c t) {p q : Place} (f : hardware.At t p) (i : J.In c t p)
-    (m : walk.Moves t p q) : J.In c t q := by
+theorem Plan.moves {J : Plan} (z : c.Sizes) (k : t.Kept (Allows c)) (h : J.Shows c t) {p q : Place} (f : (hardware c.chip).At t p) (i : J.In c t p)
+    (m : (walk c.chip).Moves t p q) : J.In c t q := by
   refine J.moves_from z k h.lanes h.free h.input (command := Spot t (c.base + 2048) 1 J.stage J.cycle) (fun _ _ _ _ s m => s.next h.command m)
     (fun y last i hr hk => ?_) (I := J.In c t) (fun _ _ => .rfl) (fun _ _ => .rfl) f i m
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
@@ -314,8 +317,8 @@ theorem Plan.moves {J : Plan} (z : c.Sizes) (k : t.Kept (Allows c)) (h : J.Shows
 
 /-- How a plan holds after an event. -/
 theorem live_next {J : Plan} {e : Event} (z : c.Sizes) (k : Trace.Kept (Allows c) (e :: t)) (h : J.Shows c (e :: t))
-    (b : ∀ a y, walk.Begins (e :: t) (.command a y) → J.In c (e :: t) (.command a y))
-    (s : ∀ p, hardware.At t p → ¬ hardware.Leaves e t p → J.In c (e :: t) p) : Live c J (e :: t) := by
+    (b : ∀ a y, (walk c.chip).Begins (e :: t) (.command a y) → J.In c (e :: t) (.command a y))
+    (s : ∀ p, (hardware c.chip).At t p → ¬ (hardware c.chip).Leaves e t p → J.In c (e :: t) p) : Live c J (e :: t) := by
   refine ⟨Hardware.at_next (fun p hb => ?_) s fun p q f i m => J.moves z k h f i m, h⟩
   cases p with
   | command a y => exact b a y hb

@@ -16,7 +16,8 @@ use core::ptr::NonNull;
 
 use odo_drive_core::{BoardRegisters, Device, Machine, Region};
 use odo_drive_usb::{
-    data_length, dwc3, registers, rings_length, Act, Board, Button, Driver, Event, Limits, Memory,
+    data_length, dwc3, registers, rings_length, Act, Board, Button, Chip, Driver, Event, Limits,
+    Memory,
 };
 
 use crate::sd_machine::{address, now, pending, raised, Counting, Lent};
@@ -196,6 +197,7 @@ fn on(place: &Place, board: &Board, out: &mut impl Write) -> Result<(), Failure>
     let driver = Driver::new(
         &mut memory,
         device,
+        Chip::STANDARD,
         board.ports,
         board.devices,
         place.bits,

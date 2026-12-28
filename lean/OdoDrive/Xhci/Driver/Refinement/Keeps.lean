@@ -338,8 +338,8 @@ def stepper : Core Unit (Nat → UInt64) (Option (Config × Answer)) where
 theorem Is.config (h : Is w q m s e l n) (k : Known w) : configOf m.words = configOf w := by
   have f := fun j hj => h.fixed j hj
   have wp : (w 15).toNat ≤ 32 := by have := k.ports; simpa [configOf] using this
-  unfold configOf
-  rw [f 9 (by unfold Fixed; omega), f 10 (by unfold Fixed; omega), f 11 (by unfold Fixed; omega), f 12 (by unfold Fixed; omega),
+  unfold configOf OdoDrive.Xhci.chipOf
+  rw [f 53 (by unfold Fixed; omega), f 54 (by unfold Fixed; omega), f 9 (by unfold Fixed; omega), f 10 (by unfold Fixed; omega), f 11 (by unfold Fixed; omega), f 12 (by unfold Fixed; omega),
     f 13 (by unfold Fixed; omega), f 14 (by unfold Fixed; omega), f 15 (by unfold Fixed; omega), f 16 (by unfold Fixed; omega),
     f 17 (by unfold Fixed; omega), f 18 (by unfold Fixed; omega), f 19 (by unfold Fixed; omega), f 20 (by unfold Fixed; omega),
     f 21 (by unfold Fixed; omega), f 22 (by unfold Fixed; omega), f 23 (by unfold Fixed; omega)]

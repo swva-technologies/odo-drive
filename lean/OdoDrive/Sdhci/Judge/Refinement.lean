@@ -239,7 +239,7 @@ theorem accept_does {wide entries clock fast low : UInt64} (h : (m.words 8).toNa
       (c, OdoDrive.Sdhci.start c))) := by
   obtain ⟨m1, hm⟩ : ∃ m1, m1 = accept m wide entries clock fast low := ⟨_, rfl⟩
   rw [← hm]
-  have w : ∀ j, 8 ≤ j → j < 12 ∨ j = 14 ∨ j = 17 ∨ 64 ≤ j → m1.words j = m.words j := by
+  have w : ∀ j, 8 ≤ j → j < 12 ∨ j = 14 ∨ j = 17 ∨ j = 54 ∨ 64 ≤ j → m1.words j = m.words j := by
     intro j a b
     rw [hm]; unfold accept fresh
     simp only [Mem.words_set, UInt64.reduceToNat]
@@ -262,7 +262,7 @@ theorem accept_does {wide entries clock fast low : UInt64} (h : (m.words 8).toNa
       wide := wide = 1, entries := entries.toNat, clock := clock.toNat, fast := fast = 1, low := low = 1 } := by
     unfold configOf
     rw [w 8 (by decide) (by decide), w 9 (by decide) (by decide), w 10 (by decide) (by decide),
-      w 11 (by decide) (by decide), v12, v13, w 14 (by decide) (by decide), v15, v16, w 17 (by decide) (by decide), v47,
+      w 11 (by decide) (by decide), v12, v13, w 14 (by decide) (by decide), v15, v16, w 17 (by decide) (by decide), v47, w 54 (by decide) (by decide),
       w 64 (by decide) (by decide), w 65 (by decide) (by decide),
       spans_congr (w := m.words) fun j _ _ => w j (by omega) (by omega)]
     congr 1
@@ -350,10 +350,12 @@ theorem judging_keeps : judging.Promise := by
     rw [ite_eq_right (not_not_intro (c5.mp q5))] at over ⊢
     have ab : (configOf m.words).memory.addressBits = (m.words 11).toNat := rfl
     rw [ab] at over ⊢
-    have c7 : (32 < m.get 11 (by decide) ∧ ¬ bit (m.words 48).toNat 28 = true) ↔
-        (decide (32 < (m.words 11).toNat) = true ∧ ¬ bit (m.words 48).toNat 28 = true) :=
-      and_congr (wide.trans decide_eq_true_iff.symm) Iff.rfl
-    by_cases q6 : 32 < m.get 11 (by decide) ∧ ¬ bit (m.words 48).toNat 28 = true
+    have rc : (configOf m.words).reach = (m.words 54).toNat := rfl
+    rw [rc] at over ⊢
+    have c7 : (m.get 54 (by decide) < m.get 11 (by decide) ∨ 32 < m.get 11 (by decide) ∧ ¬ bit (m.words 48).toNat 28 = true) ↔
+        ((m.words 54).toNat < (m.words 11).toNat ∨ decide (32 < (m.words 11).toNat) = true ∧ ¬ bit (m.words 48).toNat 28 = true) :=
+      or_congr UInt64.lt_iff_toNat_lt (and_congr (wide.trans decide_eq_true_iff.symm) Iff.rfl)
+    by_cases q6 : m.get 54 (by decide) < m.get 11 (by decide) ∨ 32 < m.get 11 (by decide) ∧ ¬ bit (m.words 48).toNat 28 = true
     · rw [ite_eq_left q6]
       exact over 6 .reach rfl (by decide) (by omega) (by rw [ite_eq_left (c7.mp q6)]; rfl)
     rw [ite_eq_right q6]
@@ -397,7 +399,7 @@ theorem judging_keeps : judging.Promise := by
       unfold configOf
       rw [s1 8 (by simp [Rest]), s1 9 (by simp [Rest]), s1 10 (by simp [Rest]), s1 11 (by simp [Rest]),
         s1 12 (by simp [Rest]), s1 13 (by simp [Rest]), s1 14 (by simp [Rest]), s1 15 (by simp [Rest]),
-        s1 16 (by simp [Rest]), s1 17 (by simp [Rest]), s1 47 (by simp [Rest]), s1 64 (by simp [Rest]), s1 65 (by simp [Rest]),
+        s1 16 (by simp [Rest]), s1 17 (by simp [Rest]), s1 47 (by simp [Rest]), s1 54 (by simp [Rest]), s1 64 (by simp [Rest]), s1 65 (by simp [Rest]),
         spans_congr (w := m.words) fun j _ _ => s1 j (by unfold Rest; omega)]
       congr 1
       refine List.map_congr_left fun i hi => ?_

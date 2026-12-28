@@ -15,7 +15,7 @@ variable {c : Config} {s : State} {t : Trace}
 /-! ## Where the controller begins -/
 
 /-- It begins only with a command that has data, with DMA on. -/
-theorem begins_with {e : Event} {p : Place} (h : hardware.Begins (e :: t) p) :
+theorem begins_with {e : Event} {p : Place} (h : (hardware c.reach).Begins (e :: t) p) :
     ∃ v mode, e = .write command v ∧ bit v 5 ∧ Register t transferMode mode ∧ bit mode 0 := by
   obtain ⟨v, mode, _, _, _, _, _, h, h1, h2, h3, -⟩ := h
   cases h; exact ⟨v, mode, rfl, h1, h2, h3⟩
@@ -36,10 +36,10 @@ macro "mild" : tactic =>
     | refine List.forall_mem_cons.mpr ⟨?_, ?_⟩)
 
 /-- What an answer does to the controller: its events are careful, and one that is nowhere stays nowhere. -/
-def Calm (t : Trace) (l : List Action) : Prop :=
-  (t.Kept hardware.Careful → (added l ++ t).Kept hardware.Careful) ∧ (hardware.Away t → hardware.Away (added l ++ t))
+def Calm (c : Config) (t : Trace) (l : List Action) : Prop :=
+  (t.Kept (hardware c.reach).Careful → (added l ++ t).Kept (hardware c.reach).Careful) ∧ ((hardware c.reach).Away t → (hardware c.reach).Away (added l ++ t))
 
-theorem calm_mild {l : List Action} (h : ∀ a ∈ l, Mild a) (t : Trace) : Calm t l := by
+theorem calm_mild {l : List Action} (h : ∀ a ∈ l, Mild a) (t : Trace) : Calm c t l := by
   induction l generalizing t with
   | nil => exact ⟨id, id⟩
   | cons a l ih =>
@@ -64,12 +64,12 @@ theorem calm_mild {l : List Action} (h : ∀ a ∈ l, Mild a) (t : Trace) : Calm
         obtain ⟨_, _, e, -⟩ := begins_with b; cases e
       | _ => exact w
 
-theorem calm_append {l l' : List Action} (h : Calm t l) (h' : Calm (added l ++ t) l') : Calm t (l ++ l') := by
+theorem calm_append {l l' : List Action} (h : Calm c t l) (h' : Calm c (added l ++ t) l') : Calm c t (l ++ l') := by
   unfold Calm; rw [added_append]; exact ⟨h'.1 ∘ h.1, h'.2 ∘ h.2⟩
 
 /-- A command of the start. Those with data use no DMA. -/
 theorem calm_issue (s : State) (stage : Stage) {before : List Action} (h : ∀ a ∈ before, Mild a) (t : Trace) :
-    Calm t (issue s stage before).2.1 := by
+    Calm c t (issue s stage before).2.1 := by
   by_cases hs : stage = .speed ∨ stage = .tune
   · have e : (issue s stage before).2.1 = (before ++ [.write blockSize 64, .write blockCount 1, .write transferMode 0x10,
         .write signals (2 ^ stage.awaits), .write argument (argumentOf s stage)]) ++ [.write command stage.command] := by
@@ -116,12 +116,12 @@ macro "calm" : tactic =>
         | (try simp only [still, again, fail, begin, hearing, speedUp, finish, settled, flushed, clear, List.cons_append, List.nil_append]
            mild)) _)
 
-theorem calm_arrived (s : State) (stage : Stage) (t : Trace) : Calm t (arrived c s stage).2.1 := by
+theorem calm_arrived (s : State) (stage : Stage) (t : Trace) : Calm c t (arrived c s stage).2.1 := by
   cases stage with
   | wires => unfold arrived; dsimp only; split <;> calm
   | _ => unfold arrived; calm
 
-theorem calm_succeed (s : State) (t : Trace) : Calm t (succeed c s).2.1 := by
+theorem calm_succeed (s : State) (t : Trace) : Calm c t (succeed c s).2.1 := by
   unfold succeed
   split
   · have h : Mild clear := ⟨by decide, by decide⟩
@@ -129,12 +129,12 @@ theorem calm_succeed (s : State) (t : Trace) : Calm t (succeed c s).2.1 := by
   · calm
   · calm
 
-theorem calm_hear (s : State) (r v : Nat) (t : Trace) : Calm t (hear c s r v).2.1 := by
-  have lines : Calm t (hearLines s v).2.1 := by
+theorem calm_hear (s : State) (r v : Nat) (t : Trace) : Calm c t (hear c s r v).2.1 := by
+  have lines : Calm c t (hearLines s v).2.1 := by
     unfold hearLines
     repeat' split
     all_goals calm
-  have level : Calm t (hearLevel c s v).2.1 := by
+  have level : Calm c t (hearLevel c s v).2.1 := by
     unfold hearLevel
     repeat' split
     all_goals calm
@@ -148,7 +148,7 @@ theorem calm_hear (s : State) (r v : Nat) (t : Trace) : Calm t (hear c s r v).2.
     | dsimp only
   all_goals calm
 
-theorem calm_tick (s : State) (t : Trace) : Calm t (tick s).2.1 := by
+theorem calm_tick (s : State) (t : Trace) : Calm c t (tick s).2.1 := by
   unfold tick
   repeat' split
   all_goals calm
@@ -156,21 +156,21 @@ theorem calm_tick (s : State) (t : Trace) : Calm t (tick s).2.1 := by
 /-! ## When it has left -/
 
 /-- What holds between two calls. -/
-structure Kempt (s : State) (t : Trace) : Prop where
+structure Kempt (c : Config) (s : State) (t : Trace) : Prop where
   /-- Every event was careful. -/
-  careful : t.Kept hardware.Careful
+  careful : t.Kept (hardware c.reach).Careful
   /-- The controller is somewhere only while blocks move, or until it has reset itself after that. -/
-  away : s.phase ≠ .moving → s.phase ≠ .reset → hardware.Away t
+  away : s.phase ≠ .moving → s.phase ≠ .reset → (hardware c.reach).Away t
 
-theorem away_read {r v : Nat} (h : hardware.Away t) : hardware.Away (.read r v :: t) :=
+theorem away_read {r v : Nat} (h : (hardware c.reach).Away t) : (hardware c.reach).Away (.read r v :: t) :=
   Hardware.away_next (fun p b => by obtain ⟨_, _, e, -⟩ := begins_with b; cases e) fun p f => absurd f (h p)
 
-theorem away_over {r v : Nat} (h : Over (.read r v) t) : hardware.Away (.read r v :: t) :=
+theorem away_over {r v : Nat} (h : Over (.read r v) t) : (hardware c.reach).Away (.read r v :: t) :=
   Hardware.away_next (fun p b => by obtain ⟨_, _, e, -⟩ := begins_with b; cases e) fun _ _ => h
 
 /-- **Whatever the driver hears:** blocks move on, or it resets the controller, or that has left. -/
 theorem leaves_hear {t0 : Trace} (tr : Traced c s.phase t0 t) (r v : Nat) (h : s.phase = .moving ∨ s.phase = .reset) :
-    ((hear c s r v).1.phase = .moving ∨ (hear c s r v).1.phase = .reset) ∨ hardware.Away (.read r v :: t) := by
+    ((hear c s r v).1.phase = .moving ∨ (hear c s r v).1.phase = .reset) ∨ (hardware c.reach).Away (.read r v :: t) := by
   rcases h with h | h
   · by_cases hr : r = status ∧ bit v 1
     · obtain ⟨rfl, hv⟩ := hr
@@ -195,8 +195,8 @@ theorem leaves_hear {t0 : Trace} (tr : Traced c s.phase t0 t) (r v : Nat) (h : s
         | exact absurd ⟨by assumption, by assumption⟩ hr
 
 /-- The driver hears something. -/
-theorem Kempt.hears {t0 : Trace} (k : Kempt s t) (tr : Traced c s.phase t0 t) (r v : Nat) :
-    Kempt (hear c s r v).1 (added (hear c s r v).2.1 ++ .read r v :: t) := by
+theorem Kempt.hears {t0 : Trace} (k : Kempt c s t) (tr : Traced c s.phase t0 t) (r v : Nat) :
+    Kempt c (hear c s r v).1 (added (hear c s r v).2.1 ++ .read r v :: t) := by
   have calm := calm_hear (c := c) s r v (.read r v :: t)
   refine ⟨calm.1 ⟨trivial, k.careful⟩, fun h1 h2 => calm.2 ?_⟩
   by_cases h : s.phase = .moving ∨ s.phase = .reset
@@ -208,8 +208,8 @@ theorem Kempt.hears {t0 : Trace} (k : Kempt s t) (tr : Traced c s.phase t0 t) (r
   · exact away_read (k.away (fun e => h (.inl e)) fun e => h (.inr e))
 
 /-- It hears what time it is. -/
-theorem Kempt.ticks (k : Kempt s t) : Kempt (tick s).1 (added (tick s).2.1 ++ t) := by
-  have calm := calm_tick s t
+theorem Kempt.ticks (k : Kempt c s t) : Kempt c (tick s).1 (added (tick s).2.1 ++ t) := by
+  have calm := calm_tick (c := c) s t
   refine ⟨calm.1 k.careful, fun h1 h2 => calm.2 ?_⟩
   by_cases h : s.phase = .moving ∨ s.phase = .reset
   · have : (tick s).1.phase = .moving ∨ (tick s).1.phase = .reset := by
@@ -226,15 +226,15 @@ theorem Kempt.ticks (k : Kempt s t) : Kempt (tick s).1 (added (tick s).2.1 ++ t)
   · exact k.away (fun e => h (.inl e)) fun e => h (.inr e)
 
 /-- The caller wants something. The table is written before the command that has the controller read it. -/
-theorem Kempt.submits (k : Kempt s t) (job : Job) :
-    Kempt (submit c s job).1 (added (submit c s job).2.1 ++ t) := by
+theorem Kempt.submits (k : Kempt c s t) (job : Job) :
+    Kempt c (submit c s job).1 (added (submit c s job).2.1 ++ t) := by
   unfold submit
   split
   · next ht =>
     have hp := taken_ready ht
     have a := k.away (by rw [hp]; decide) (by rw [hp]; decide)
     have moved : ∀ first count mode code buffers,
-        (added (move c first count mode code buffers) ++ t).Kept hardware.Careful := by
+        (added (move c first count mode code buffers) ++ t).Kept (hardware c.reach).Careful := by
       intro first count mode code buffers
       rw [move_trace]
       exact ⟨(by decide : command ∈ registers), (by decide : transferMode ∈ registers), (by decide : argument ∈ registers),
@@ -244,7 +244,7 @@ theorem Kempt.submits (k : Kempt s t) (job : Job) :
     | read => exact ⟨moved .., fun h => absurd rfl h⟩
     | write => exact ⟨moved .., fun h => absurd rfl h⟩
     | flush =>
-      have calm := calm_issue
+      have calm := calm_issue (c := c)
         (State.mk s.phase s.now (later s.now c.limit) (later s.now c.limit) s.rest (s.next + 1) (some .flush) s.seen s.identity
           s.number s.address s.csdLow s.csdHigh s.written s.fetched s.quick s.speed s.level s.strikes)
         .status (before := []) (List.forall_mem_nil _) t

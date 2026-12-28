@@ -81,7 +81,7 @@ def judge (m : M) : M :=
   else if ¬ set says 0x80000 then m.set 51 3 (by decide)
   else if ¬ set says 0x1000000 then m.set 51 4 (by decide)
   else if ¬ (1 ≤ clock ∧ clock ≤ 800) then m.set 51 5 (by decide)
-  else if 32 < reach ∧ ¬ set says 0x10000000 then m.set 51 6 (by decide)
+  else if m.get 54 (by decide) < reach ∨ 32 < reach ∧ ¬ set says 0x10000000 then m.set 51 6 (by decide)
   else if ¬ (32 ≤ reach ∧ reach ≤ 64) then m.set 51 7 (by decide)
   else
     have hr : ranges.toNat ≤ 15 := by

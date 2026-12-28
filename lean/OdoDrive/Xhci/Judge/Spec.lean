@@ -19,6 +19,8 @@ structure Wishes where
   ports : List Nat
   /-- How many devices each of them may take. -/
   perPort : Nat
+  /-- What the chip does otherwise than the standard says. -/
+  chip : Chip
 
 /-- Why a controller or its memory cannot be served. -/
 inductive Refusal where
@@ -28,7 +30,8 @@ inductive Refusal where
   | devices
   /-- The controller does not say one size of pages. -/
   | page
-  /-- Addresses have more than 32 bits, and the controller takes only short ones. -/
+  /-- Addresses have more bits than the chip can use, or more than 32 and the controller takes only short ones, or the chip keeps
+  upper halves. -/
   | reach
   /-- The controller wants more than 128 scratchpad pages. -/
   | scratchpads
@@ -55,7 +58,7 @@ def judge (w : Wishes) (m : Memory) (registers : Nat → Nat) : Except Refusal C
   if w.ports.length = 0 ∨ 32 < w.ports.length ∨ rising (bits says 24 8) 0 w.ports = false then .error .ports
   else if slots = 0 ∨ 32 < slots ∨ bits says 0 8 < slots then .error .devices
   else if ¬ ∃ n < 16, registers pageSize = 2 ^ n then .error .page
-  else if 32 < m.addressBits ∧ ¬ bit (registers capabilities1) 0 then .error .reach
+  else if w.chip.reach < m.addressBits ∨ 32 < m.addressBits ∧ (w.chip.keeps ∨ ¬ bit (registers capabilities1) 0) then .error .reach
   else if 128 < scratchpads then .error .scratchpads
   else match m.grant.buffers with
     | [data] =>
@@ -64,6 +67,7 @@ def judge (w : Wishes) (m : Memory) (registers : Nat → Nat) : Except Refusal C
           data.length < (slots + 1) * 1024 ∨ data.start % 1024 ≠ 0 then .error .room
       else .ok
         { memory := m
+          chip := w.chip
           wide := decide (32 < m.addressBits)
           slots
           ports := w.ports
@@ -77,7 +81,7 @@ def judge (w : Wishes) (m : Memory) (registers : Nat → Nat) : Except Refusal C
 /-! ## The judge as words
 
 It works on the driver's words, `room` of them. The caller has written what it knows: words 8 and 9 are the start and
-the length of the memory for rings, 10 to 12, 15, 16, 20 to 22 and the ports are as in `configOf`, and 72 to 75 are what the
+the length of the memory for rings, 10 to 12, 15, 16, 20 to 22, 53, 54 and the ports are as in `configOf`, and 72 to 75 are what the
 four registers of `capabilities` held. The judge writes the others. Word 57 gets the number of the refusal, or 0.
 -/
 
@@ -93,6 +97,7 @@ def wishesOf (words : Nat → UInt64) : Wishes where
   limit := (words 20).toNat
   ports := (List.range (words 15).toNat).map fun i => (words (96 + i)).toNat % 256
   perPort := (words 16).toNat
+  chip := chipOf words
 
 /-- The registers in some words. -/
 def registersOf (words : Nat → UInt64) (register : Nat) : Nat :=

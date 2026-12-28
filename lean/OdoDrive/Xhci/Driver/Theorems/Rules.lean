@@ -171,6 +171,8 @@ def Allows (c : Config) : Event → Trace → Prop
 structure Config.Sizes (c : Config) : Prop where
   /-- Slots. -/
   slots : c.slots ≤ 32
+  /-- There is a slot. -/
+  one : 1 ≤ c.slots
   /-- Contexts. -/
   context : c.context = 32 ∨ c.context = 64
   /-- The memory begins with a page, and so does the driver's part. -/
@@ -185,6 +187,8 @@ structure Config.Sizes (c : Config) : Prop where
   /-- Addresses have 64 bits. -/
   short : c.base + (c.slots + 1) * 6144 ≤ 18446744073709551616 ∧
     c.data + (c.slots + 1) * 1024 ≤ 18446744073709551616
+  /-- A chip that keeps upper halves has none but zero. -/
+  keeps : c.chip.keeps = true → c.base + (c.slots + 1) * 6144 ≤ 4294967296
 
 theorem Config.Valid.sizes {c : Config} (v : c.Valid) : c.Sizes := by
   obtain ⟨⟨n, hn, hp⟩, hs⟩ := v.page
@@ -200,6 +204,11 @@ theorem Config.Valid.sizes {c : Config} (v : c.Valid) : c.Sizes := by
     have d1 : 4096 ∣ c.page := Nat.dvd_of_mod_eq_zero p
     exact Nat.mod_eq_zero_of_dvd (Nat.dvd_trans d1 (Nat.dvd_of_mod_eq_zero hs))
   have m : (c.page * c.scratchpads) % 4096 = 0 := by rw [Nat.mul_mod, p]; simp
+  have low : c.chip.keeps = true → c.memory.grant.rings.start + c.memory.grant.rings.length ≤ 4294967296 := fun k => by
+    have := r1; rw [v.chip.2 k] at this; exact this
+  have one : 1 ≤ c.slots := by
+    obtain ⟨d1, -, d2, d3, -⟩ := v.devices
+    exact Nat.le_trans (Nat.mul_le_mul (List.length_pos_iff.mpr d1) d2) d3
   have room := v.room.2
   rw [Nat.mul_comm] at room
   replace r1 := Nat.le_trans r1 top
@@ -207,12 +216,13 @@ theorem Config.Valid.sizes {c : Config} (v : c.Valid) : c.Sizes := by
   clear hs hp hn top
   have hb0 : c.base = c.memory.grant.rings.start + c.page * c.scratchpads := rfl
   generalize c.page * c.scratchpads = pads at m room hb0
-  refine ⟨v.devices.2.2.2.2, v.context, ⟨s, p, ?_⟩, ⟨v.room.1, rfl⟩, ?_, ⟨rfl, by rw [hd]; exact h1, b, ?_, hd.symm, h2⟩, ?_, ?_⟩
+  refine ⟨v.devices.2.2.2.2, one, v.context, ⟨s, p, ?_⟩, ⟨v.room.1, rfl⟩, ?_, ⟨rfl, by rw [hd]; exact h1, b, ?_, hd.symm, h2⟩, ⟨?_, ?_⟩, ?_⟩
   · omega
   · omega
   · rw [hb]; exact .head _
   · omega
   · rw [hd]; omega
+  · intro k; have := low k; omega
 
 /-! ## Addresses in two halves -/
 
@@ -285,6 +295,19 @@ theorem runs_ready {t : Trace} (k : t.Kept (Allows c)) (r : Runs t) :
         split at h
         · next e => subst e h; exact ha.1.resolve_right hr
         · exact h3 r v hr2 h
+
+/-- What the driver ever wrote to a register that has an address is the address. -/
+theorem written {t : Trace} (k : t.Kept (Allows c)) {r v : Nat} (hr : r ≠ usbCommand) (h : .write r v ∈ t) : Aim c r v := by
+  obtain ⟨later, before, rfl⟩ := List.append_of_mem h
+  exact (k.suffix (List.suffix_append later _)).1.1.resolve_right hr
+
+/-- **A chip that keeps upper halves finds the same one as any other:** all that were ever there are equal. `a` is the address. -/
+theorem upper_same {t : Trace} (z : c.Sizes) (k : t.Kept (Allows c)) {r v a : Nat} (h : Upper c.chip t r v) (hr : r ≠ usbCommand)
+    (ha : a ≤ c.base + 2112) (aim : ∀ v, Aim c r v → v = high a) (now : ∀ v, Register t r v → v = high a) : v = high a := by
+  rcases h with h | ⟨h, rfl | w⟩
+  · exact now _ h
+  · have := z.keeps h; have := z.one; unfold high; omega
+  · exact aim _ (written k hr w)
 
 /-- Where the controller can be. -/
 def At (c : Config) : Place → Prop
@@ -470,7 +493,7 @@ theorem Held.segments {t : Trace} (h : Held c t) {i n : Nat} (hi : i < interrupt
 theorem bits_le {v n : Nat} : bits v 0 n ≤ v := by unfold bits; simp; exact Nat.mod_le _ _
 
 /-- The controller goes on only to places that are prepared. -/
-theorem moves {t : Trace} (z : c.Sizes) (k : t.Kept (Allows c)) {p q : Place} (h : Prepared c t p) (m : walk.Moves t p q) : Prepared c t q := by
+theorem moves {t : Trace} (z : c.Sizes) (k : t.Kept (Allows c)) {p q : Place} (h : Prepared c t p) (m : (walk c.chip).Moves t p q) : Prepared c t q := by
   obtain ⟨at_, told, f, held⟩ := h
   refine ⟨?_, told, f, held⟩
   cases p <;> cases q <;> simp only [walk] at m <;> try exact m.elim
@@ -548,7 +571,8 @@ theorem moves {t : Trace} (z : c.Sizes) (k : t.Kept (Allows c)) {p q : Place} (h
         · exact ⟨h.2.1, h.2.2.1⟩
     have aim := (runs_ready (k.suffix hb) r).2.2
     have := z.aligned.2.2
-    rw [(aim _ _ (by decide) hx).2.1 rfl, (aim _ _ (by decide) hy).2.2.1 rfl,
+    rw [(aim _ _ (by decide) hx).2.1 rfl,
+      upper_same z (k.suffix hb) hy (by decide) (Nat.le_add_right _ _) (fun _ h => h.2.2.1 rfl) (fun _ h => (aim _ _ (by decide) h).2.2.1 rfl),
       show wide (low c.base / 2 ^ 6 * 2 ^ 6) (high c.base) = c.base from wide_aligned 6 rfl (by decide) (by omega)] at hp
     have := array_points z f hs.2 hp
     rw [ite_eq_right (by omega)] at this
@@ -584,7 +608,7 @@ theorem moves {t : Trace} (z : c.Sizes) (k : t.Kept (Allows c)) {p q : Place} (h
       rcases lane_okay f hs hl hi hx hy hd hr.1 with h | h | h <;> omega
 
 /-- It begins only at such places. -/
-theorem begins {t : Trace} (z : c.Sizes) (k : t.Kept (Allows c)) {p : Place} (h : walk.Begins t p) : Prepared c t p := by
+theorem begins {t : Trace} (z : c.Sizes) (k : t.Kept (Allows c)) {p : Place} (h : (walk c.chip).Begins t p) : Prepared c t p := by
   have ready : Runs t → Told c t ∧ Filled c t ∧ Held c t ∧ ∀ r v, r ≠ usbCommand → Register t r v → Aim c r v := fun r =>
     have ⟨told, f, aim⟩ := runs_ready k r
     ⟨told, f, fun r v hr hv => .inl (aim r v hr hv), aim⟩
@@ -594,14 +618,16 @@ theorem begins {t : Trace} (z : c.Sizes) (k : t.Kept (Allows c)) {p : Place} (h 
     obtain ⟨r, x, y, hx, hy, rfl⟩ := h
     obtain ⟨told, f, held, aim⟩ := ready r
     refine ⟨?_, told, f, held⟩
-    rw [(aim _ _ (by decide) hx).2.1 rfl, (aim _ _ (by decide) hy).2.2.1 rfl]
+    rw [(aim _ _ (by decide) hx).2.1 rfl,
+      upper_same z k hy (by decide) (Nat.le_add_right _ _) (fun _ h => h.2.2.1 rfl) (fun _ h => (aim _ _ (by decide) h).2.2.1 rfl)]
     exact wide_aligned 6 rfl (by decide) (by omega)
   case command a cy =>
     obtain ⟨r, ⟨x, y, hx, hy, rfl⟩, -, -⟩ := h
     obtain ⟨told, f, held, aim⟩ := ready r
     obtain ⟨n, hn, e⟩ := (aim _ _ (by decide) hx).2.2.2.1 rfl
     refine ⟨?_, told, f, held⟩
-    rw [e, (aim _ _ (by decide) hy).2.2.2.2.1 rfl]
+    rw [e, upper_same z k hy (by decide) (Nat.add_le_add_left (by decide) _) (fun _ h => h.2.2.2.2.1 rfl)
+      (fun _ h => (aim _ _ (by decide) h).2.2.2.2.1 rfl)]
     refine ⟨0, by decide, ?_⟩
     unfold wide low high; omega
   case table i a =>
@@ -620,17 +646,19 @@ theorem begins {t : Trace} (z : c.Sizes) (k : t.Kept (Allows c)) {p : Place} (h 
         unfold OfTable; omega
     obtain ⟨rfl, told, f, held, h1, h2⟩ := tabled
     refine ⟨⟨rfl, ?_⟩, told, f, held⟩
-    rw [h1 _ hx, h2 _ hy]
+    rw [h1 _ hx, upper_same z k hy (by decide) (Nat.le_refl _) (fun _ h => h.2.2.2.2.2.2.1 rfl) h2]
     exact wide_aligned 6 rfl (by decide) (by omega)
   all_goals exact h.elim
 
 /-- **What it may touch lies in the memory that the driver was given.** -/
-theorem touches {t : Trace} (z : c.Sizes) {p : Place} {s : Span} (h : Prepared c t p) (m : walk.Touches t p s) :
+theorem touches_walk {t : Trace} (z : c.Sizes) {p : Place} {s : Span} (h : Prepared c t p) (m : (walk c.chip).Touches t p s) :
     c.memory.grant.Covers s := by
   obtain ⟨at_, told, f, held⟩ := h
   have hb := z.pads.2
   have room := z.room
   have slots := z.slots
+  have one := z.one
+  have far : 16 * (ahead + 1) = 4112 := rfl
   have inside : ∀ a n, c.base ≤ a → a + n ≤ c.base + (c.slots + 1) * 6144 → c.memory.grant.Covers ⟨a, n⟩ :=
     fun a n h1 h2 => .inl (.inr ⟨by simp only; omega, by simp only; omega⟩)
   cases p <;> simp only [walk] at m
@@ -715,23 +743,43 @@ theorem touches {t : Trace} (z : c.Sizes) {p : Place} {s : Span} (h : Prepared c
       · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
         rcases lane_okay f hs hl hi hx hy hd hr.1 with h | h | h <;> omega
 
+/-- It never comes to where its chip cannot go. -/
+theorem never_past (v : c.Valid) {t : Trace} {p : Place} {s : Span} (h : Prepared c t p) (m : (walk c.chip).Touches t p s) :
+    ¬ s.Past c.chip.reach := by
+  rintro ⟨h0, h1⟩
+  have top := Nat.pow_le_pow_right (n := 2) (by decide) v.chip.1
+  rcases touches_walk v.sizes h m with w | ⟨b, hb, w⟩
+  · have := v.memory.reached _ (.head _); unfold Span.Within at w; omega
+  · have := v.memory.reached _ (.tail _ hb); unfold Span.Within at w; omega
+
+/-- **So for what the chip does otherwise.** -/
+theorem touches (v : c.Valid) {t : Trace} {p : Place} {s : Span} (h : Prepared c t p) (m : (hardware c.chip).Touches t p s) :
+    c.memory.grant.Covers s := by
+  rcases m with m | ⟨s', m, far⟩
+  · exact touches_walk v.sizes h m
+  · exact absurd far (never_past v h m)
+
 /-- What was prepared stays so. -/
 theorem stays {e : Event} {t : Trace} {p : Place} (ha : Allows c e t) (h : Prepared c t p) : Prepared c (e :: t) p :=
   ⟨h.1, h.2.1.more, filled_stays ha h.2.2.1, h.2.2.2.more ha⟩
 
+/-- A store that is allowed is in the memory for rings. -/
+theorem stores_rings (z : c.Sizes) {a last : Nat} {words : List Nat} {t : Trace} (h : Allows c (.store a words last) t) :
+    Span.Within ⟨a, 4 * words.length⟩ c.memory.grant.rings := by
+  obtain ⟨-, i, x, y, u, v, hi, rfl, rfl, -⟩ := h
+  have := z.room
+  have := z.pads.2
+  unfold Config.cells at hi
+  exact .inr ⟨by simp only; omega, by simp only [List.length_cons, List.length_nil]; omega⟩
+
 /-- **The rules of the xHCI driver.** -/
-def rules (z : c.Sizes) : hardware.Rules c.memory.grant where
+def rules (v : c.Valid) : (hardware c.chip).Rules c.memory.grant where
   Allows := Allows c
   Prepared := Prepared c
-  begins k h := begins z k h
-  moves k h m := moves z k h m
+  begins k h := begins v.sizes k h
+  moves k h m := moves v.sizes k h m
   stays ha _ := stays ha
-  touches _ h m := touches z h m
-  stores := by
-    rintro a words last t ⟨-, i, x, y, u, v, hi, rfl, rfl, -⟩
-    have := z.room
-    have := z.pads.2
-    unfold Config.cells at hi
-    exact .inr ⟨by simp only; omega, by simp only [List.length_cons, List.length_nil]; omega⟩
+  touches _ h m := touches v h m
+  stores h := stores_rings v.sizes h
 
 end OdoDrive.Xhci

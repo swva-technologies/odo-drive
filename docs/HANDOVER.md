@@ -6,7 +6,7 @@ Ethernet.
 
 ## What to pin
 
-The commit on `main` that merges version 0.1.12. Lean 4.37.1, Rust 1.94.1, no dependencies. It holds the drivers for SD
+The commit on `main` that merges version 0.1.14. Lean 4.37.1, Rust 1.94.1, no dependencies. It holds the drivers for SD
 cards, USB and Ethernet.
 
 | | |
@@ -59,6 +59,20 @@ All in the module `OdoDrive.Sdhci.Driver.Theorems.Promises`, unless another is n
 All of these use only `propext`, `Classical.choice` and `Quot.sound`. The list with their exact statements is
 `lean/OdoDriveAudit/Kept.lean`, and the words they use are defined in `lean/OdoDrive/Promises/Spec.lean`.
 
+## New in 0.1.14
+
+**Chips that do otherwise than they say are settings** (decisions D65 to D67). The Rust interface changed in two places:
+
+- `odo_drive_usb::Driver::new` takes a `Chip` after the machine. For the Raspberry Pi 5 it is `Chip::STANDARD`.
+- `odo_drive_sd::Board` has a field `reach`. `PLAIN` and `bcm2712::BOARD` have it, with 64. A board part of the caller's own needs it.
+
+**`Promises/Spec.lean` and `Hardware/` changed,** and nothing is promised less. `Driver.hardware` is a function of the configuration now. `Sdhci.Config` has the
+field `reach` and `Xhci.Config` the field `chip`, `Valid` asks that the memory's addresses fit them, and `Sdhci.hardware` and `Xhci.hardware` take
+them. With `64` and `Chip.standard` the models allow a controller all that they allowed before, and an xHCI also reads a page ahead. A proof that names
+`Sdhci.hardware` or `Xhci.hardware` has to say for which chip. The Ethernet driver and `Gem.hardware` are as before.
+
+The linked code of the two judges changed. That of the drivers did not, and a request or a key takes as many instructions as before.
+
 ## New in 0.1.12
 
 **The SD card driver refuses a buffer that lies across a multiple of 128 MiB,** by the addresses that the device uses (decision D62). A
@@ -89,7 +103,7 @@ A proof that builds a `Hardware` or a `Driver.Promise` of its own has to fill th
 
 ## What Odo has to do
 
-[`CALLER.md`](CALLER.md), duties C1 to C11 and the section on each driver. In short: its own memory for the
+[`CALLER.md`](CALLER.md), duties C1 to C13 and the section on each driver. In short: its own memory for the
 device with true bus addresses, cache operations or uncached memory, interrupts, the time, and the switches of the SD card's slot.
 
 ## What works, and how it was tested
@@ -123,7 +137,7 @@ at 1.8:
   outside;
 - requests that must be refused; a card taken out and put back; reads stopped halfway.
 
-Beside that, 9,450 answers of the specification were compared with the linked code, and 700 controllers that lie, stall or
+Beside that, 9,970 answers of the specification were compared with the linked code, and 700 controllers that lie, stall or
 go away were played against the whole driver. Every address that they got was compared with what was lent,
 and every command had to find the slot at the level of the controller.
 
@@ -131,7 +145,7 @@ and every command had to find the slot at the level of the controller.
 up to 32 at others. On both machines a script typed, held keys together, moved the mouse, and took out and put back
 keyboards, mice and hubs, also while keys were held.
 
-Beside that, 30,730 answers of the specifications were compared with the linked code, and the whole driver met 3,000
+Beside that, 28,930 answers of the specifications were compared with the linked code, and the whole driver met 3,000
 controllers with random devices behind them. In half of these the controller lied too. Every address was followed as a
 controller does it, and compared with what was lent. In the others every good device had to be heard as it was. The test
 that runs each time has 100 of them.

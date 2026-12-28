@@ -13,7 +13,7 @@ use core::cell::RefCell;
 
 use odo_drive_core::{Buffer, Fault, Lines, Machine};
 use odo_drive_usb::{
-    data_length, rings_length, Act, Button, Driver, Event, Limits, Memory, Refusal, Refused,
+    data_length, rings_length, Act, Button, Chip, Driver, Event, Limits, Memory, Refusal, Refused,
 };
 
 use crate::dice::Dice;
@@ -41,6 +41,12 @@ const SEGMENTS: u32 = 0x2_0028;
 const TABLE: u32 = 0x2_0030;
 const DEQUEUE: u32 = 0x2_0038;
 const DOORBELL: u32 = 0x3_0000;
+
+/// How many entries after the one that it needs a controller may read, beyond any link or end. Those that do so read 4.
+const AHEAD: u64 = 256;
+/// What is wrong if the controller finds a ring or a context elsewhere, and if it finds a buffer elsewhere.
+const LED: &str = "the controller was led to other memory";
+const SENT: &str = "the controller was sent to other memory";
 
 /// How many events the driver's ring has.
 const EVENTS: u64 = 32;
@@ -99,6 +105,8 @@ pub(crate) struct Controller {
     lying: bool,
     /// It is not there for so many reads.
     gone: u32,
+    /// What it does otherwise than it says.
+    pub(crate) chip: Chip,
     base: u64,
     line: u64,
     context: u64,
@@ -158,6 +166,15 @@ impl Controller {
             world: World::new(each),
             lying: seed % 2 == 1,
             gone: 0,
+            chip: match (seed / 6 % 3, base) {
+                (0, _) => Chip::STANDARD,
+                (1, 0) => Chip::SHORT,
+                (_, 0) => Chip::UPD72020X,
+                (_, _) => Chip {
+                    reach: 37,
+                    ..Chip::STANDARD
+                },
+            },
             base,
             line: dice.one_of([0, 64]),
             context: dice.one_of([32, 64]),
@@ -210,14 +227,31 @@ impl Controller {
         }
     }
 
+    /// Where the controller goes with an address: it loses the bits that it cannot use.
+    fn reached(&self, address: u64) -> u64 {
+        address & (u64::MAX >> (64 - self.chip.reach))
+    }
+
+    /// Where two registers lead. A chip that keeps upper halves takes the new one or an old one, which is zero here
+    /// because the caller keeps duty C12.
+    fn aimed(&mut self, [low, high]: [u32; 2]) -> u64 {
+        let old = self.chip.keeps && self.dice.rarely(2);
+        wide([low, if old { 0 } else { high }])
+    }
+
+    /// The controller reads on after an entry of a ring that it was led to.
+    fn ahead(&mut self, entry: u64) {
+        let memory = self.memory();
+        let end = self.reached(entry) + 16 * (1 + AHEAD);
+        self.blame(end <= memory.address + memory.length, LED);
+    }
+
     /// The word at an address that the controller was led to.
     fn word(&mut self, address: u64) -> u32 {
+        let address = self.reached(address);
         let place = address.checked_sub(self.memory().address);
         let word = place.and_then(|p| self.rings.get(usize::try_from(p / 4).ok()?).copied());
-        self.blame(
-            word.is_some() && address.is_multiple_of(4),
-            "the controller was led to other memory",
-        );
+        self.blame(word.is_some() && address.is_multiple_of(4), LED);
         word.unwrap_or(0)
     }
 
@@ -227,9 +261,10 @@ impl Controller {
 
     /// The controller writes its own words into a part of the memory for rings, which has to be there.
     fn scribble(&mut self, from: u64, length: u64) {
+        let from = self.reached(from);
         let memory = self.memory();
         let inside = memory.address <= from && from + length <= memory.address + memory.length;
-        self.blame(inside, "the controller was led to other memory");
+        self.blame(inside, LED);
         if inside {
             let from = ((from - memory.address) / 4) as usize;
             for word in &mut self.rings[from..from + length as usize / 4] {
@@ -240,13 +275,14 @@ impl Controller {
 
     /// The memory of a slot's context.
     fn device(&mut self, slot: usize) -> u64 {
-        self.pair(wide(self.array) + 8 * slot as u64)
+        let array = self.aimed(self.array);
+        self.pair(array + 8 * slot as u64)
     }
 
     /// The address of its table was written. This controller reads it with this half, unless the table has no segment.
     fn named(&mut self, half: u64) {
         if self.reads == half && self.segments != 0 {
-            self.latched = wide(self.table);
+            self.latched = self.aimed(self.table);
             let start = self.pair(self.latched);
             self.word(self.latched + 8);
             self.word(start);
@@ -257,10 +293,14 @@ impl Controller {
     fn begin(&mut self) {
         self.running = true;
         self.slots = [Slot::default(); MOST + 1];
-        self.command = (wide(self.commands) & !0x3f, self.commands[0] & 1, false);
+        self.command = (
+            self.aimed(self.commands) & !0x3f,
+            self.commands[0] & 1,
+            false,
+        );
         self.blame(self.segments == 1, "another number of segments");
         if self.reads == 2 {
-            self.latched = wide(self.table);
+            self.latched = self.aimed(self.table);
         }
         let start = self.pair(self.latched);
         let length = self.word(self.latched + 8);
@@ -270,7 +310,8 @@ impl Controller {
         self.word(start + 16 * EVENTS - 4);
         (self.event, self.lap) = ((start, 1), (1, 0));
         if self.pads != 0 {
-            let list = self.pair(wide(self.array));
+            let array = self.aimed(self.array);
+            let list = self.pair(array);
             for pad in 0..self.pads as u64 {
                 let page = self.pair(list + 8 * pad);
                 self.blame(page.is_multiple_of(PAGE as u64), "a page begins nowhere");
@@ -451,6 +492,7 @@ impl Controller {
     /// The next command, if there is one.
     fn commanded(&mut self) {
         let (at, cycle, _) = self.command;
+        self.ahead(at);
         let last = self.word(at + 12);
         if last & 1 != cycle {
             self.command.2 = false;
@@ -504,6 +546,7 @@ impl Controller {
     fn ring(&mut self, context: u64, number: u32) -> Lane {
         let next = self.pair(context + 8);
         self.word(next & !0xf);
+        self.ahead(next & !0xf);
         Lane {
             number,
             next: next & !0xf,
@@ -580,6 +623,7 @@ impl Controller {
             sent: false,
         };
         for _ in 0..8 {
+            self.ahead(next);
             let last = self.word(next + 12);
             if last & 1 != cycle {
                 return;
@@ -622,14 +666,12 @@ impl Controller {
 
     /// The driver lends a buffer to the controller.
     fn lent(&mut self, address: u64, length: u64, entry: u64) {
+        let address = self.reached(address);
         let memory = self.buffer();
         let end = address.checked_add(length);
         let inside = memory.address <= address
             && end.is_some_and(|end| end <= memory.address + memory.length);
-        self.blame(
-            inside && length != 0,
-            "the controller was sent to other memory",
-        );
+        self.blame(inside && length != 0, SENT);
         let Some(key) = self.key(address) else {
             return;
         };
@@ -784,7 +826,11 @@ impl Machine for Controller {
             0x1_001c if self.stopping => {}
             0x1_001c => {
                 self.commands[1] = value;
-                self.command = (wide(self.commands) & !0x3f, self.commands[0] & 1, false);
+                self.command = (
+                    self.aimed(self.commands) & !0x3f,
+                    self.commands[0] & 1,
+                    false,
+                );
             }
             ARRAY => self.array[0] = value,
             0x1_0034 => self.array[1] = value,
@@ -1121,8 +1167,13 @@ pub(crate) const LIMITS: Limits = Limits {
     device: 5_000_000,
 };
 
-/// One life of a driver.
-fn life(seed: u64, memory: &mut Memory, seen: &mut Seen) -> Result<(), Failure> {
+/// One life of a driver. `lied` is a chip that the driver takes for a standard one.
+fn life(
+    seed: u64,
+    lied: Option<Chip>,
+    memory: &mut Memory,
+    seen: &mut Seen,
+) -> Result<(), Failure> {
     let at = seed as usize;
     let mut dice = Dice(!seed);
     let each = dice.one_of([1, 2, 4, 4]) as usize;
@@ -1130,12 +1181,20 @@ fn life(seed: u64, memory: &mut Memory, seen: &mut Seen) -> Result<(), Failure> 
     let bits = if controller.borrow().base == 0 {
         32
     } else {
-        40
+        37
     };
     let ports = [1, 2, 3];
+    let chip = match lied {
+        Some(chip) => {
+            controller.borrow_mut().chip = chip;
+            Chip::STANDARD
+        }
+        None => controller.borrow().chip,
+    };
     let driver = Driver::new(
         memory,
         Watched(&controller),
+        chip,
         &ports,
         each as u8,
         bits,
@@ -1229,25 +1288,51 @@ fn compare(
     Ok(())
 }
 
+/// The chip, the ports, how many devices each may have, how many bits an address has, and why that is refused.
+type Case<'a> = (Chip, &'a [u8], u8, u64, Option<Refusal>);
+
 /// A controller that says other things of itself, or wishes that cannot be, are refused, with the reason.
 fn judges(memory: &mut Memory) -> Result<(), Failure> {
     let mut controller = Controller::new(0, 1);
     (controller.base, controller.pads, controller.line) = (0, 0, 0);
     let controller = RefCell::new(controller);
     let many = [1; 33];
-    let cases: [(&[u8], u8, u64, Option<Refusal>); 9] = [
-        (&[1, 2, 3], 4, 32, None),
-        (&[], 4, 32, Some(Refusal::Ports)),
-        (&[1, 4], 4, 32, Some(Refusal::Ports)),
-        (&[2, 1], 4, 32, Some(Refusal::Ports)),
-        (&many, 1, 32, Some(Refusal::Ports)),
-        (&[1], 0, 32, Some(Refusal::Devices)),
-        (&[1, 2], 7, 32, Some(Refusal::Devices)),
-        (&[1], 1, 31, Some(Refusal::Memory)),
-        (&[1], 1, 65, Some(Refusal::Memory)),
+    let any = Chip::STANDARD;
+    let cases: [Case; 17] = [
+        (any, &[1, 2, 3], 4, 32, None),
+        (any, &[], 4, 32, Some(Refusal::Ports)),
+        (any, &[1, 4], 4, 32, Some(Refusal::Ports)),
+        (any, &[2, 1], 4, 32, Some(Refusal::Ports)),
+        (any, &many, 1, 32, Some(Refusal::Ports)),
+        (any, &[1], 0, 32, Some(Refusal::Devices)),
+        (any, &[1, 2], 7, 32, Some(Refusal::Devices)),
+        (any, &[1], 1, 31, Some(Refusal::Memory)),
+        (any, &[1], 1, 65, Some(Refusal::Reach)),
+        (
+            Chip { reach: 100, ..any },
+            &[1],
+            1,
+            65,
+            Some(Refusal::Memory),
+        ),
+        (Chip::VL805, &[1], 1, 36, None),
+        (Chip::VL805, &[1], 1, 37, Some(Refusal::Reach)),
+        (Chip::SHORT, &[1], 1, 32, None),
+        (Chip::SHORT, &[1], 1, 33, Some(Refusal::Reach)),
+        (Chip::UPD72020X, &[1], 1, 32, None),
+        (Chip::UPD72020X, &[1], 1, 33, Some(Refusal::Reach)),
+        (any, &[1], 1, 64, None),
     ];
-    for (i, (ports, each, bits, refusal)) in cases.into_iter().enumerate() {
-        let answer = Driver::new(memory, Watched(&controller), ports, each, bits, LIMITS);
+    for (i, (chip, ports, each, bits, refusal)) in cases.into_iter().enumerate() {
+        let answer = Driver::new(
+            memory,
+            Watched(&controller),
+            chip,
+            ports,
+            each,
+            bits,
+            LIMITS,
+        );
         let found = match answer {
             Ok(_) => None,
             Err(Refused::Judged(refusal)) => Some(refusal),
@@ -1264,7 +1349,18 @@ pub(crate) fn check() -> Result<(), Failure> {
     judges(&mut memory)?;
     let mut seen = Seen::default();
     for seed in 0..LIVES {
-        life(seed, &mut memory, &mut seen)?;
+        life(seed, None, &mut memory, &mut seen)?;
+    }
+    // The stand-in tells apart a driver that takes such a chip for a standard one, when addresses are long.
+    for (i, chip) in [Chip::SHORT, Chip::VL805, Chip::UPD72020X]
+        .into_iter()
+        .enumerate()
+    {
+        let caught = (0..10).any(|seed| {
+            let answer = life(seed, Some(chip), &mut memory, &mut Seen::default());
+            matches!(answer, Err(Failure(what, _)) if what == LED || what == SENT)
+        });
+        ensure(caught, "a chip with false claims was not noticed", i)?;
     }
     // A life in which nothing happens would show nothing.
     let enough = [

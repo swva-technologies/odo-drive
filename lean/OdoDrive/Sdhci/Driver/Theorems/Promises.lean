@@ -78,7 +78,7 @@ theorem Inv.goes {c : Config} {s : State} {t t1 : Trace} {time : Nat} {said : Li
     {answer : Answer} (inv : Inv c s t time said) (fate : Fate s answer) (hs : t <:+ t1)
     (did : ∀ t0, Traced c s.phase t0 t → Traced c s.phase t0 t1 ∧ Did c t0 t1 answer)
     (kept : t1.Kept (allows c)) (told : ∀ v t', .write command v :: t' <:+ t1 → .write command v :: t' <:+ t)
-    (reset : s.phase = .reset → ∀ k, .returned k ∈ answer.2.2 → ∀ t0, ResetSent t0 t → Shown t0 t1) :
+    (reset : s.phase = .reset → ∀ k, .returned k ∈ answer.2.2 → ∀ t0, ResetSent t0 t → Shown c t0 t1) :
     Inv c answer.1 (added answer.2.1 ++ t1) time (fresh t1 time answer.2.2 ++ said) := by
   have d := (did _ inv.traced).2
   have comm : Commanded (fresh t1 time answer.2.2 ++ said) (added answer.2.1 ++ t1) :=
@@ -424,11 +424,11 @@ theorem always {c : Config} (valid : c.Valid) {h : History card.driver}
 
 /-- **Nothing is written under the controller's eyes,** at any time. -/
 theorem always_kempt {c : Config} (valid : c.Valid) {h : History card.driver} (happens : card.driver.Happens c h) :
-    Kempt h.state h.trace := by
+    Kempt c h.state h.trace := by
   induction happens with
   | start registers _ =>
     refine ⟨⟨trivial, trivial, trivial, trivial⟩, fun _ _ => ?_⟩
-    have all : ∀ l : List Nat, hardware.Away [] → hardware.Away (l.map fun r => .read r (registers r)) := fun l none => by
+    have all : ∀ l : List Nat, (hardware c.reach).Away [] → (hardware c.reach).Away (l.map fun r => .read r (registers r)) := fun l none => by
       induction l with
       | nil => exact none
       | cons r l ih => exact away_read ih
@@ -446,7 +446,7 @@ theorem always_kempt {c : Config} (valid : c.Valid) {h : History card.driver} (h
     | words a ws first =>
       refine ⟨⟨trivial, ih.careful⟩, fun h1 h2 => ?_⟩
       exact Hardware.away_next (fun p b => by obtain ⟨_, _, e, -⟩ := begins_with b; cases e) fun p f => absurd f (ih.away h1 h2 p)
-    | time n => exact Kempt.ticks (s := { h.state with now := max n (State.now h.state) }) ⟨ih.careful, ih.away⟩
+    | time n => exact Kempt.ticks (c := c) (s := { h.state with now := max n (State.now h.state) }) ⟨ih.careful, ih.away⟩
 
 /-! ## When it asks to be called -/
 
@@ -761,7 +761,7 @@ theorem returned_eq (h : History card.driver) : h.returned = tickets gave h.said
 address and length that the SD card driver gave its controller lies in the memory that the driver was given
 for it. -/
 theorem transferAddresses_in_driverRegion {c : Config} (valid : c.Valid) {h : History card.driver}
-    (happens : card.driver.Happens c h) : ∀ t, t <:+ h.trace → hardware.Confined c.memory.grant t :=
+    (happens : card.driver.Happens c h) : ∀ t, t <:+ h.trace → (hardware c.reach).Confined c.memory.grant t :=
   (rules c valid).confined (always valid happens).kept
 
 /-- News that starts nothing answers no request. -/

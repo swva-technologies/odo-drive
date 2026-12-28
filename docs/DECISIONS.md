@@ -245,3 +245,30 @@ The rule holds for every controller and not by a field of the configuration, bec
 Among them are the two controllers in the Raspberry Pi 5's RP1 that do not serve its card slot, and those of several Rockchip
 chips. No such rule was found for the Raspberry Pi 5's card slot. The driver refuses and does not cut by itself: a request that
 is cut could need more entries than there are.
+
+## D65: how far a chip reaches is a setting
+
+Some controllers say that they take addresses of 64 bits and lose the upper ones. A driver that believes them sends the device to other
+memory. So the configuration of the SDHCI and xHCI drivers has a `reach`: how many bits of an address the chip can really use. The model
+lets a controller touch anything once it was led beyond its reach, and lets an SDHCI that has only short addresses begin anywhere
+when it is told to use long ones. The judge refuses memory with longer addresses, with the reason `Reach`. It decides once, when the driver is made. No
+request pays for it: the measurements are in step 10 of the plan.
+
+`Driver.hardware` now depends on the configuration, so every promise is about the chip that is there and not about one that keeps the
+standard. For a chip that keeps it, the promises say what they said before, and a little more (decision D67).
+
+The caller says which chip it is, because no register does. The chips are data in Rust, `Chip` for USB and `reach` in the `Board`
+of an SD controller. No theorem names one. The Ethernet driver has no such setting: no chip that would need it was found.
+
+## D66: a chip that keeps old addresses
+
+Renesas' uPD720201 and uPD720202 keep the upper halves of addresses over a reset, where no register shows them. No driver can undo that: Linux
+tries only behind a hardware guard. So the setting `keeps` says it, the judge then takes only addresses of 32 bits, and the caller
+owes duty C12: since the chip last had no power, nobody gave it an address of 4 GiB or above. In the model such a chip puts any upper half that it
+was ever given before a new lower one, or a zero. Without the duty nothing is promised.
+
+## D67: every xHCI may read ahead
+
+The VL805 and two chips of Zhaoxin read up to 4 entries past the end of a ring. This needed no setting. In the model every xHCI now reads
+up to 256 entries, which is a page, after the one where it is. Behind each ring of the driver lies at least that much of the memory for
+rings already, so nothing changed in the driver, and a caller cannot forget it. It is as with the GEM (decision D48).

@@ -120,8 +120,16 @@ def Over (e : Event) (t : Trace) : Prop :=
     t = since ++ .write softwareReset v' :: before ∧ bit v' n ∧
     ∀ e ∈ since, ∀ c', e ≠ .write command c'
 
-/-- What an SD host controller follows. -/
-def hardware : Hardware where
+/-- What the controller reads or writes at an entry of the table. -/
+def Moved (t : Trace) (p : Place) (s : Span) : Prop :=
+  s = ⟨p.entry, p.size⟩ ∨
+    ∃ word address, p.Reads t word address ∧ bit word 0 ∧ bits word 4 2 = 2 ∧
+      -- What a controller does with an entry that lies across a multiple of `stretch` is not known.
+      (s = ⟨address, lengthOf word⟩ ∨ ¬ Unbroken ⟨address, lengthOf word⟩)
+
+/-- What an SD host controller follows. `reach` is how many bits of an address it can use. Some use only 32 and say in their
+registers that they take long addresses. -/
+def hardware (reach : Nat) : Hardware where
   Place := Place
   Begins t p := ∃ c mode control control2 low high rest,
     t = .write command c :: rest ∧ bit c 5 ∧
@@ -129,17 +137,15 @@ def hardware : Hardware where
     Register rest hostControl control ∧ Register rest hostControl2 control2 ∧
     Register rest tableLow low ∧ Register rest tableHigh high ∧
     -- Any way but the two kinds of ADMA2 may begin anywhere.
-    (bits control 3 2 < 2 ∨ bit control2 12 ∨ bit control2 10 ∨
+    -- So may long descriptors in a controller that cannot use long addresses.
+    (bits control 3 2 < 2 ∨ bits control 3 2 = 3 ∧ reach ≤ 32 ∨ bit control2 12 ∨ bit control2 10 ∨
       bits control 3 2 = 2 ∧ p = ⟨low, false⟩ ∨
       bits control 3 2 = 3 ∧ p = ⟨OdoDrive.wide low high, true⟩)
   Moves t p q := ∃ word address, p.Reads t word address ∧ q.wide = p.wide ∧
     -- Bit 0 is Valid, bit 1 is End, and bits 4 and 5 say what the entry is: 3 is a link.
     bit word 0 ∧ ¬ bit word 1 ∧
       q.entry = if bits word 4 2 = 3 then address else p.entry + p.size
-  Touches t p s := s = ⟨p.entry, p.size⟩ ∨
-    ∃ word address, p.Reads t word address ∧ bit word 0 ∧ bits word 4 2 = 2 ∧
-      -- What a controller does with an entry that lies across a multiple of `stretch` is not known.
-      (s = ⟨address, lengthOf word⟩ ∨ ¬ Unbroken ⟨address, lengthOf word⟩)
+  Touches t p s := Moved t p s ∨ ∃ s', Moved t p s' ∧ s'.Past reach
   Writes _ := False
   Owner _ _ _ _ := False
   Done e t _ := Over e t

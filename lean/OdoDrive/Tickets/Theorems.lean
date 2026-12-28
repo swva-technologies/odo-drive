@@ -41,8 +41,8 @@ theorem Loans.set_other {Request : Type} (l : Loans Request) {key k : Nat} (x : 
     (h : k ≠ key) : l.set key x k = l k := by simp [Loans.set, h]
 
 /-- The controller has shown that it is done with the buffers of a loan. -/
-def Loan.Free (d : Driver) (l : Loan d.Request) (t : Trace) : Prop :=
-  ∀ s ∈ d.buffers l.request, d.hardware.Released l.trace t s
+def Loan.Free (d : Driver) (c : d.Config) (l : Loan d.Request) (t : Trace) : Prop :=
+  ∀ s ∈ d.buffers l.request, (d.hardware c).Released l.trace t s
 
 /-- The news so far is in order, all tickets are below a number, and these loans are open. -/
 inductive Book (d : Driver) (c : d.Config) : List (Said d.Request) → Nat → Loans d.Request → Prop where
@@ -61,11 +61,11 @@ inductive Book (d : Driver) (c : d.Config) : List (Said d.Request) → Nat → L
   /-- One is over. -/
   | ends {said : List (Said d.Request)} {n : Nat} {loans : Loans d.Request} (key : Nat) (l : Loan d.Request)
       (moved : Option Nat) (t : Trace) (time : Nat) : Book d c said n loans → loans key = some l → l.over = false →
-      (∀ m, moved = some m → m ≤ ((d.buffers l.request).map (·.length)).sum ∧ l.Free d t) →
+      (∀ m, moved = some m → m ≤ ((d.buffers l.request).map (·.length)).sum ∧ l.Free d c t) →
       Book d c (⟨t, time, .finished l.ticket moved⟩ :: said) n (loans.set key (some { l with over := true }))
   /-- Its buffers come back. -/
   | returns {said : List (Said d.Request)} {n : Nat} {loans : Loans d.Request} (key : Nat) (l : Loan d.Request)
-      (t : Trace) (time : Nat) : Book d c said n loans → loans key = some l → l.over = true → l.Free d t →
+      (t : Trace) (time : Nat) : Book d c said n loans → loans key = some l → l.over = true → l.Free d c t →
       Book d c (⟨t, time, .returned l.ticket⟩ :: said) n (loans.set key none)
 
 namespace Tickets
@@ -123,10 +123,10 @@ structure Book.Facts (d : Driver) (c : d.Config) (said : List (Said d.Request)) 
     (∀ s ∈ d.buffers q, ∃ b ∈ (d.memory c).grant.buffers, s.Within b) ∧ (d.buffers q).Pairwise Span.Apart
   /-- Buffers come back only when the controller is done. -/
   back : ∀ t time k q t' time', ⟨t, time, .accepted k q⟩ ∈ said → ⟨t', time', .returned k⟩ ∈ said →
-    ∀ s ∈ d.buffers q, d.hardware.Released t t' s
+    ∀ s ∈ d.buffers q, (d.hardware c).Released t t' s
   /-- So with success. -/
   real : ∀ t time k q t' time' m, ⟨t, time, .accepted k q⟩ ∈ said → ⟨t', time', .finished k (some m)⟩ ∈ said →
-    m ≤ ((d.buffers q).map (·.length)).sum ∧ ∀ s ∈ d.buffers q, d.hardware.Released t t' s
+    m ≤ ((d.buffers q).map (·.length)).sum ∧ ∀ s ∈ d.buffers q, (d.hardware c).Released t t' s
 
 namespace Book
 
@@ -344,10 +344,10 @@ theorem promises (d : Driver) (all_ : ∀ c h, d.Valid c → d.Happens c h → �
     (∀ c h, d.Valid c → d.Happens c h → h.finished.Nodup ∧ ∀ k ∈ h.finished, k ∈ h.accepted) ∧
     (∀ c h, d.Valid c → d.Happens c h → h.returned.Nodup ∧ ∀ k ∈ h.returned, k ∈ h.accepted) ∧
     (∀ c h k q t n t' n', d.Valid c → d.Happens c h → h.Accepted k q t n →
-      ⟨t', n', .returned k⟩ ∈ h.said → ∀ s ∈ d.buffers q, d.hardware.Released t t' s) ∧
+      ⟨t', n', .returned k⟩ ∈ h.said → ∀ s ∈ d.buffers q, (d.hardware c).Released t t' s) ∧
     (∀ c h k q t n t' n' moved, d.Valid c → d.Happens c h → h.Accepted k q t n →
       ⟨t', n', .finished k (some moved)⟩ ∈ h.said →
-        moved ≤ ((d.buffers q).map (·.length)).sum ∧ ∀ s ∈ d.buffers q, d.hardware.Released t t' s) := by
+        moved ≤ ((d.buffers q).map (·.length)).sum ∧ ∀ s ∈ d.buffers q, (d.hardware c).Released t t' s) := by
   have f : ∀ c h, d.Valid c → d.Happens c h → ∃ n loans, Facts d c h.said n loans := fun c h v p =>
     let ⟨n, l, b⟩ := all_ c h v p; ⟨n, l, b.facts⟩
   have e1 : ∀ h : History d, h.accepted = all took h.said := fun h => by
@@ -395,12 +395,12 @@ inductive Says (d : Driver) (c : d.Config) (t : Trace) (time : Nat) : Nat → Lo
   /-- One is over. -/
   | ends {n n' : Nat} {l l' : Loans d.Request} {rest : List (News d.Request)} (key : Nat) (x : Loan d.Request) (moved : Option Nat) :
       l key = some x → x.over = false →
-      (∀ m, moved = some m → m ≤ ((d.buffers x.request).map (·.length)).sum ∧ x.Free d t) →
+      (∀ m, moved = some m → m ≤ ((d.buffers x.request).map (·.length)).sum ∧ x.Free d c t) →
       Says d c t time n (l.set key (some { x with over := true })) rest n' l' →
       Says d c t time n l (.finished x.ticket moved :: rest) n' l'
   /-- Its buffers come back. -/
   | returns {n n' : Nat} {l l' : Loans d.Request} {rest : List (News d.Request)} (key : Nat) (x : Loan d.Request) :
-      l key = some x → x.over = true → x.Free d t → Says d c t time n (l.set key none) rest n' l' →
+      l key = some x → x.over = true → x.Free d c t → Says d c t time n (l.set key none) rest n' l' →
       Says d c t time n l (.returned x.ticket :: rest) n' l'
 
 theorem said_cons {c : d.Config} {n : Nat} {l : Loans d.Request} (x : Said d.Request) (a b : List (Said d.Request))
@@ -442,7 +442,7 @@ theorem Loans.set_same {R : Type} {l : Loans R} {key : Nat} {x : Option (Loan R)
 
 /-- A request is over, and its buffers come back at once. -/
 theorem says_closed {c : d.Config} {t : Trace} {time n : Nat} {l : Loans d.Request} {key : Nat} {x : Loan d.Request}
-    {moved : Option Nat} (h : l key = some x) (h1 : x.over = false) (h2 : x.Free d t)
+    {moved : Option Nat} (h : l key = some x) (h1 : x.over = false) (h2 : x.Free d c t)
     (h3 : ∀ m, moved = some m → m ≤ ((d.buffers x.request).map (·.length)).sum) :
     Says d c t time n l [.finished x.ticket moved, .returned x.ticket] n (l.set key none) := by
   refine .ends key x moved h h1 (fun m e => ⟨h3 m e, h2⟩) ?_

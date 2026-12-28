@@ -16,6 +16,8 @@ structure Wishes where
   limit : Nat
   /-- The controller's clock in MHz, where the board knows better than the controller. Otherwise 0. -/
   clock : Nat
+  /-- How many bits of an address the controller can use, whatever it says of itself. -/
+  reach : Nat
   /-- What the board wants written to its own registers after each reset. -/
   board : List (Nat × Nat)
   /-- Whether the caller can cut the power of the slot, and change its signals to 1.8 volts. -/
@@ -33,7 +35,7 @@ inductive Refusal where
   | voltage
   /-- Its clock is not known, or cannot be divided for a new card. -/
   | clock
-  /-- Addresses have more than 32 bits, and it has no long ones. -/
+  /-- Addresses have more bits than it can use, or more than 32 and it has no long ones. -/
   | reach
   /-- The memory is not as `Memory.Valid` asks. -/
   | memory
@@ -62,10 +64,10 @@ def judge (w : Wishes) (m : Memory) (registers : Nat → Nat) : Except Refusal C
   else if ¬ bit says 19 then .error .descriptors
   else if ¬ bit says 24 then .error .voltage
   else if ¬ (1 ≤ clock ∧ clock ≤ 800) then .error .clock
-  else if wide ∧ ¬ bit says 28 then .error .reach
+  else if w.reach < m.addressBits ∨ wide ∧ ¬ bit says 28 then .error .reach
   else if ¬ sound m then .error .memory
   else if entries = 0 ∨ m.grant.rings.start % (if wide then 8 else 4) ≠ 0 then .error .table
-  else .ok { memory := m, wide, entries, limit := w.limit, clock, fast := bit says 21, board := w.board
+  else .ok { memory := m, reach := w.reach, wide, entries, limit := w.limit, clock, fast := bit says 21, board := w.board
              low := w.low && bit (registers 0x44) 1 }
 
 end OdoDrive.Sdhci
@@ -106,7 +108,7 @@ def refusalOf : Nat → Option Refusal
 /-- What the judge has to answer to some words: the configuration and how the driver starts, or why not. -/
 def judged (words : Nat → UInt64) : Except Refusal (Config × State) :=
   let c := configOf words
-  (judge ⟨c.limit, (words 50).toNat, c.board, words 53 = 1⟩ c.memory
+  (judge ⟨c.limit, (words 50).toNat, c.reach, c.board, words 53 = 1⟩ c.memory
     fun r => if r = 0x40 then (words 48).toNat else if r = 0x44 then (words 52).toNat
       else (words 49).toNat).map fun c => (c, start c)
 

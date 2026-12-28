@@ -42,6 +42,7 @@ mod word {
     pub(super) const REFUSAL: usize = 51;
     pub(super) const MODES: usize = 52;
     pub(super) const SWITCHED: usize = 53;
+    pub(super) const REACH: usize = 54;
     /// The memory for descriptors: a start and a length.
     pub(super) const RINGS: Range<usize> = 64..66;
     /// The same of each range of memory for buffers.
@@ -154,7 +155,7 @@ pub enum Refusal {
     Voltage,
     /// Its clock is not known, or cannot be divided for a new card.
     Clock,
-    /// Addresses have more than 32 bits, and it has no long ones.
+    /// Addresses have more than 32 bits, and it has no long ones, or more than the [`Board`] says that it can use.
     Reach,
     /// A range goes beyond the last address, two share something, or one is not made of whole cache lines.
     Memory,
@@ -204,6 +205,7 @@ impl<'a, M: Machine> Driver<'a, M> {
         memory[word::LIMIT] = limit;
         memory[word::WRITES] = board.writes.len() as u64;
         memory[word::CLOCK] = board.clock;
+        memory[word::REACH] = board.reach;
         memory[word::SAYS] = machine.read(CAPABILITIES).map_err(Refused::Fault)?.into();
         memory[word::MODES] = machine.read(MODES).map_err(Refused::Fault)?.into();
         memory[word::SWITCHED] = (slot == Slot::Switched).into();

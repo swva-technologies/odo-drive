@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Plan
 
-The order of work for version 0.1.13 and after. Steps run in order, and each starts when the one before is
+The order of work for version 0.1.14 and after. Steps run in order, and each starts when the one before is
 merged. The numbers are the order.
 
-**Status: step 9 is merged, and the plan for the Raspberry Pi family is under review. All three drivers are proved, and each runs on at least two emulated machines and on the
+**Status: step 9 and the plan for the Raspberry Pi family are merged, and step 10 is under review. All three drivers are proved, and each runs on at least two emulated machines and on the
 emulated Raspberry Pi 5. None has run on a real board.**
 
 | Step | Result | Status |
@@ -18,8 +18,8 @@ emulated Raspberry Pi 5. None has run on a real board.**
 | 7 | The modes of SD cards at 1.8 volts (decision D32) | merged |
 | 8 | Three gaps in the shared statements: stores under the controller's eyes, a context at zero, unknown registers | merged |
 | 9 | The models compared with Linux and QEMU, and the multiple of 128 MiB | merged |
-| 10 | The chips of [`docs/SOURCES.md`](../docs/SOURCES.md) that do not follow their standard, as proved settings | next |
-| 11 | Raspberry Pi 4: SD card. The steps from here on are in [`RASPBERRY_PI.md`](RASPBERRY_PI.md) | planned |
+| 10 | The chips of [`docs/SOURCES.md`](../docs/SOURCES.md) that do not follow their standard, as proved settings | in review |
+| 11 | Raspberry Pi 4: SD card. The steps from here on are in [`RASPBERRY_PI.md`](RASPBERRY_PI.md) | next |
 | 12 | Raspberry Pi 4: USB | planned |
 | 13 | Raspberry Pi 4: Ethernet, a new driver for Broadcom's GENET | planned |
 | 14 | SD cards without DMA, for the Pi 3 and older | planned |
@@ -328,6 +328,28 @@ review found that the driver, the model and the test had the codes 24 and 25 mix
 |---|---|---|
 | 9.1 | Every number and every order in `Hardware/`, the drivers, the board parts and the hostile tests, compared with Linux and QEMU: [`docs/SOURCES.md`](../docs/SOURCES.md) | |
 | 9.2 | The multiple of 128 MiB in the model of the SD card's controller, in the driver, its core and the tests (decision D62) | 9.1 |
+
+## Step 10: chips that do otherwise than they say
+
+| Row | Work | Needs |
+|---|---|---|
+| 10.1 | In the models: how far a chip reaches, whether it keeps old addresses, and reading ahead (decisions D65 to D67) | |
+| 10.2 | The settings in the configurations of the SD card and USB drivers. Their judges, the cores and all promises are for the chip that is there, with proof | 10.1 |
+| 10.3 | The chips as data in Rust: `Chip` and `reach` | 10.2 |
+| 10.4 | Stand-ins that lose upper halves, keep old ones and read ahead; planted faults; the counts before and after | 10.3 |
+
+**What it costs.** Instructions under QEMU, `cargo xtask image`, on 27 December 2026. They are no times.
+
+| | Before | After |
+|---|---|---|
+| Judge an SD card's controller, once at the start, with its accesses | 4,717 | 4,722 |
+| Judge a USB controller, once at the start, with its accesses | 7,545 | 7,558 |
+| Read 4 KiB from an SD card, by the whole driver | 1,845 | 1,845 |
+| A key that goes down or up | 13,188 | 13,188 |
+| A call of the USB driver when nothing has happened | 2,568 | 2,568 |
+
+**What the stand-ins show.** With the right setting nothing goes wrong. When the driver takes such a chip for a standard one and has long
+addresses, the stand-in finds itself in other memory, for each of the four kinds. No such chip was tested.
 
 ## Machines for the tests
 
