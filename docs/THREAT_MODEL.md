@@ -160,7 +160,10 @@ for the end of receiving. The driver waits for that, and then for the bit that s
 - **Each device reaches its own memory only,** also when several are behind one SMMU: ranges that share something are refused, and each device's addresses are kept under a name of its own.
 - **Between two devices there is no wall behind the SMMU.** Requests from one to the other that never pass the SMMU are the port's to stop, again by Access Control Services.
 - **What was on its way when a device was cut off** has arrived when the driver says so: the SMMU's sign is trusted for that (A11).
-- **An SMMU that stalls** ends every request. It is told to stop, and the memory comes back only when it has shown that it did. All devices lose their memory then.
+- **An SMMU that stalls** ends every request. It is told to stop. All devices lose their memory then, but it comes back only later: "off" is about new requests, and those that the SMMU took in before go on. So it has to
+  carry out a flush first, while it translates nothing (decision D91).
+- **The part of the SMMU that belongs to the secure world** is not the driver's. Devices whose requests are secure do not pass these tables, and whoever runs there decides about them.
+- **An error that firmware left in the queue of orders** and never acknowledged can keep the queue from running. Then no device gets memory, and none gets free.
 - **Interrupts that are messages** are writes to a register, and nothing here lets a device reach one. Use the pin.
 
 ## What is not covered

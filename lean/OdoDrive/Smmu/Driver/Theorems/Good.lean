@@ -49,23 +49,37 @@ def Live (s : State) : Prop := 3 ≤ s.phase ∧ s.phase ≤ 8
 /-- What registers and tables are in each phase. -/
 structure Stage (c : Config) (s : State) (t : Trace) : Prop where
   /-- There are no other phases. -/
-  phases : s.phase ≤ 9
+  phases : s.phase ≤ 12
+  /-- What runs was never changed too early. -/
+  patient : ¬ Hasty t
+  /-- And in most phases the last change has taken effect. -/
+  settled : ¬ Changing s.phase → Settled t
   /-- The SMMU is off, or was told to be. -/
-  off : s.phase = filling ∨ s.phase = halting → Fixed t control 0
+  off : s.phase = filling ∨ s.phase = halting ∨ s.phase = resting → Fixed t control 0
   /-- And it is nowhere. -/
   away : s.phase = filling → (hardware c.chip).Away t
   /-- The table of streams is filled first, and then the queue. -/
   fill : s.phase = filling → s.step ≤ 2 ^ c.depth + 1 ∧ Zeroed c t s.step ∧ (s.step = 2 ^ c.depth + 1 → Orders c t)
   /-- From then on the SMMU knows where everything is. -/
-  aimed : s.phase ≠ filling → s.phase ≠ halting → Aimed c t ∧ Orders c t
+  aimed : s.phase ≠ filling → Aimed c t ∧ Orders c t
+  /-- A walk that is still on its way began where the driver wanted. -/
+  sure : Sure c t
+  /-- None is, before the SMMU translates, and after it forgot everything again. -/
+  quiet : s.phase = filling ∨ s.phase = starting ∨ s.phase = clearing ∨ s.phase = resting → Quiet t
   /-- At first it takes only orders. -/
   queue : s.phase = starting ∨ s.phase = clearing → Fixed t control c.queue ∧ Zeroed c t (2 ^ c.depth)
+  /-- After it stopped it takes only orders, too. -/
+  again : s.phase = resuming ∨ s.phase = emptying → Fixed t control c.queue
+  /-- **Until it has forgotten everything,** walks may still be on their way. They lead through the same tables as before. -/
+  ending : halting ≤ s.phase ∧ s.phase ≤ emptying → Quiet t ∨ Mapped c s t
+  /-- Then it has only the queue. -/
+  left : s.phase = resting → ∀ p, (hardware c.chip).At t p → p = .orders c.orders
   /-- No device has anything then. -/
-  none : s.phase = filling ∨ s.phase = starting ∨ s.phase = clearing ∨ s.phase = enabling → ∀ key, ¬ Owned c s key
+  none : s.phase = filling ∨ s.phase = starting ∨ s.phase = clearing ∨ s.phase = enabling ∨ s.phase = resting → ∀ key, ¬ Owned c s key
   /-- It has nothing to do. -/
-  idle : s.phase = starting ∨ s.phase = enabling ∨ s.phase = running ∨ s.phase = drawing → Idle t s.bell
+  idle : s.phase = starting ∨ s.phase = enabling ∨ s.phase = running ∨ s.phase = drawing ∨ s.phase = resuming → Idle t s.bell
   /-- Or it has the orders of a flush. -/
-  ordered : s.phase = clearing ∨ s.phase = settling ∨ s.phase = opening ∨ s.phase = cutting → Ordered t s.bell
+  ordered : s.phase = clearing ∨ s.phase = settling ∨ s.phase = opening ∨ s.phase = cutting ∨ s.phase = emptying → Ordered t s.bell
   /-- Later it translates. -/
   live : Live s → Fixed t control (c.queue + 1) ∧ Mapped c s t ∧
     ∀ key, Linked c s key → (s.slots key).link = 2 → t.Wrote (c.entry (s.slots key).stream) valid
@@ -117,12 +131,12 @@ structure Good (c : Config) (s : State) (t : Trace) (time : Nat) (loans : Loans 
   young : s.since ≤ s.serial ∧ s.serial ≤ many
   /-- Marks are those of tickets that were given out. -/
   marks : ∀ key, (s.slots key).mark ≤ s.serial
-  /-- A device is being cut off only in that phase, and until the SMMU has stopped. -/
-  last : s.Taken c.devices → (s.phase = cutting ∧ (s.slots c.devices).stream = (s.slots s.key).stream) ∨ s.phase = halting
+  /-- A device is being cut off only in that phase, and until the SMMU has stopped and forgotten everything. -/
+  last : s.Taken c.devices → (s.phase = cutting ∧ (s.slots c.devices).stream = (s.slots s.key).stream) ∨ halting ≤ s.phase ∧ s.phase ≤ emptying
   /-- And in that phase one is. -/
   part : s.phase = cutting → s.Taken c.devices
   /-- An open request is a loan. The caller was told that it is over if the SMMU is to stop. -/
-  open_ : ∀ key, Open c s key → ∃ y, loans key = some y ∧ y.over = decide (s.phase = halting) ∧ Lent c s t key y
+  open_ : ∀ key, Open c s key → ∃ y, loans key = some y ∧ y.over = decide (halting ≤ s.phase) ∧ Lent c s t key y
   /-- There are no others. -/
   shut : ∀ key, ¬ Open c s key → loans key = none
 
@@ -221,11 +235,11 @@ theorem Mapped.stays (m : Mapped c s t) (h : Same c s s') (he : ∀ key, Linked 
 theorem Mapped.quiet (m : Mapped c s t) (h : Same c s s') (he : NoStore e) (sl : Slots c s) : Mapped c s' (e :: t) :=
   m.stays h (fun _ _ _ _ _ _ _ _ _ => ⟨he.misses _, he.misses _⟩) (fun _ _ _ _ => he.misses _) sl
 
-theorem Aimed.stays (a : Aimed c t) (h : ∀ r v, e = .write r v → r = control ∨ r = ordersEnd) : Aimed c (e :: t) := by
-  have go : ∀ {r v}, r ≠ control → r ≠ ordersEnd → Fixed t r v → Fixed (e :: t) r v := fun n1 n2 f =>
-    f.stays fun x he => (h _ x he).elim n1 n2
-  exact ⟨⟨go (by decide) (by decide) a.streams.1, go (by decide) (by decide) a.streams.2.1, go (by decide) (by decide) a.streams.2.2⟩,
-    go (by decide) (by decide) a.orders.1, go (by decide) (by decide) a.orders.2⟩
+theorem Aimed.stays (a : Aimed c t) (h : ∀ r v, e = .write r v → r = control ∨ r = ordersEnd ∨ r = ordersDone) : Aimed c (e :: t) := by
+  have go : ∀ {r v}, r ≠ control → r ≠ ordersEnd → r ≠ ordersDone → Fixed t r v → Fixed (e :: t) r v := fun n1 n2 n3 f =>
+    f.stays fun x he => (h _ x he).elim n1 (·.elim n2 n3)
+  exact ⟨⟨go (by decide) (by decide) (by decide) a.streams.1, go (by decide) (by decide) (by decide) a.streams.2.1,
+    go (by decide) (by decide) (by decide) a.streams.2.2⟩, go (by decide) (by decide) (by decide) a.orders.1, go (by decide) (by decide) (by decide) a.orders.2⟩
 
 theorem Orders.stays (o : Orders c t) (h : ∀ k, k < 16 → Misses e (c.orders + 4 * k)) : Orders c (e :: t) := fun k hk => (misses_wrote (h k hk)).mpr (o k hk)
 
@@ -236,14 +250,34 @@ theorem Zeroed.stays {n : Nat} (o : Zeroed c t n) (h : NoStore e) : Zeroed c (e 
 /-- Where a walk leads in each phase. -/
 theorem Stage.walks (z : c.Sizes) (g : Stage c s t) (sl : Slots c s) {p : Place} (w : Walk c.chip t p) : Ours c s p := by
   have ph := g.phases
-  by_cases h1 : s.phase = filling ∨ s.phase = halting
-  · exact (walks_off (g.off h1) w).elim
-  have h2 := not_or.mp h1
-  obtain ⟨a, o⟩ := g.aimed h2.1 h2.2
+  by_cases h1 : s.phase = filling
+  · exact (walks_off g.patient (g.off (.inl h1)) (g.quiet (.inl h1)) w).elim
+  obtain ⟨a, o⟩ := g.aimed h1
   by_cases h3 : s.phase = starting ∨ s.phase = clearing
-  · rw [walks_queue z a o (g.queue h3).1 w]; exact rfl
+  · rw [walks_queue z g.patient a o (g.queue h3).1 (g.quiet (by omega)) w]; exact rfl
+  by_cases h4 : s.phase = resting
+  · exact (walks_off g.patient (g.off (by omega)) (g.quiet (by omega)) w).elim
+  by_cases h5 : halting ≤ s.phase
+  · have r : Fixed t control 0 ∨ Fixed t control c.queue := by
+      by_cases h6 : s.phase = halting
+      · exact .inl (g.off (by omega))
+      · exact .inr (g.again (by simp only [halting, resuming, emptying, resting] at *; omega))
+    rcases g.ending ⟨h5, by simp only [halting, emptying, resting] at *; omega⟩ with q | m
+    · rcases r with r | r
+      · exact (walks_off g.patient r q w).elim
+      · rw [walks_queue z g.patient a o r q w]; exact rfl
+    · rcases r with r | r
+      · exact Smmu.walks z g.patient a o r (.inl rfl) g.sure m (fun _ l => sl.fits l) sl.sole w
+      · exact Smmu.walks z g.patient a o r (.inr (.inl rfl)) g.sure m (fun _ l => sl.fits l) sl.sole w
   · obtain ⟨r, m, -⟩ := g.live (by unfold Live; simp only [filling, starting, clearing, halting] at *; omega)
-    exact Smmu.walks z a o r m (fun _ l => sl.fits l) sl.sole w
+    exact Smmu.walks z g.patient a o r (.inr (.inr rfl)) g.sure m (fun _ l => sl.fits l) sl.sole w
+
+/-- The registers keep a walk where it was. -/
+theorem sure_told (g : Sure c t) (h : Asked e) : Sure c (e :: t) := by
+  rintro lo hi size (⟨v, h0, b, h1, h2, h3⟩ | ⟨-, x⟩)
+  · have k : ∀ {r v}, Register (e :: t) r v → Register t r v := fun x => (register_other fun r v he => by rw [he] at h; exact h).mp x
+    exact g _ _ _ (streams_now (k h0) b (k h1) (k h2) (k h3))
+  · exact g _ _ _ x
 
 /-- **How one event leads to the next state.** -/
 theorem Base.step (z : c.Sizes) (b : Base c s t) (g : Stage c s' (e :: t)) (sl : Slots c s') (known : ∀ r v, e = .write r v → Known r)
@@ -267,12 +301,28 @@ theorem Stage.told (g : Stage c s t) (sl : Slots c s) (h : Asked e) : Stage c s 
   have w := h.noStore
   have f : ∀ {r v}, Fixed t r v → Fixed (e :: t) r v := fun f => f.stays fun x => h.noWrite _ x
   have o := fun {a v : Nat} => (still_wrote (t := t) w (x := a) (v := v))
+  have qu : s.phase = filling ∨ s.phase = starting ∨ s.phase = clearing ∨ s.phase = resting → Quiet (e :: t) := fun x => by
+    rcases x with x | x | x | x
+    · exact (g.quiet (.inl x)).stays (f (g.off (.inl x))) rfl
+    · exact (g.quiet (.inr (.inl x))).stays (f (g.queue (.inl x)).1) (queue_off c)
+    · exact (g.quiet (.inr (.inr (.inl x)))).stays (f (g.queue (.inr x)).1) (queue_off c)
+    · exact (g.quiet (.inr (.inr (.inr x)))).stays (f (g.off (.inr (.inr x)))) rfl
+  have pt := patient_stays g.patient (e := e) fun v => h.noWrite _ v
   have dr : ∀ {key x m}, Drawn c t key x m → Drawn c (e :: t) key x m := fun d => d.stays fun _ _ _ _ => w.misses _
   exact {
-    phases := g.phases, off := fun x => f (g.off x)
-    away := fun x => Hardware.away_next (h := hardware c.chip) (fun p b => walks_off (f (g.off (.inl x))) b) fun p a => absurd a (g.away x p)
+    phases := g.phases, patient := pt, settled := fun x => (g.settled x).stays fun v => h.noWrite _ v, off := fun x => f (g.off x)
+    away := fun x => Hardware.away_next (h := hardware c.chip) (fun p b => walks_off pt (f (g.off (.inl x))) (qu (.inl x)) b) fun p a => absurd a (g.away x p)
     fill := fun x => ⟨(g.fill x).1, (g.fill x).2.1.stays w, fun y => ((g.fill x).2.2 y).stays fun _ _ => w.misses _⟩
-    aimed := fun x y => ⟨(g.aimed x y).1.stays fun r v he => absurd he (h.noWrite r v), (g.aimed x y).2.stays fun _ _ => w.misses _⟩
+    aimed := fun x => ⟨(g.aimed x).1.stays fun r v he => absurd he (h.noWrite r v), (g.aimed x).2.stays fun _ _ => w.misses _⟩
+    sure := sure_told g.sure h
+    quiet := qu
+    again := fun x => f (g.again x)
+    ending := fun x => (g.ending x).imp (fun q => by
+      by_cases y : s.phase = halting
+      · exact q.stays (f (g.off (.inr (.inl y)))) rfl
+      · exact q.stays (f (g.again (by simp only [halting, resuming, emptying] at *; omega))) (queue_off c)) fun m => m.quiet (.of_eq rfl rfl) w sl
+    left := fun x => Hardware.at_next (h := hardware c.chip) (I := fun p => p = .orders c.orders) (fun p b => (walks_off pt (f (g.off (.inr (.inr x))))
+      (qu (.inr (.inr (.inr x)))) b).elim) (fun p a _ => g.left x p a) fun _ _ _ _ m => m.elim
     queue := fun x => ⟨f (g.queue x).1, (g.queue x).2.stays w⟩
     none := g.none, idle := fun x => (g.idle x).stays h.silent, ordered := fun x => (g.ordered x).stays h
     live := fun x => ⟨f (g.live x).1, (g.live x).2.1.quiet (.of_eq rfl rfl) w sl, fun key l y => o.mpr ((g.live x).2.2 key l y)⟩
@@ -280,6 +330,8 @@ theorem Stage.told (g : Stage c s t) (sl : Slots c s) (h : Asked e) : Stage c s 
     settle := fun x => ⟨(g.settle x).1, (g.settle x).2.1, dr (g.settle x).2.2.1, fun k hk => o.mpr ((g.settle x).2.2.2 k hk)⟩
     open_ := fun x => ⟨(g.open_ x).1, (g.open_ x).2.1, o.mpr (g.open_ x).2.2⟩
     cut := fun x => ⟨(g.cut x).1, (g.cut x).2.1, o.mpr (g.cut x).2.2⟩ }
+
+theorem Stage.steady (g : Stage c s t) (h : ¬ Changing s.phase) : Steady t := ⟨g.patient, g.settled h⟩
 
 theorem Base.told (z : c.Sizes) (b : Base c s t) (h : Asked e) : Base c s (e :: t) :=
   b.step z (b.stage.told b.slots h) b.slots (fun r v he => absurd he (h.noWrite r v)) (fun a ws l he => absurd he (h.noStore a ws l)) fun _ _ o _ => o
@@ -315,8 +367,9 @@ theorem Still.eq (h : Still s s') : s' = { s with now := s'.now, rest := s'.rest
   cases s; cases s'; simp_all
 
 theorem Stage.calm (g : Stage c s t) (now rest due : Nat) : Stage c { s with now, rest, due } t :=
-  ⟨g.phases, g.off, g.away, g.fill, g.aimed, g.queue, g.none, g.idle, g.ordered,
-    fun x => ⟨(g.live x).1, ⟨(g.live x).2.1.entry, (g.live x).2.1.first, (g.live x).2.1.tables, (g.live x).2.1.blank⟩, (g.live x).2.2⟩,
+  have m : Mapped c s t → Mapped c { s with now, rest, due } t := fun m => ⟨m.entry, m.first, m.tables, m.blank⟩
+  ⟨g.phases, g.patient, g.settled, g.off, g.away, g.fill, g.aimed, g.sure, g.quiet, g.queue, g.again, fun x => (g.ending x).imp id m, g.left, g.none, g.idle, g.ordered,
+    fun x => ⟨(g.live x).1, m (g.live x).2.1, (g.live x).2.2⟩,
     g.draw, g.settle, g.open_, g.cut⟩
 
 theorem Slots.calm (g : Slots c s) (now rest due : Nat) : Slots c { s with now, rest, due } := ⟨g.placed, g.clear⟩

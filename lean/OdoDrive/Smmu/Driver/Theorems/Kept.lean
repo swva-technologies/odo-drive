@@ -24,23 +24,25 @@ theorem begins_good (z : c.Sizes) (registers : Nat → Nat) :
     where_ := fun p f => by
       generalize ht : ([] : Trace) = t at f
       induction f with
-      | begins w => subst ht; exact (walks_off fixed_first w).elim
+      | begins w => subst ht; exact (walks_off id fixed_first quiet_first w).elim
       | moves _ m => exact m.elim
       | stays => cases ht
     stage := {
-      phases := Nat.zero_le _, off := fun _ => fixed_first
+      phases := Nat.zero_le _, patient := id, settled := fun _ => trivial, off := fun _ => fixed_first
       away := fun _ p f => by
         generalize ht : ([] : Trace) = t at f
         induction f with
-        | begins w => subst ht; exact (walks_off fixed_first w).elim
+        | begins w => subst ht; exact (walks_off id fixed_first quiet_first w).elim
         | moves _ m => exact m.elim
         | stays => cases ht
       fill := fun _ => ⟨Nat.zero_le _, fun i h => absurd h (Nat.not_lt_zero _), fun h => absurd h.symm (Nat.succ_ne_zero _)⟩
-      aimed := fun h => absurd rfl h
+      aimed := fun h => absurd rfl h, sure := quiet_first.sure, quiet := fun _ => quiet_first
+      again := by rintro (h | h) <;> cases h
+      ending := fun h => absurd h.1 (show ¬ 9 ≤ 0 by decide), left := nofun
       queue := by rintro (h | h) <;> cases h
       none := fun _ key h => none key h.2
-      idle := by rintro (h | h | h | h) <;> cases h
-      ordered := by rintro (h | h | h | h) <;> cases h
+      idle := by rintro (h | h | h | h | h) <;> cases h
+      ordered := by rintro (h | h | h | h | h) <;> cases h
       live := fun h => absurd h.1 (show ¬ 3 ≤ 0 by decide)
       draw := nofun, settle := nofun, open_ := nofun, cut := nofun }
     slots := ⟨fun key o => absurd o.2 (none key), fun i _ o => absurd o.2 (none i)⟩ }
@@ -149,7 +151,7 @@ theorem Inv.waits {said : List (Said Job)} (inv : Inv c s t time said loans) {t0
   have hk : Open c s key := Classical.byContradiction fun x => by rw [g.shut key x] at h1; cases h1
   obtain ⟨y, e, over, y3, y4, y5⟩ := g.open_ key hk
   rw [h1] at e; cases e
-  have nh : s.phase ≠ halting := by simpa using over.symm
+  have nh : ¬ halting ≤ s.phase := by simpa using over.symm
   split at y5
   · cases y5
   · next hn =>
@@ -160,7 +162,7 @@ theorem Inv.waits {said : List (Said Job)} (inv : Inv c s t time said loans) {t0
       have := y5.1
       cases this
       exact l.2
-    · exact absurd l nh
+    · exact absurd l.1 nh
 
 theorem Inv.at_page {said : List (Said Job)} (inv : Inv c s t time said loans) {stream from_ to : Nat} (r : Reaches c.chip t stream from_ to) :
     to = from_ ∧ ∃ key, Linked c s key ∧ (s.slots key).stream = stream ∧
@@ -256,11 +258,11 @@ theorem guard_keeps : guard.Promise where
     obtain ⟨k, t0, n, g1, g2⟩ := inv.lent l.1
     refine ⟨k, _, _, t0, n, g1, by rw [returned_all]; exact g2, fun a ha => ?_⟩
     have st := inv.good.base.stage
-    have nn : ¬ (h.state.phase = filling ∨ h.state.phase = starting ∨ h.state.phase = clearing ∨ h.state.phase = enabling) := fun x => st.none x key l.1
+    have nn : ¬ (h.state.phase = filling ∨ h.state.phase = starting ∨ h.state.phase = clearing ∨ h.state.phase = enabling ∨ h.state.phase = resting) := fun x => st.none x key l.1
     have ph := st.phases
     have live : Live h.state := by unfold Live; simp only [filling, starting, clearing, enabling, halting] at *; omega
     obtain ⟨l1, l2, l3⟩ := st.live live
-    have ai := st.aimed (fun e => nn (.inl e)) h1
+    have ai := st.aimed fun e => nn (.inl e)
     have px := inv.good.base.slots.placed key l.1
     exact reaches_all v.sizes ai.1 l1 l2 l px.toFits px.stream (word_held (l3 key l h3).word) ha
   cut_off c h i stream k moved t n v p ha hf from_ to r := by

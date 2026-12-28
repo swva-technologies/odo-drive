@@ -577,9 +577,21 @@ example (plan : Nat → Span → Span → Bool × List Action) (hp : Bridge.Prom
 
 /-- An SMMU that is told to translate, and not where its table of streams is. Then it may be at any address. -/
 example : ¬ (Smmu.hardware ⟨44, false⟩).Confined grant [.write Smmu.control 1] := fun h =>
-  absurd (h ⟨0, 64⟩ ⟨.streams 0 1, .begins (.streams (v := 1) (low := 0) (high := 0) (size := 0) (by simp [Trace.Register, Smmu.control]) (by decide)
-    (by simp [Trace.Register, Smmu.control, Smmu.streamsLow]) (by simp [Trace.Register, Smmu.control, Smmu.streamsHigh])
-    (by simp [Trace.Register, Smmu.control, Smmu.streamsSize])), .inl rfl⟩) (by decide)
+  absurd (h ⟨0, 64⟩ ⟨.streams 0 1, .begins (.streams (low := 0) (high := 0) (size := 0) (.inl ⟨1, by simp [Trace.Register, Smmu.control], by decide,
+    by simp [Trace.Register, Smmu.control, Smmu.streamsLow], by simp [Trace.Register, Smmu.control, Smmu.streamsHigh],
+    by simp [Trace.Register, Smmu.control, Smmu.streamsSize]⟩)), .inl rfl⟩) (by decide)
+
+/-- **An SMMU that says that it is off can still be at a walk that it began before,** and devices at what they reached through it. -/
+example : (Smmu.hardware ⟨44, false⟩).At [.read Smmu.controlDone 0, .write Smmu.control 0, .read Smmu.controlDone 1, .write Smmu.control 1] (.streams 0 1) := by
+  have not : ∀ (r v : Nat) (t : Trace), r ≠ Smmu.ordersDone → ¬ Smmu.Flushes (.read r v) t := fun r v t h ⟨_, e, _⟩ => by cases e; exact h rfl
+  have nor : ∀ (r v : Nat) (t : Trace), ¬ Smmu.Flushes (.write r v) t := fun _ _ _ ⟨_, e, _⟩ => by cases e
+  exact .begins (.streams (low := 0) (high := 0) (size := 0) (.inr ⟨not _ _ _ (by decide), .inr ⟨nor _ _ _, .inl ⟨1, by simp [Trace.Register, Smmu.control],
+    by decide, by simp [Trace.Register, Smmu.control, Smmu.streamsLow], by simp [Trace.Register, Smmu.control, Smmu.streamsHigh],
+    by simp [Trace.Register, Smmu.control, Smmu.streamsSize]⟩⟩⟩))
+
+/-- One that is told to stop before it said that it began can still begin, whatever it says in between. -/
+example : ¬ (Smmu.hardware ⟨44, false⟩).Confined grant [.read Smmu.controlDone 0, .write Smmu.control 0, .write Smmu.control 8] := fun h =>
+  absurd (h ⟨0, 64⟩ ⟨.orders 0, .begins (.strange (.inr (.inr (.inr (.inl ⟨rfl, fun x => x.1 rfl⟩))))), .inl rfl⟩) (by decide)
 
 /-- If devices may say that they have translated an address already, and the SMMU was not told to check that, they are free. -/
 example (t : Trace) (h : Smmu.Register t Smmu.control 9) (g : Grant) (s : Span) (hs : ¬ g.Covers s) :

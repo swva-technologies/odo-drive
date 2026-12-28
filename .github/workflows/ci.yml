@@ -32,7 +32,8 @@ jobs:
           - gates program
           - gates machines
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # The faults on the emulated machines take from 30 minutes to more than 45, as fast as the runner is.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

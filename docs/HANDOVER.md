@@ -6,7 +6,7 @@ NVMe disks. Two more crates keep a disk to its own memory: one on a Raspberry Pi
 
 ## What to pin
 
-The commit on `main` that merges version 0.1.18. Lean 4.37.1, Rust 1.94.1, no dependencies. It holds the drivers for SD
+The commit on `main` that merges version 0.1.19. Lean 4.37.1, Rust 1.94.1, no dependencies. It holds the drivers for SD
 cards, USB, Ethernet and NVMe.
 
 | | |
@@ -87,6 +87,18 @@ All in the module `OdoDrive.Sdhci.Driver.Theorems.Promises`, unless another is n
 
 All of these use only `propext`, `Classical.choice` and `Quot.sound`. The list with their exact statements is
 `lean/OdoDriveAudit/Kept.lean`, and the words they use are defined in `lean/OdoDrive/Promises/Spec.lean`.
+
+## New in 0.1.19
+
+**The driver of an SMMU is corrected. Do not use that of 0.1.18** (decision D91). When the SMMU did not carry out its orders in time, that one gave the memory of all devices back as soon as the SMMU said that it was
+off. By Arm's standard, requests that it took in before may still be on their way then. So a device could write to memory that somebody else had already. It could also tell the SMMU to stop before that had begun,
+which the standard forbids. The proofs did not show either, because the model in `Hardware/Smmu/` was wrong in the same way. It is stricter now, and the driver keeps the same promises against it.
+
+- **What changes for a caller:** after a failure the memory comes back later. No name in the interface changed.
+- **After a failure, wait for the memory.** All requests fail at once when the SMMU does not answer, but the memory comes back later, or never. Until then it belongs to nobody else.
+- **Shutting:** `odo_drive_smmu::shut` waits until the last change of firmware has taken effect, and then writes. It answers `false` meanwhile, as before.
+- **One promise is stricter,** in section 9 of `Promises/Spec.lean`: `Closing.Promise` says that a register is left alone while a change to it has not taken effect. The others did not change.
+- The other drivers did not change.
 
 ## New in 0.1.18
 
@@ -273,9 +285,9 @@ Beside that, 9,580 answers of the specification were compared with the linked co
 others lied, stalled, forgot, failed or answered in another order. Every command was followed as a controller does it, and compared with what was lent.
 
 **The SMMU.** On both machines the NVMe disk ran the whole test behind it, as above. The SMMU was at work with other tables before that, and was shut first. Then the disk was sent to a buffer that was not lent, to
-one that belonged to another device, and worked on with nothing at all: not a byte changed there, and it worked again after. Beside that, 10,380 answers of the specification were compared with the
-linked code, and 40 SMMUs met the whole driver, with devices behind them that tried addresses all the time. For each word of its tables such an SMMU used what was there, or anything that it had been since the last flush. It lied, stalled and was slow.
-QEMU's own SMMU had a fault with addresses from 512 GiB on, which was corrected for this test (decision D88).
+one that belonged to another device, and worked on with nothing at all: not a byte changed there, and it worked again after. Beside that, 9,180 answers of the specification were compared with the
+linked code, and 40 SMMUs met the whole driver, with devices behind them that tried addresses all the time. For each word of its tables such an SMMU used what was there, or anything that it had been since the last flush. It lied, stalled and was slow, and what it had taken in before it was off went on until the next flush.
+The model was compared with Arm's standard, which found two faults that no test had shown: see [`SOURCES.md`](SOURCES.md). QEMU's own SMMU had a fault with addresses from 512 GiB on, which was corrected for this test (decision D88).
 
 [`BOARD_TEST.md`](BOARD_TEST.md) holds the tests on a real board. [`ADDING_A_BOARD.md`](ADDING_A_BOARD.md) says how to
 serve another.

@@ -59,6 +59,8 @@ struct Counts {
     flushes: usize,
     /// How often a device got somewhere, and how often it did not.
     reached: usize,
+    /// How often it got somewhere when the SMMU had said that it is off.
+    late: usize,
     kept_out: usize,
     /// How often that was a page and a block of each size.
     sizes: [usize; 3],
@@ -90,6 +92,10 @@ struct Guard {
     registers: [u32; 40],
     control: u32,
     interrupts: u32,
+    /// How long it still takes until a change of what runs has taken effect.
+    late: u32,
+    /// It translated since it last forgot everything, so requests that it took in then can still be under way.
+    under_way: bool,
     /// How many times the register for requests while it is off still says that it is busy.
     busy: u32,
     done: u32,
@@ -136,6 +142,8 @@ impl Guard {
             registers: [0; 40],
             control: 0,
             interrupts: 0,
+            late: 0,
+            under_way: false,
             busy: 0,
             done: 0,
             stalled: false,
@@ -159,6 +167,12 @@ impl Guard {
         *guard.at(BYPASS) = guard.dice.one_of([0, 0x1000, 0x10_0000]) as u32;
         guard.interrupts = guard.dice.one_of([0, 5]) as u32;
         *guard.at(INTERRUPTS) = guard.interrupts;
+        // Its last changes may not have taken effect yet.
+        if guard.dice.rarely(2) {
+            guard.control = guard.dice.one_of([0, 0xd, 1]) as u32;
+            guard.interrupts = guard.dice.one_of([0, 5]) as u32;
+            guard.late = guard.dice.one_of([1, 20, 200]) as u32;
+        }
         guard
     }
 
@@ -220,7 +234,10 @@ impl Guard {
         if !self.translates() {
             let refuses = *self.at(BYPASS) >> 20 & 1 != 0;
             self.check(refuses, "the SMMU is off, and every device is free");
-            return None;
+            // What it took in before goes on, by the tables that it had then.
+            if !self.under_way || self.dice.rarely(2) {
+                return None;
+            }
         }
         let size = *self.at(STREAMS_SIZE);
         self.check(size >> 16 == 0, "the table of streams has two levels");
@@ -298,6 +315,7 @@ impl Guard {
         match found {
             Some((to, size)) => {
                 self.seen.reached += 1;
+                self.seen.late += usize::from(!self.translates());
                 self.seen.sizes[size] += 1;
                 self.check(to == from, "an address leads to another one");
                 let its = self.lent.iter().flatten().any(|lent| {
@@ -343,17 +361,15 @@ impl Guard {
         if self.manners.slow > 1 && !self.dice.rarely(self.manners.slow) {
             return;
         }
-        self.interrupts = *self.at(INTERRUPTS);
-        let told = *self.at(CONTROL);
-        if told == 0 {
-            // Whatever went wrong, it can always be stopped.
+        self.late = self.late.saturating_sub(1);
+        if self.late == 0 {
+            self.interrupts = *self.at(INTERRUPTS);
+            self.control = *self.at(CONTROL);
+        }
+        if self.control == 0 {
             self.stalled = false;
         }
-        if self.stalled {
-            return;
-        }
-        self.control = told;
-        if self.control & 8 != 0 {
+        if self.control & 8 != 0 && !self.stalled {
             self.obey();
         }
     }
@@ -396,6 +412,7 @@ impl Guard {
             );
             self.seen.flushes += 1;
             self.stale = self.memory;
+            self.under_way = self.translates();
         }
     }
 
@@ -482,7 +499,14 @@ impl Machine for Watched<'_> {
                 guard.check(free && value >> 31 == 1, "a change of a register is lost");
                 guard.busy = 3;
             }
-            INTERRUPTS => guard.check(value == 0, "the SMMU sends messages"),
+            INTERRUPTS => {
+                guard.check(value == 0, "the SMMU sends messages");
+                let settled = guard.interrupts == *guard.at(INTERRUPTS);
+                guard.check(
+                    settled,
+                    "messages were changed before the last change took effect",
+                );
+            }
             0x28 | 0x2c | 0x80..=0x88 => {
                 let off = !guard.translates();
                 guard.check(off, "a register was changed that is in use");
@@ -497,10 +521,20 @@ impl Machine for Watched<'_> {
             ORDERS_END => {}
             _ => guard.blame("a register was written that is nobody's"),
         }
+        if register == CONTROL {
+            // Otherwise any of the values can count in the end.
+            let settled = guard.control == *guard.at(CONTROL);
+            guard.check(settled, "a change came before the last one took effect");
+            guard.under_way |= guard.ours && value & 1 != 0;
+        }
         *guard.at(register) = value;
-        let busy = register == ORDERS_END || register == CONTROL && value != 0;
-        if busy && guard.strikes(guard.manners.stalls) {
-            guard.stalled = true;
+        if matches!(register, ORDERS_END | CONTROL) && guard.strikes(guard.manners.stalls) {
+            // A change of what runs takes effect in the end. Orders may wait until it is stopped.
+            if register == CONTROL {
+                guard.late = guard.dice.one_of([20, 200, 2000]) as u32;
+            } else {
+                guard.stalled = true;
+            }
             guard.seen.stalls += 1;
         }
         Ok(())
@@ -803,7 +837,7 @@ struct Seen {
 
 /// Shuts the SMMU, whatever firmware left.
 fn close(guard: &RefCell<Guard>) -> Result<(), &'static str> {
-    for _ in 0..100 {
+    for _ in 0..3000 {
         if shut(&mut Watched(guard)).map_err(|_| "a fault while shutting")? {
             let guard = &mut *guard.borrow_mut();
             let off = !guard.translates() && guard.control == 0 && guard.interrupts == 0;
@@ -880,14 +914,14 @@ fn life(seed: u64, memory: &mut Memory, seen: &mut Seen) -> Result<(), &'static 
             return Err("the driver did not start again");
         }
     }
-    // A caller that has enough shuts it.
-    guard.borrow_mut().lent = [None; DEVICES];
+    // A caller that has enough shuts it. What was lent stays lent: requests can still be under way.
     close(&guard)?;
     let counts = guard.borrow().seen;
     seen.counts.lies += counts.lies;
     seen.counts.stalls += counts.stalls;
     seen.counts.flushes += counts.flushes;
     seen.counts.reached += counts.reached;
+    seen.counts.late += counts.late;
     seen.counts.kept_out += counts.kept_out;
     for (sum, more) in seen.counts.sizes.iter_mut().zip(counts.sizes) {
         *sum += more;
@@ -973,6 +1007,7 @@ pub(crate) fn check() -> Result<(), Failure> {
         (seen.counts.stalls, 1),
         (seen.counts.flushes, 10),
         (seen.counts.reached, 1000),
+        (seen.counts.late, 2),
         (seen.counts.kept_out, 1000),
         (seen.counts.sizes[0], 50),
         (seen.counts.sizes[1], 50),

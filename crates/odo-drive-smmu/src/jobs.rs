@@ -38,7 +38,7 @@ pub enum Submitted {
     Refused,
 }
 
-/// The SMMU did not answer in time, and was told to stop. No device has its memory any more.
+/// The SMMU did not answer in time, and was told to stop. No device can count on its memory any more, and none comes back yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Failed;
 
@@ -47,7 +47,7 @@ pub struct Failed;
 pub enum Event {
     /// It is over. Each request ends once: one that lends memory when its device was cut off, or with everything else in a failure.
     Finished(Ticket, Result<(), Failed>),
-    /// The device reaches nothing of its memory any more. After a failure this can come later than the end, or never if the SMMU does
-    /// not even stop (duty C9 of `docs/CALLER.md`).
+    /// The device reaches nothing of its memory any more. After a failure this comes later than the end: when the SMMU has
+    /// stopped, and has shown that nothing is on its way any more. If it never does, it never comes (duty C9 of `docs/CALLER.md`).
     Returned(Ticket),
 }

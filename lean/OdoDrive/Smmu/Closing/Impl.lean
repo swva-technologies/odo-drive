@@ -22,8 +22,10 @@ def close (m : M) : M :=
   let bypass := m.get 0 (by decide)
   if bypass / 1048576 % 4096 ≠ 1 then
     if bypass / 2147483648 % 2 = 1 then answer m 1 0 0 else answer m 2 0x44 0x80100000
-  else if m.get 1 (by decide) ≠ 0 then answer m 2 0x20 0
-  else if m.get 3 (by decide) ≠ 0 then answer m 2 0x50 0
+  else if m.get 1 (by decide) ≠ 0 then
+    if m.get 2 (by decide) = m.get 1 (by decide) then answer m 2 0x20 0 else answer m 1 0 0
+  else if m.get 3 (by decide) ≠ 0 then
+    if m.get 4 (by decide) = m.get 3 (by decide) then answer m 2 0x50 0 else answer m 1 0 0
   else if m.get 2 (by decide) ≠ 0 || m.get 4 (by decide) ≠ 0 then answer m 1 0 0
   else answer m 0 0 0
 

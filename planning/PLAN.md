@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Plan
 
-The order of work for version 0.1.18 and after. Steps run in order, and each starts when the one before is
+The order of work for version 0.1.19 and after. Steps run in order, and each starts when the one before is
 merged. The numbers are the order.
 
-**Status: step 18 is merged, and step 19 is under review. The maintainer paused steps 12 to 16 on 28 December 2026: other kinds of
+**Status: step 19 is merged, and its correction (decision D91) is under review. The maintainer paused steps 12 to 16 on 28 December 2026: other kinds of
 controllers come before more hardware of the Raspberry Pi. All four drivers are proved, and each runs on at least two emulated
 machines, one of them the emulated Raspberry Pi 5. That for SD cards also runs on an emulated Raspberry Pi 4. None has run on a real board.**
 
@@ -28,8 +28,8 @@ machines, one of them the emulated Raspberry Pi 5. That for SD cards also runs o
 | 16 | The wired network of the Pi 2 and Pi 3, which is a USB device | paused |
 | 17 | NVMe disks | merged |
 | 18 | A disk behind the Raspberry Pi 5's bridge reaches its own memory and nothing else | merged |
-| 19 | The same with an SMMU, on boards that have one | in review |
-| 20 | Disks and sticks on USB, whose controller is not the disk's own | after 19 |
+| 19 | The same with an SMMU, on boards that have one | merged. Its correction is in review |
+| 20 | Disks and sticks on USB, whose controller is not the disk's own | after that |
 
 ## The three layers
 
@@ -460,10 +460,10 @@ takes more than half as many again as the Rust version.
 
 | Size | |
 |---|---|
-| Machine code of the cores | 6,937 bytes with their constants |
-| The cores in Lean | 570 lines |
-| What they have to do, in Lean: the specifications and the hardware | 931 lines |
-| Proofs: that the specifications keep the promises, and that the cores are the specifications | 3,115 and 1,920 lines |
+| Machine code of the cores | 7,329 bytes with their constants |
+| The cores in Lean | 597 lines |
+| What they have to do, in Lean: the specifications and the hardware | 983 lines |
+| Proofs: that the specifications keep the promises, and that the cores are the specifications | 3,515 and 1,962 lines |
 | The driver in Rust | 554 lines |
 
 **What this says.**
@@ -471,6 +471,7 @@ takes more than half as many again as the Rust version.
 - **The general theorem carried over.** An SMMU follows addresses like any controller, and what its devices reach is one more thing that it touches. So the tables and the devices are confined by the same statement as a disk.
 - **What an SMMU keeps is the hard part.** Most of the proof is about words that it may have read before and still use. This is why an entry becomes valid in two steps.
 - **The second machine found a fault again,** this time QEMU's (decision D88).
+- **Only the standard showed two faults in the model** (decision D91). The proofs held, because the model was wrong with the driver.
 
 ## Machines for the tests
 

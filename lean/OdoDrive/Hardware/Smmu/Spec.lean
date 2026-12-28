@@ -6,7 +6,7 @@ import OdoDrive.Hardware.Bus.Spec
 
 An SMMU stands between devices and the main memory. A device names an address, the SMMU looks up where that leads, and the device
 gets there or nowhere. So this file says two things at once: which memory the SMMU reads for itself, and which memory every device
-behind it reaches. From Arm's standard as far as Linux's `drivers/iommu/arm/arm-smmu-v3` and QEMU's `hw/arm/smmuv3.c` show it.
+behind it reaches. From Arm's standard, IHI 0070 H.a, and compared with Linux's `drivers/iommu/arm/arm-smmu-v3` and QEMU's `hw/arm/smmuv3.c`.
 `docs/SOURCES.md` says which part comes from where.
 
 **A walk.** Each device has a number, its stream. The SMMU finds the entry of the stream in a table, from there the first table of
@@ -18,9 +18,13 @@ different times. Only a flush ends that: orders to forget everything, and its si
 that a word had since the last flush, in any mix (`Held`), and a device that got somewhere may go there until the next one
 (`Hardware.At`).
 
+**Off is not over.** An SMMU that says that it is off takes in no request more. But one that it took in before may still be on its way to
+memory, or in the middle of a walk (sections 3.21 and 6.3.9.6 of the standard). Only a flush ends that too, and the SMMU carries out a flush also while it
+translates nothing. So its word that it is off gives no memory back.
+
 **Which SMMU this is.** One that is handed over shut: it translates nothing, its register for that case refuses every device, and it sends no
 messages for interrupts. The driver looks whether that is so before it starts, and the caller sees to it (duty C17). None of these
-registers is `Known`, so no driver may write them.
+registers is `Known`, so no driver may write them. Nothing that it took in before that is still on its way.
 
 **What the driver has no use for is not described,** and may lead anywhere here. That is stage 1, a table of streams in two levels, other sizes of
 a page, addresses of more than 48 bits, the queues for events and page requests, and all orders but three.
@@ -83,6 +87,20 @@ def Known (r : Nat) : Prop :=
 /-- What a register may hold. The SMMU is handed over shut. -/
 abbrev Register (t : Trace) := t.Register (fun _ => false) (· == control)
 
+/-- The last change of what runs has taken effect: the SMMU said so. -/
+def Settled : Trace → Prop
+  | [] => True
+  | .write r _ :: t => r ≠ control ∧ Settled t
+  | .read r v :: t => Settled t ∨ r = controlDone ∧ Register t control (bits v 0 5)
+  | _ :: t => Settled t
+
+/-- What runs was changed again before the last change had taken effect. Then any of the values can be the one that counts in the end, whatever the
+SMMU said in between. -/
+def Hasty : Trace → Prop
+  | [] => False
+  | .write r _ :: t => r = control ∧ ¬ Settled t ∨ Hasty t
+  | _ :: t => Hasty t
+
 /-! ## Orders and flushes -/
 
 /-- The four words of order `k` in the queue at this address may be these. -/
@@ -125,6 +143,12 @@ def Held : Trace → (address value : Nat) → Prop
   | [], _, _ => True
   | e :: t, x, v => Trace.Word (e :: t) x v ∨ ¬ Flushes e t ∧ Held t x v
 
+/-- **Where a walk may begin:** the SMMU translates with this table of streams, or did at any time since the last flush. -/
+def Streams : Trace → (low high size : Nat) → Prop
+  | [], _, _, _ => False
+  | e :: t, low, high, size => (∃ v, Register (e :: t) control v ∧ bit v 0 ∧ Register (e :: t) streamsLow low ∧ Register (e :: t) streamsHigh high ∧
+      Register (e :: t) streamsSize size) ∨ ¬ Flushes e t ∧ Streams t low high size
+
 /-! ## Walks -/
 
 /-- Where an SMMU, or a device behind it, can be. -/
@@ -145,17 +169,17 @@ inductive Place where
 def span (level : Nat) : Nat := 2 ^ (39 - 9 * level)
 
 /-- The entry of a stream is as described here: only stage 2, no word of the device is taken for a translation (bits 28 and 29 of word 2), pages
-of 4 KiB, the first table is one of level 1, for 32 to 43 bits, and the SMMU writes nothing to the tables. Word 4 has the name for the
-addresses, word 5 the kind of the tables, and words 6 and 7 where the first one is. -/
-def Plain (w : Nat → Nat) : Prop :=
+of 4 KiB, the first table is one of level 1, for 32 to 43 bits but not more than the SMMU has, and the SMMU writes nothing to the tables. Word 4 has
+the name for the addresses, word 5 the kind of the tables, and words 6 and 7 where the first one is. -/
+def Plain (chip : Chip) (w : Nat → Nat) : Prop :=
   bits (w 0) 1 3 = 6 ∧ w 0 < 16 ∧ (∀ k, k < 16 → k ∈ [1, 2, 3, 8, 9, 10, 11, 12, 13, 14, 15] → w k = 0) ∧ w 4 < 2 ^ 16 ∧
-    w 5 / 2 ^ 19 = 1 ∧ bits (w 5) 14 2 = 0 ∧ bits (w 5) 6 2 = 1 ∧ (21 ≤ bits (w 5) 0 6 ∧ bits (w 5) 0 6 ≤ 32) ∧ w 7 < 2 ^ 16
+    w 5 / 2 ^ 19 = 1 ∧ bits (w 5) 14 2 = 0 ∧ bits (w 5) 6 2 = 1 ∧ (21 ≤ bits (w 5) 0 6 ∧ bits (w 5) 0 6 ≤ 32 ∧ 64 ≤ bits (w 5) 0 6 + chip.reach) ∧ w 7 < 2 ^ 16
 
 /-- What an SMMU with one of these settings does is not described. -/
 def Strange (chip : Chip) (t : Trace) : Prop :=
   (∃ v, Register t control v ∧ v ≠ 0 ∧ (32 ≤ v ∨ bits v 1 2 ≠ 0 ∨ bit v 0 ∧ chip.ats ∧ ¬ bit v 4)) ∨
     (∃ v low, Register t control v ∧ bit v 3 ∧ Register t ordersLow low ∧ bits low 0 5 ≠ 2) ∨
-    ∃ v size, Register t control v ∧ bit v 0 ∧ Register t streamsSize size ∧ 64 ≤ size
+    (∃ v size, Register t control v ∧ bit v 0 ∧ Register t streamsSize size ∧ 64 ≤ size) ∨ Hasty t
 
 /-- **Where the SMMU and its devices can get,** by what it may take registers and words of memory for. -/
 inductive Walk (chip : Chip) (t : Trace) : Place → Prop where
@@ -166,17 +190,17 @@ inductive Walk (chip : Chip) (t : Trace) : Place → Prop where
   /-- An order that is not described here. An order is read when the driver has said that it is there, and not kept. -/
   | order {base k : Nat} {w : Nat → Nat} {p : Place} : Walk chip t (.orders base) → k < 4 → Order t base k w → ¬ Harmless w → Walk chip t p
   /-- It has the table of streams, which begins at a multiple of its size. -/
-  | streams {v low high size : Nat} : Register t control v → bit v 0 → Register t streamsLow low → Register t streamsHigh high →
-      Register t streamsSize size → Walk chip t (.streams (wide low high / (64 * 2 ^ size) * (64 * 2 ^ size)) (2 ^ size))
+  | streams {low high size : Nat} : Streams t low high size →
+      Walk chip t (.streams (wide low high / (64 * 2 ^ size) * (64 * 2 ^ size)) (2 ^ size))
   /-- From there it goes to every entry that may be valid. A stream that the table is not for is refused. -/
   | entry {base count stream v name : Nat} : Walk chip t (.streams base count) → stream < count → Held t (base + 64 * stream) v → bit v 0 →
       Held t (base + 64 * stream + 16) name → Walk chip t (.entry stream (base + 64 * stream) name)
   /-- An entry that is not described here, unless it says that the stream is refused. -/
   | odd {stream address name : Nat} {w : Nat → Nat} {p : Place} : Walk chip t (.entry stream address name) →
-      (∀ k, k < 16 → Held t (address + 4 * k) (w k)) → bit (w 0) 0 → 4 ≤ bits (w 0) 1 3 → ¬ Plain w → Walk chip t p
+      (∀ k, k < 16 → Held t (address + 4 * k) (w k)) → bit (w 0) 0 → 4 ≤ bits (w 0) 1 3 → ¬ Plain chip w → Walk chip t p
   /-- From an entry to the first table, which begins at a multiple of its size. -/
   | root {stream address name : Nat} {w : Nat → Nat} : Walk chip t (.entry stream address name) →
-      (∀ k, k < 16 → Held t (address + 4 * k) (w k)) → bit (w 0) 0 → Plain w →
+      (∀ k, k < 16 → Held t (address + 4 * k) (w k)) → bit (w 0) 0 → Plain chip w →
       Walk chip t (.table stream 1 0 (wide (w 6) (w 7) / (8 * 2 ^ (34 - bits (w 5) 0 6)) * (8 * 2 ^ (34 - bits (w 5) 0 6))) (2 ^ (34 - bits (w 5) 0 6)))
   /-- A descriptor with bits that are not described here. One of them stands for sixteen descriptors that go together. -/
   | wild {stream level first base count i low high : Nat} {p : Place} : Walk chip t (.table stream level first base count) → i < count →
@@ -201,7 +225,8 @@ def Named : Place → Span
   | .table _ _ _ base count => ⟨base, 8 * count⟩
   | .page _ _ base size => ⟨base, size⟩
 
-/-- The SMMU shows that it is off: it was told so, and that has taken effect. No device gets anything then. -/
+/-- The SMMU shows that it is off: it was told so, and that has taken effect. It reads no order more and takes in no request. What it took in before
+goes on. -/
 def Off (e : Event) (t : Trace) : Prop := ∃ v, e = .read controlDone v ∧ bits v 0 5 = 0 ∧ Register t control 0 ∧ ∀ c, Register t control c → c = 0
 
 /-- Where the SMMU and its devices can come to, without what shows that they are done with a buffer. -/
@@ -219,9 +244,9 @@ def paths (chip : Chip) : Hardware where
     | .streams base count => word = 0 ∧ ∃ i, i < count ∧ s = ⟨base + 64 * i, 64⟩
     | _ => False
   Done _ _ _ := False
-  Leaves e t p := Off e t ∨ Flushes e t ∧ match p with
-    | .entry _ _ _ | .table _ _ _ _ _ | .page _ _ _ _ => True
-    | _ => False
+  Leaves e t p := match p with
+    | .orders _ => Off e t
+    | _ => Flushes e t
   Uses _ p s := match p with
     -- It finds out by one word whether an entry is valid, and reads that word whole.
     | .streams _ _ => False
@@ -232,8 +257,8 @@ def paths (chip : Chip) : Hardware where
 /-- What an SMMU follows, and its devices. -/
 def hardware (chip : Chip) : Hardware :=
   { paths chip with
-    -- It forgot everything or is off, and it is nowhere now from where the range is touched, nor is a device.
-    Done := fun e t s => (Off e t ∨ Flushes e t) ∧ ∀ p, (paths chip).At (e :: t) p → (Named p).Apart s }
+    -- It forgot everything, and it is nowhere now from where the range is touched, nor is a device.
+    Done := fun e t s => Flushes e t ∧ ∀ p, (paths chip).At (e :: t) p → (Named p).Apart s }
 
 /-- **The device with this stream may reach this address of the memory now,** when it asks for the address `from_`. -/
 def Reaches (chip : Chip) (t : Trace) (stream from_ to : Nat) : Prop :=

@@ -19,24 +19,32 @@ theorem nodup_keys (c : Config) (s : State) (since : Nat) : (c.keys s since).Nod
 theorem Owned.opens_ {key : Nat} (o : Owned c s key) : Open c s key := ⟨Nat.lt_succ_of_lt o.1, o.2⟩
 
 /-- **The same requests are open,** and nothing is being cut off. -/
-theorem Good.moves (g : Good c s t time loans) (b : Base c s' t') (m : t <:+ t') (hn : s'.now = s.now) (hb : s'.bell = 0 ∨ s'.bell = 4)
+theorem Good.moves_ (g : Good c s t time loans) (b : Base c s' t') (m : t <:+ t') (hn : s'.now = s.now) (hb : s'.bell = 0 ∨ s'.bell = 4)
     (hs : ∀ k, Like (s.slots k) (s'.slots k) ∧ (s'.slots k).mark = (s.slots k).mark) (h1 : s'.since = s.since) (h2 : s'.serial = s.serial)
-    (hp : s.phase ≠ halting ∧ s.phase ≠ cutting) (hp' : s'.phase ≠ halting ∧ s'.phase ≠ cutting) : Good c s' t' time loans := by
+    (hp : s.phase ≠ cutting) (hp' : s'.phase ≠ cutting) (over : halting ≤ s.phase ↔ halting ≤ s'.phase)
+    (ends : halting ≤ s.phase ∧ s.phase ≤ emptying → halting ≤ s'.phase ∧ s'.phase ≤ emptying) : Good c s' t' time loans := by
   have tk : ∀ k, s'.Taken k ↔ s.Taken k := fun k => by unfold State.Taken; rw [h1, (hs k).2]
   have op : ∀ k, Open c s' k ↔ Open c s k := fun k => by unfold Open; rw [tk]
-  refine ⟨hn.trans g.now, b, hb, by rw [h1, h2]; exact g.young, fun k => by rw [(hs k).2, h2]; exact g.marks k, fun x => ?_, fun x => absurd x hp'.2,
+  refine ⟨hn.trans g.now, b, hb, by rw [h1, h2]; exact g.young, fun k => by rw [(hs k).2, h2]; exact g.marks k, fun x => ?_, fun x => absurd x hp',
     fun k o => ?_, fun k o => g.shut k fun x => o ((op k).mpr x)⟩
   · rcases g.last ((tk _).mp x) with h | h
-    · exact absurd h.1 hp.2
-    · exact absurd h hp.1
+    · exact absurd h.1 hp
+    · exact .inr (ends h)
   · obtain ⟨y, y1, y2, y3⟩ := g.open_ k ((op k).mp o)
-    refine ⟨y, y1, by rw [y2]; exact decide_eq_decide.mpr ⟨fun h => absurd h hp.1, fun h => absurd h hp'.1⟩, by rw [(hs k).2]; exact y3.ticket, y3.before.trans m, ?_⟩
+    refine ⟨y, y1, by rw [y2]; exact decide_eq_decide.mpr over, by rw [(hs k).2]; exact y3.ticket, y3.before.trans m, ?_⟩
     have r := y3.request
     obtain ⟨m', l', q⟩ := (hs k).1
     rw [q]
     split at r
     · next h => rw [ite_eq_left h]; exact r
-    · next h => rw [ite_eq_right h]; exact ⟨r.1, fun x => absurd x hp'.2⟩
+    · next h => rw [ite_eq_right h]; exact ⟨r.1, fun x => absurd x hp'⟩
+
+/-- The same while the SMMU does not have to stop. -/
+theorem Good.moves (g : Good c s t time loans) (b : Base c s' t') (m : t <:+ t') (hn : s'.now = s.now) (hb : s'.bell = 0 ∨ s'.bell = 4)
+    (hs : ∀ k, Like (s.slots k) (s'.slots k) ∧ (s'.slots k).mark = (s.slots k).mark) (h1 : s'.since = s.since) (h2 : s'.serial = s.serial)
+    (hp : s.phase < halting ∧ s.phase ≠ cutting) (hp' : s'.phase < halting ∧ s'.phase ≠ cutting) : Good c s' t' time loans :=
+  g.moves_ b m hn hb hs h1 h2 hp.2 hp'.2 ⟨fun x => absurd x (Nat.not_le.mpr hp.1), fun x => absurd x (Nat.not_le.mpr hp'.1)⟩
+    fun x => absurd x.1 (Nat.not_le.mpr hp.1)
 
 theorem like_same (s : State) (k : Nat) : Like (s.slots k) (s.slots k) ∧ (s.slots k).mark = (s.slots k).mark := ⟨.rfl_ _, rfl⟩
 
@@ -72,7 +80,7 @@ theorem Good.fills (z : c.Sizes) (g : Good c s t time loans) (hp : s.phase = fil
   have ba := z.base
   have al := z.aligned
   have op := orders_page z
-  have no : s.phase ≠ halting ∧ s.phase ≠ cutting := by rw [hp]; decide
+  have no : s.phase < halting ∧ s.phase ≠ cutting := by rw [hp]; decide
   constructor
   · intro hs
     refine goes_acts (g.moves (g.base.fills z hp (a := c.entry s.step) ⟨?_, rfl, by decide, ?_, ?_⟩ now rest due
@@ -87,33 +95,33 @@ theorem Good.fills (z : c.Sizes) (g : Good c s t time loans) (hp : s.phase = fil
 
 theorem Good.begins (z : c.Sizes) (g : Good c s t time loans) (hp : s.phase = filling) (hs : ¬ s.step < 2 ^ c.depth) (hs' : s.step ≠ 2 ^ c.depth) :
     Goes c s t time loans (begin_ c s) := by
-  have no : s.phase ≠ halting ∧ s.phase ≠ cutting := by rw [hp]; decide
+  have no : s.phase < halting ∧ s.phase ≠ cutting := by rw [hp]; decide
   exact goes_acts (g.moves (g.base.begins z hp hs hs' s.now (later s.now 10) (later s.now c.limit)) (List.suffix_append _ _) rfl (.inl rfl) (like_same s) rfl rfl no
-    (show starting ≠ halting ∧ starting ≠ cutting by decide)) rfl
+    (show starting < halting ∧ starting ≠ cutting by decide)) rfl
 
 theorem other_bell (hb : s.bell = 0 ∨ s.bell = 4) : 4 - s.bell = 0 ∨ 4 - s.bell = 4 := by omega
 
 /-- The first flush. -/
-theorem Good.clears (z : c.Sizes) (g : Good c s t time loans) (hp : s.phase = starting) : Goes c s t time loans (flushed c s clearing [] []) := by
-  have no : s.phase ≠ halting ∧ s.phase ≠ cutting := by rw [hp]; decide
-  exact goes_acts (g.moves (g.base.rings z g.bell (g.base.stage.idle (.inl hp)) s.now (later s.now 10) (later s.now c.limit) (.inl ⟨hp, rfl⟩) nofun nofun nofun)
-    (List.suffix_cons _ _) rfl (other_bell g.bell) (like_same s) rfl rfl no (show clearing ≠ halting ∧ clearing ≠ cutting by decide)) rfl
+theorem Good.clears (z : c.Sizes) (g : Good c s t time loans) (se : Settled t) (hp : s.phase = starting) : Goes c s t time loans (flushed c s clearing [] []) := by
+  have no : s.phase < halting ∧ s.phase ≠ cutting := by rw [hp]; decide
+  exact goes_acts (g.moves (g.base.rings z g.bell (g.base.stage.idle (.inl hp)) se s.now (later s.now 10) (later s.now c.limit) (.inl ⟨hp, rfl⟩) nofun nofun nofun)
+    (List.suffix_cons _ _) rfl (other_bell g.bell) (like_same s) rfl rfl no (show clearing < halting ∧ clearing ≠ cutting by decide)) rfl
 
 theorem Good.enables (z : c.Sizes) (g : Good c s t time loans) (hp : s.phase = clearing) (rest due : Nat) :
     Goes c s (.read ordersDone s.bell :: t) time loans ({ s with phase := enabling, rest, due }, [.write control (c.queue + 1)], []) := by
-  have no : s.phase ≠ halting ∧ s.phase ≠ cutting := by rw [hp]; decide
+  have no : s.phase < halting ∧ s.phase ≠ cutting := by rw [hp]; decide
   exact goes_acts (g.moves (g.base.enables z hp s.now rest due) ((List.suffix_cons _ _).trans (List.suffix_cons _ _)) rfl g.bell (like_same s) rfl rfl no
-    (show enabling ≠ halting ∧ enabling ≠ cutting by decide)) rfl
+    (show enabling < halting ∧ enabling ≠ cutting by decide)) rfl
 
 /-- Requests can be made. -/
-theorem Good.runs (g : Good c s t time loans) (hp : s.phase = enabling) (rest due : Nat) :
+theorem Good.runs (g : Good c s t time loans) (se : Settled t) (hp : s.phase = enabling) (rest due : Nat) :
     Goes c s t time loans ({ s with phase := running, rest, due }, [], []) := by
-  have no : s.phase ≠ halting ∧ s.phase ≠ cutting := by rw [hp]; decide
+  have no : s.phase < halting ∧ s.phase ≠ cutting := by rw [hp]; decide
   have st := g.base.stage
   obtain ⟨l1, l2, l3⟩ := st.live (by unfold Live; rw [hp]; decide)
   have same : Same c s { s with phase := running, rest, due } := .of_eq rfl rfl
-  exact goes_acts (g.moves (g.base.turns same.both (stage_running (st.aimed (by rw [hp]; decide) (by rw [hp]; decide)) (st.idle (.inr (.inl hp))) l1 (l2.same same) l3 rfl)
-    ⟨g.base.slots.placed, g.base.slots.clear⟩) (List.suffix_refl _) rfl g.bell (like_same s) rfl rfl no (show running ≠ halting ∧ running ≠ cutting by decide)) rfl
+  exact goes_acts (g.moves (g.base.turns same.both (stage_running (st.aimed (by rw [hp]; decide)) ⟨st.patient, se⟩ st.sure (st.idle (.inr (.inl hp))) l1 (l2.same same) l3 rfl)
+    ⟨g.base.slots.placed, g.base.slots.clear⟩) (List.suffix_refl _) rfl g.bell (like_same s) rfl rfl no (show running < halting ∧ running ≠ cutting by decide)) rfl
 
 /-! ## Memory for a device -/
 
@@ -183,7 +191,7 @@ theorem Good.lends (z : c.Sizes) (g : Good c s t time loans) (stream : Nat) (rin
     · omega
   have within : ∀ b : Span, c.data.start ≤ b.start → b.length ≤ c.data.length → b.start - c.data.start ≤ c.data.length - b.length →
       ∃ b' ∈ c.memory.grant.buffers, b.Within b' := fun b h1 h2 h3 => ⟨c.data, by rw [zd.1]; exact .head _, .inr ⟨h1, by omega⟩⟩
-  have bk : (decide (s.phase = halting)) = false := by rw [hp]; decide
+  have bk : (decide (halting ≤ s.phase)) = false := by rw [hp]; decide
   let x : Slot := ⟨s.serial + 1, stream, 0, rings.start, rings.length, data.start, data.length⟩
   let s1 : State := { s.put key x with phase := drawing, step := 0, rest := s.now, due := never, key, serial := s.serial + 1 }
   have sf : s1.slots key = x := by simp [s1, State.put]
@@ -247,7 +255,7 @@ theorem Good.lends (z : c.Sizes) (g : Good c s t time loans) (stream : Nat) (rin
       · exact (apart_symm c3)
       · exact (apart_symm c4)
       · exact (apart_symm c5)
-  · have b1 : Base c s1 t := g.base.turns same.both (stage_drawing ao i l1 (l2.same same) (same.entries (fun k l h => by
+  · have b1 : Base c s1 t := g.base.turns same.both (stage_drawing ao (st.steady (by rw [hp]; decide)) st.sure i l1 (l2.same same) (same.entries (fun k l h => by
         have e : k ≠ key := fun e => no' (e ▸ l.1)
         rwa [ot e] at h) l3) rfl ⟨⟨hk, tkk⟩, by show (s1.slots key).link = 0; rw [sf], Nat.zero_le _, fun _ h => absurd h (Nat.not_lt_zero _)⟩) sl
     have ne : key ≠ c.devices := by omega
@@ -284,27 +292,27 @@ theorem Good.lends (z : c.Sizes) (g : Good c s t time loans) (stream : Nat) (rin
 /-- Its tables are drawn. -/
 theorem Good.draws (z : c.Sizes) (g : Good c s t time loans) (hp : s.phase = drawing) (hs : s.step < c.pieces) (rest due : Nat) :
     Goes c s t time loans ({ s with step := s.step + 1, rest, due }, [c.piece s.key (s.slots s.key) s.step], []) := by
-  have no : s.phase ≠ halting ∧ s.phase ≠ cutting := by rw [hp]; decide
+  have no : s.phase < halting ∧ s.phase ≠ cutting := by rw [hp]; decide
   exact goes_acts (g.moves (g.base.draws z hp hs s.now rest due) (List.suffix_append _ _) rfl g.bell (like_same s) rfl rfl no no) rfl
 
 /-- Then its entry. -/
 theorem Good.settles (z : c.Sizes) (g : Good c s t time loans) (hp : s.phase = drawing) (hs : ¬ s.step < c.pieces) :
     Goes c s t time loans (flushed c s settling [.store (c.entry (s.slots s.key).stream) (c.words s.key void) 0] []) := by
-  have no : s.phase ≠ halting ∧ s.phase ≠ cutting := by rw [hp]; decide
+  have no : s.phase < halting ∧ s.phase ≠ cutting := by rw [hp]; decide
   exact goes_acts (g.moves (g.base.settles z g.bell hp hs s.now (later s.now 10) (later s.now c.limit)) ((List.suffix_cons _ _).trans (List.suffix_cons _ _)) rfl
-    (other_bell g.bell) (like_same s) rfl rfl no (show settling ≠ halting ∧ settling ≠ cutting by decide)) rfl
+    (other_bell g.bell) (like_same s) rfl rfl no (show settling < halting ∧ settling ≠ cutting by decide)) rfl
 
 theorem Good.opens (z : c.Sizes) (g : Good c s t time loans) (hp : s.phase = settling) :
     Goes c s (.read ordersDone s.bell :: t) time loans (flushed c (s.relink s.key 1) opening [.store (c.entry (s.slots s.key).stream) [valid] 0] []) := by
-  have no : s.phase ≠ halting ∧ s.phase ≠ cutting := by rw [hp]; decide
+  have no : s.phase < halting ∧ s.phase ≠ cutting := by rw [hp]; decide
   exact goes_acts (g.moves (g.base.opens z g.bell hp s.now (later s.now 10) (later s.now c.limit))
     (((List.suffix_cons _ _).trans (List.suffix_cons _ _)).trans (List.suffix_cons _ _)) rfl (other_bell g.bell) (relinked_slots s s.key 1) rfl rfl no
-    (show opening ≠ halting ∧ opening ≠ cutting by decide)) rfl
+    (show opening < halting ∧ opening ≠ cutting by decide)) rfl
 
 /-- The device has its memory. -/
 theorem Good.opened (z : c.Sizes) (g : Good c s t time loans) (hp : s.phase = opening) (rest due : Nat) :
     Goes c s (.read ordersDone s.bell :: t) time loans ({ s.relink s.key 2 with phase := running, rest, due }, [], []) := by
-  have no : s.phase ≠ halting ∧ s.phase ≠ cutting := by rw [hp]; decide
+  have no : s.phase < halting ∧ s.phase ≠ cutting := by rw [hp]; decide
   have i := (g.base.stage.ordered (.inr (.inr (.inl hp)))).idle
   have b := g.base.told z (e := .read ordersDone s.bell) trivial
   have st := b.stage
@@ -319,9 +327,9 @@ theorem Good.opened (z : c.Sizes) (g : Good c s t time loans) (hp : s.phase = op
     by_cases x : k = s.key
     · subst x; exact ⟨fun _ => lself, fun _ => ⟨relinked_owned.mpr d1, by rw [sf]; exact Nat.succ_ne_zero 1⟩⟩
     · exact ⟨fun l => ⟨relinked_owned.mp l.1, by have := l.2; rwa [ot x] at this⟩, fun l => ⟨relinked_owned.mpr l.1, by rw [ot x]; exact l.2⟩⟩
-  refine goes_acts (g.moves (b.turns (s' := s1) same.both (stage_running (st.aimed (by rw [hp]; decide) (by rw [hp]; decide)) i l1 (l2.same same) ?_ rfl)
+  refine goes_acts (g.moves (b.turns (s' := s1) same.both (stage_running (st.aimed (by rw [hp]; decide)) (st.steady (by rw [hp]; decide)) st.sure i l1 (l2.same same) ?_ rfl)
     (b.slots.like fun k o => ⟨relinked_owned.mp o, (relinked_slots s s.key 2 k).1⟩)) (List.suffix_cons _ _) rfl g.bell (relinked_slots s s.key 2) rfl rfl no
-    (show running ≠ halting ∧ running ≠ cutting by decide)) rfl
+    (show running < halting ∧ running ≠ cutting by decide)) rfl
   intro k l h2
   by_cases x : k = s.key
   · subst x; rw [sf]; exact d3
@@ -350,7 +358,7 @@ theorem Good.cuts (z : c.Sizes) (g : Good c s t time loans) (stream : Nat) : Goe
   generalize s.find stream c.devices c.devices = key at *
   obtain ⟨tk, rfl⟩ := fi
   intro n hn
-  have bk : (decide (s.phase = halting)) = false := by rw [hp]; decide
+  have bk : (decide (halting ≤ s.phase)) = false := by rw [hp]; decide
   have nD : ¬ s.Taken c.devices := fun h => by
     rcases g.last h with x | x
     · rw [hp] at x; exact absurd x.1 (by decide)
@@ -368,7 +376,7 @@ theorem Good.cuts (z : c.Sizes) (g : Good c s t time loans) (stream : Nat) : Goe
   have st := g.base.stage
   obtain ⟨live, ao, i⟩ := st.busy (.inl hp)
   obtain ⟨l1, l2, l3⟩ := st.live live
-  have b0 : Base c s0 t := g.base.turns same.both (stage_running ao i l1 (l2.same same) (same.entries (fun k l h => by rwa [o0 (Nat.ne_of_lt l.1.1)] at h) l3) hp)
+  have b0 : Base c s0 t := g.base.turns same.both (stage_running ao (st.steady (by rw [hp]; decide)) st.sure i l1 (l2.same same) (same.entries (fun k l h => by rwa [o0 (Nat.ne_of_lt l.1.1)] at h) l3) hp)
     (g.base.slots.like fun k o => ⟨(ow k).mp o, by rw [o0 (Nat.ne_of_lt o.1)]; exact .rfl_ _⟩)
   have kD : key ≠ c.devices := Nat.ne_of_lt hk
   have b1 := b0.cuts z (key := key) g.bell hp ((ow key).mpr ⟨hk, tk⟩) s.now (later s.now 10) (later s.now c.limit) (by rw [o0 kD, hl]; decide)
@@ -445,14 +453,14 @@ theorem Good.parts (z : c.Sizes) (g : Good c s t time loans) (hp : s.phase = cut
           .returned ((s.slots c.devices).mark - 1)]) := by
   intro n hn
   have g0 := g.base.stage
-  have fl : Flushes (.read ordersDone s.bell) t := ⟨_, rfl, g0.ordered (.inr (.inr (.inr hp)))⟩
-  have i := (g0.ordered (.inr (.inr (.inr hp)))).idle
+  have fl : Flushes (.read ordersDone s.bell) t := ⟨_, rfl, g0.ordered (by omega)⟩
+  have i := (g0.ordered (by omega)).idle
   have b := g.base.told z (e := .read ordersDone s.bell) trivial
   have st := b.stage
   obtain ⟨l1, l2, l3⟩ := st.live (by unfold Live; rw [hp]; decide)
   obtain ⟨d1, d2, d3⟩ := st.cut hp
   have kD : s.key ≠ c.devices := Nat.ne_of_lt d1.1
-  have bk : (decide (s.phase = halting)) = false := by rw [hp]; decide
+  have bk : (decide (halting ≤ s.phase)) = false := by rw [hp]; decide
   let s1 : State := { (s.put s.key { s.slots s.key with mark := 0 }).put c.devices { s.slots c.devices with mark := 0 } with phase := running, rest, due }
   have sD : s1.slots c.devices = { s.slots c.devices with mark := 0 } := by simp [s1, State.put]
   have sK : s1.slots s.key = { s.slots s.key with mark := 0 } := by simp [s1, State.put, kD]
@@ -485,14 +493,14 @@ theorem Good.parts (z : c.Sizes) (g : Good c s t time loans) (hp : s.phase = cut
         by_cases ek : k = s.key
         · subst ek; exact x e
         · have := h2 k (kl k ek l); rw [ot ek (Nat.ne_of_lt l.1.1)] at this; exact this e
-  have sr := stage_running (s := s1) (t := .read ordersDone s.bell :: t) (st.aimed (by rw [hp]; decide) (by rw [hp]; decide)) i l1 m1 (fun k l h => by
+  have sr := stage_running (s := s1) (t := .read ordersDone s.bell :: t) (st.aimed (by rw [hp]; decide)) (st.steady (by rw [hp]; decide)) st.sure i l1 m1 (fun k l h => by
     obtain ⟨e, l'⟩ := lk k l; rw [ot e (Nat.ne_of_lt l.1.1)] at h ⊢; exact l3 k l' h) rfl
   have b1 : Base c s1 (.read ordersDone s.bell :: t) := by
     refine g.base.step z sr sl nofun nofun fun p _ h nl => ?_
     cases p with
     | orders => exact h
     | streams => exact h
-    | entry | table | page => exact absurd (.inr ⟨fl, trivial⟩) nl
+    | entry | table | page => exact absurd fl nl
   have px := b.slots.placed _ d1
   obtain ⟨y, y1, y2, y3, y4, y5⟩ := g.open_ s.key d1.opens_
   rw [ite_eq_left d1.1] at y5
@@ -503,7 +511,7 @@ theorem Good.parts (z : c.Sizes) (g : Good c s t time loans) (hp : s.phase = cut
     have hu : u ∈ Job.buffers y.request := hu
     rw [y5] at hu
     simp only [Job.buffers, List.mem_cons, List.not_mem_nil, or_false] at hu
-    refine ⟨.inr fl, ?_⟩
+    refine ⟨fl, ?_⟩
     rcases hu with rfl | rfl
     · refine gone_apart z b1 px.inside.1 fun k l => ?_
       obtain ⟨e, l'⟩ := lk k l
@@ -551,31 +559,53 @@ theorem Good.parts (z : c.Sizes) (g : Good c s t time loans) (hp : s.phase = cut
 
 /-! ## Stopping -/
 
+/-- **The SMMU is told to stop.** Walks may still be on their way, through the tables that it had. -/
+theorem Base.halts (z : c.Sizes) (b : Base c s t) (h1 : ¬ Changing s.phase) (h0 : s.phase ≠ filling) (rest due : Nat) :
+    Base c { s with phase := halting, rest, due } (.write control 0 :: t) := by
+  have g := b.stage
+  obtain ⟨a, o⟩ := g.aimed h0
+  have a' : Aimed c (.write control 0 :: t) := a.stays fun r v he => by cases he; exact .inl rfl
+  have same : Same c s { s with phase := halting, rest, due } := .of_eq rfl rfl
+  have off : Fixed (.write control 0 :: t) control 0 := set_write _ _
+  have m : Quiet t ∨ Mapped c s t := by
+    unfold Changing at h1
+    by_cases h2 : s.phase = starting ∨ s.phase = clearing
+    · exact .inl (g.quiet (by omega))
+    by_cases h3 : halting ≤ s.phase
+    · have := g.phases
+      exact g.ending ⟨h3, by simp only [emptying, resting] at *; omega⟩
+    · exact .inr (g.live (by unfold Live; simp only [filling, starting, clearing, halting] at *; omega)).2.1
+  refine b.step z ?_ ⟨b.slots.placed, b.slots.clear⟩ (fun r v he => by cases he; decide) nofun fun p _ h _ => same.ours h
+  exact {
+    phases := by show 9 ≤ 12; decide
+    patient := (g.steady h1).changes _, settled := fun h => absurd (.inr (.inr (.inl rfl))) h
+    off := fun _ => off, away := nofun, fill := nofun, aimed := fun _ => ⟨a', o.stays nofun⟩, sure := g.sure.stays a'
+    quiet := by rintro (h | h | h | h) <;> cases h
+    again := by rintro (h | h) <;> cases h
+    ending := fun _ => m.imp (·.stays off rfl) (·.quiet same nofun b.slots)
+    left := nofun
+    queue := by rintro (h | h) <;> cases h
+    none := by rintro (h | h | h | h | h) <;> cases h
+    idle := by rintro (h | h | h | h | h) <;> cases h
+    ordered := by rintro (h | h | h | h | h) <;> cases h
+    live := fun h => absurd h.2 (show ¬ 9 ≤ 8 by decide)
+    draw := nofun, settle := nofun, open_ := nofun, cut := nofun }
+
 /-- **Everything ends, and the SMMU has to stop.** -/
-theorem Good.fails (z : c.Sizes) (g : Good c s t time loans) (hp : s.phase ≠ halting) : Goes c s t time loans (fail c s) := by
+theorem Good.fails (z : c.Sizes) (g : Good c s t time loans) (hp : s.phase < halting) (h1 : ¬ Changing s.phase) (h0 : s.phase ≠ filling) : Goes c s t time loans (fail c s) := by
   intro n hn
-  have hf : decide (s.phase = halting) = false := by simpa using hp
+  have hf : decide (halting ≤ s.phase) = false := by simpa using hp
   have over := says_over (d := driver) (c := c) (t := t) (time := time) (n := n) (fun k => (s.slots k).mark - 1) (c.keys s s.since) loans
     (nodup_keys c s _) fun k hk => by
       obtain ⟨y, h1, h2, h3⟩ := g.open_ k ((mem_keys c s k).mp hk)
       exact ⟨y, h1, h2.trans hf, by rw [h3.ticket]; rfl⟩
-  let s1 : State := { s with phase := halting, rest := later s.now 1000, due := never }
-  have same : Same c s s1 := .of_eq rfl rfl
-  have st : Stage c s1 (.write control 0 :: t) := {
-    phases := Nat.le_refl 9, off := fun _ => set_write _ _, away := nofun, fill := nofun, aimed := fun _ h => absurd rfl h
-    queue := by rintro (h | h) <;> cases h
-    none := by rintro (h | h | h | h) <;> cases h
-    idle := by rintro (h | h | h | h) <;> cases h
-    ordered := by rintro (h | h | h | h) <;> cases h
-    live := fun h => absurd h.2 (show ¬ 9 ≤ 8 by decide)
-    draw := nofun, settle := nofun, open_ := nofun, cut := nofun }
   refine ⟨n, Loans.ended (c.keys s s.since) loans, ?_, hn, ?_⟩
   · show Says c t time n loans ((tickets c s s.since).map _) _ _
     unfold tickets; rw [List.map_map]; exact over
   · exact {
       now := g.now
-      base := g.base.step z st ⟨g.base.slots.placed, g.base.slots.clear⟩ (fun r v he => by cases he; decide) nofun fun p _ h _ => same.ours h
-      bell := g.bell, young := g.young, marks := g.marks, last := fun _ => .inr rfl, part := nofun
+      base := g.base.halts z h1 h0 _ _
+      bell := g.bell, young := g.young, marks := g.marks, last := fun _ => .inr (by show 9 ≤ 9 ∧ 9 ≤ 11; decide), part := nofun
       open_ := fun key h => by
         have h : Open c s key := h
         obtain ⟨y, h1, h2, h3⟩ := g.open_ key h
@@ -589,44 +619,181 @@ theorem Good.fails (z : c.Sizes) (g : Good c s t time loans) (hp : s.phase ≠ h
         have h : ¬ Open c s key := h
         simp only [Loans.ended, mt (mem_keys c s key).mp h, ite_false]; exact g.shut key h }
 
-/-- **When the SMMU is off, all memory comes back,** and it can start again. -/
-theorem Good.ceases (z : c.Sizes) (g : Good c s t time loans) (hp : s.phase = halting) {v : Nat} (hv : bits v 0 5 = 0) (rest : Nat) :
-    Goes c s (.read controlDone v :: t) time loans
-      ({ s with phase := filling, step := 0, rest, since := s.serial }, [], (tickets c s s.since).map .returned) := by
+/-- It is told so again, when it did not even forget what it knew. The requests are over already. -/
+theorem Good.stops_ (z : c.Sizes) (g : Good c s t time loans) (hp : halting ≤ s.phase) (h1 : ¬ Changing s.phase) : Goes c s t time loans (stop s halting []) :=
+  have no : s.phase ≠ cutting := fun h => by rw [h] at hp; exact absurd hp (by decide)
+  goes_acts (g.moves_ (g.base.halts z h1 (fun h => by rw [h] at hp; exact absurd hp (by decide)) (later s.now 1000) never) (List.suffix_cons _ _) rfl g.bell
+    (like_same s) rfl rfl no (show halting ≠ cutting by decide) ⟨fun _ => Nat.le_refl 9, fun _ => hp⟩ fun _ => (by decide : 9 ≤ 9 ∧ 9 ≤ 11)) rfl
+
+/-- A write to one of the two registers that count orders, while the SMMU is off. -/
+theorem Base.recounts (z : c.Sizes) (b : Base c s t) (hp : s.phase = halting) {r v : Nat} (hr : r = ordersEnd ∨ r = ordersDone) : Base c s (.write r v :: t) := by
+  have g := b.stage
+  have no : ∀ x, x ≠ halting → s.phase ≠ x := fun x hx h => hx (h.symm.trans hp)
+  have nc : r ≠ control := by rcases hr with rfl | rfl <;> decide
+  obtain ⟨a, o⟩ := g.aimed (no _ (by decide))
+  have a' : Aimed c (.write r v :: t) := a.stays fun r v he => by cases he; exact .inr hr
+  have off := (g.off (.inr (.inl hp))).stays (e := .write r v) fun x h => by cases h; exact nc rfl
+  refine b.step z ?_ b.slots (fun r v he => by cases he; rcases hr with rfl | rfl <;> decide) nofun fun p _ h _ => h
+  exact {
+    phases := g.phases, patient := patient_stays g.patient fun x h => by cases h; exact nc rfl
+    settled := fun h => absurd (by rw [hp]; decide) h, off := fun _ => off, away := fun h => absurd h (no _ (by decide)), fill := fun h => absurd h (no _ (by decide))
+    aimed := fun _ => ⟨a', o.stays nofun⟩, sure := g.sure.stays a'
+    quiet := fun h => by rcases h with h | h | h | h <;> exact absurd h (no _ (by decide))
+    again := fun h => by rcases h with h | h <;> exact absurd h (no _ (by decide))
+    ending := fun h => (g.ending h).imp (·.stays off rfl) (·.quiet (.of_eq rfl rfl) nofun b.slots)
+    left := fun h => absurd h (no _ (by decide))
+    queue := fun h => by rcases h with h | h <;> exact absurd h (no _ (by decide))
+    none := fun h => by rcases h with h | h | h | h | h <;> exact absurd h (no _ (by decide))
+    idle := fun h => by rcases h with h | h | h | h | h <;> exact absurd h (no _ (by decide))
+    ordered := fun h => by rcases h with h | h | h | h | h <;> exact absurd h (no _ (by decide))
+    live := fun h => by unfold Live at h; rw [hp] at h; exact absurd h.2 (by decide)
+    draw := fun h => absurd h (no _ (by decide)), settle := fun h => absurd h (no _ (by decide))
+    open_ := fun h => absurd h (no _ (by decide)), cut := fun h => absurd h (no _ (by decide)) }
+
+/-- **The SMMU has stopped, and takes orders again.** It translates nothing. -/
+theorem Good.resumes (z : c.Sizes) (g : Good c s t time loans) (se : Settled t) (hp : s.phase = halting) : Goes c s t time loans (resume c s) := by
+  have b1 := g.base.recounts z hp (r := ordersEnd) (v := 0) (.inl rfl)
+  have b := b1.recounts z hp (r := ordersDone) (v := 0) (.inr rfl)
+  have st := b.stage
+  have id : Idle (.write ordersDone 0 :: .write ordersEnd 0 :: t) 0 := ⟨[], _, .inl rfl, (set_write _ _).is, nofun⟩
+  obtain ⟨a, o⟩ := st.aimed (by rw [hp]; decide)
+  have a' : Aimed c (.write control c.queue :: .write ordersDone 0 :: .write ordersEnd 0 :: t) := a.stays fun r v he => by cases he; exact .inl rfl
+  have f : Fixed (.write control c.queue :: .write ordersDone 0 :: .write ordersEnd 0 :: t) control c.queue := set_write _ _
+  let s1 : State := { s with phase := resuming, bell := 0, rest := later s.now 10, due := later s.now c.limit }
+  have same : Same c s s1 := .of_eq rfl rfl
+  have b2 : Base c s1 (.write control c.queue :: .write ordersDone 0 :: .write ordersEnd 0 :: t) := by
+    refine b.step z ?_ ⟨b.slots.placed, b.slots.clear⟩ (fun r v he => by cases he; decide) nofun fun p _ h _ => same.ours h
+    exact {
+      phases := by show 10 ≤ 12; decide
+      patient := Steady.changes ⟨st.patient, (se.stays fun _ h => by cases h).stays fun _ h => by cases h⟩ _, settled := fun h => absurd (.inr (.inr (.inr (.inl rfl)))) h
+      off := by rintro (h | h | h) <;> cases h
+      away := nofun, fill := nofun, aimed := fun _ => ⟨a', o.stays nofun⟩, sure := st.sure.stays a'
+      quiet := by rintro (h | h | h | h) <;> cases h
+      again := fun _ => f
+      ending := fun _ => (st.ending (by rw [hp]; decide)).imp (·.stays f (queue_off c)) (·.quiet same nofun b.slots)
+      left := nofun
+      queue := by rintro (h | h) <;> cases h
+      none := by rintro (h | h | h | h | h) <;> cases h
+      idle := fun _ => id.stays fun r v he => by cases he; decide
+      ordered := by rintro (h | h | h | h | h) <;> cases h
+      live := fun h => absurd h.2 (show ¬ 10 ≤ 8 by decide)
+      draw := nofun, settle := nofun, open_ := nofun, cut := nofun }
+  exact goes_acts (g.moves_ b2 (((List.suffix_cons _ _).trans (List.suffix_cons _ _)).trans (List.suffix_cons _ _)) rfl (.inl rfl) (like_same s) rfl rfl
+    (by rw [hp]; decide) (show resuming ≠ cutting by decide) ⟨fun _ => (by decide : 9 ≤ 10), fun _ => by rw [hp]; decide⟩ fun _ => (by decide : 9 ≤ 10 ∧ 10 ≤ 11)) rfl
+
+/-- The flush that ends what is still on its way. -/
+theorem Good.flushes (z : c.Sizes) (g : Good c s t time loans) (se : Settled t) (hp : s.phase = resuming) : Goes c s t time loans (flushed c s emptying [] []) :=
+  goes_acts (g.moves_ (g.base.rings z g.bell (g.base.stage.idle (by omega)) se s.now (later s.now 10) (later s.now c.limit) (.inr (.inr ⟨hp, rfl⟩)) nofun nofun nofun)
+    (List.suffix_cons _ _) rfl (other_bell g.bell) (like_same s) rfl rfl (by rw [hp]; decide) (show emptying ≠ cutting by decide)
+    ⟨fun _ => (by decide : 9 ≤ 11), fun _ => by rw [hp]; decide⟩ fun _ => (by decide : 9 ≤ 11 ∧ 11 ≤ 11)) rfl
+
+/-- **When the SMMU has forgotten everything, all memory comes back.** It translates nothing any more, and nothing is on its way. -/
+theorem Good.empties (z : c.Sizes) (g : Good c s t time loans) (hp : s.phase = emptying) (rest due : Nat) :
+    Goes c s (.read ordersDone s.bell :: t) time loans
+      ({ s with phase := resting, rest, due, since := s.serial }, [.write control 0], (tickets c s s.since).map .returned) := by
   intro n hn
-  have o := g.base.stage.off (.inr hp)
-  have off : Off (.read controlDone v) t := ⟨v, rfl, hv, o.is, fun w => (o w).mp⟩
-  have o' := o.stays (e := .read controlDone v) nofun
-  have aw : (hardware c.chip).Away (.read controlDone v :: t) :=
-    Hardware.away_next (h := hardware c.chip) (fun p w => walks_off o' w) fun p _ => .inl off
-  have back := says_back (d := driver) (c := c) (t := .read controlDone v :: t) (time := time) (n := n) (fun k => (s.slots k).mark - 1)
+  have g0 := g.base.stage
+  have fl : Flushes (.read ordersDone s.bell) t := ⟨_, rfl, g0.ordered (by omega)⟩
+  have b := g.base.told z (e := .read ordersDone s.bell) trivial
+  have st := b.stage
+  have f := st.again (.inr hp)
+  have qt := flushed_quiet fl f (queue_off c)
+  obtain ⟨a, o⟩ := st.aimed (by rw [hp]; decide)
+  -- Only the queue is left.
+  have only : ∀ p, (hardware c.chip).At (.read ordersDone s.bell :: t) p → p = .orders c.orders :=
+    Hardware.at_next (h := hardware c.chip) (I := fun p => p = .orders c.orders) (fun p w => walks_queue z st.patient a o f qt w) (fun p x l => by
+      cases p with
+      | orders base => exact congrArg Place.orders (g.base.where_ _ x)
+      | streams | entry | table | page => exact absurd fl l) fun _ _ _ _ m => m.elim
+  have back := says_back (d := driver) (c := c) (t := .read ordersDone s.bell :: t) (time := time) (n := n) (fun k => (s.slots k).mark - 1)
     (c.keys s s.since) loans (nodup_keys c s _) fun k hk => by
-      obtain ⟨y, h1, h2, h3⟩ := g.open_ k ((mem_keys c s k).mp hk)
-      exact ⟨y, h1, by rw [h2]; simpa using hp, by rw [h3.ticket]; rfl, free_now h3.before fun _ _ => ⟨.inl off, fun p f => absurd (at_paths f) (aw p)⟩⟩
-  let s1 : State := { s with phase := filling, step := 0, rest, since := s.serial }
+      have hk := (mem_keys c s k).mp hk
+      obtain ⟨y, h1, h2, h3⟩ := g.open_ k hk
+      refine ⟨y, h1, by rw [h2, hp]; rfl, by rw [h3.ticket]; rfl, fun u hu => ?_⟩
+      have hu : u ∈ Job.buffers y.request := hu
+      have r := h3.request
+      split at r
+      · next hd =>
+        have px := g.base.slots.placed k ⟨hd, hk.2⟩
+        have ap : ∀ u : Span, c.data.start ≤ u.start ∧ u.start + u.length ≤ c.data.start + c.data.length → (Span.mk c.orders 64).Apart u := fun u hu => by
+          have r := z.room
+          have d := z.data.2.2
+          have pl := z.places z.devices.1
+          have e : c.memory.grant.rings.start = c.table := rfl
+          unfold Span.Apart at *
+          simp only
+          omega
+        refine free_now (d := driver) h3.before (fun u hu => ⟨fl, fun p x => ?_⟩) u hu
+        have hu : u ∈ Job.buffers y.request := hu
+        rw [only p (at_paths x)]
+        rw [r] at hu
+        simp only [Job.buffers, List.mem_cons, List.not_mem_nil, or_false] at hu
+        rcases hu with rfl | rfl
+        · exact ap _ px.inside.1
+        · exact ap _ px.inside.2
+      · next hd => rw [r.1] at hu; cases hu
+  let s1 : State := { s with phase := resting, rest, due, since := s.serial }
   have none : ∀ key, ¬ s1.Taken key := fun key h => Nat.not_le.mpr (show s.serial < (s.slots key).mark from h) (g.marks key)
-  have st : Stage c s1 (.read controlDone v :: t) := {
-    phases := Nat.zero_le _, off := fun _ => o', away := fun _ => aw
-    fill := fun _ => ⟨Nat.zero_le _, fun i h => absurd h (Nat.not_lt_zero _), fun h => absurd h.symm (Nat.succ_ne_zero _)⟩
-    aimed := fun h => absurd rfl h
-    queue := by rintro (h | h) <;> cases h
-    none := fun _ key h => none key h.2
-    idle := by rintro (h | h | h | h) <;> cases h
-    ordered := by rintro (h | h | h | h) <;> cases h
-    live := fun h => absurd h.1 (show ¬ 3 ≤ 0 by decide)
-    draw := nofun, settle := nofun, open_ := nofun, cut := nofun }
+  have off : Fixed (.write control 0 :: .read ordersDone s.bell :: t) control 0 := set_write _ _
+  have q' := qt.stays off rfl
+  have a' : Aimed c (.write control 0 :: .read ordersDone s.bell :: t) := a.stays fun r v he => by cases he; exact .inl rfl
+  have pt := (st.steady (by rw [hp]; decide)).changes 0
   refine ⟨n, Loans.cleared (c.keys s s.since) loans, ?_, hn, ?_⟩
   · show Says c _ time n loans ((tickets c s s.since).map _) _ _
     unfold tickets; rw [List.map_map]; exact back
   · exact {
       now := g.now
-      base := g.base.step z st ⟨fun key o => absurd o.2 (none key), fun i j o => absurd o.2 (none i)⟩ nofun nofun fun p _ _ l => absurd (.inl off) l
+      base := by
+        refine b.step z (stage_resting ⟨a', o.stays nofun⟩ pt off q' ?_ (fun key h => none key h.2) rfl)
+          ⟨fun key o => absurd o.2 (none key), fun i j o => absurd o.2 (none i)⟩ (fun r v he => by cases he; decide) nofun fun p x _ _ => by
+            rw [only p x]; exact rfl
+        exact Hardware.at_next (h := hardware c.chip) (I := fun p => p = .orders c.orders) (fun p w => (walks_off pt off q' w).elim) (fun p x _ => only p x)
+          fun _ _ _ _ m => m.elim
       bell := g.bell, young := ⟨Nat.le_refl _, g.young.2⟩, marks := g.marks, last := fun h => absurd h (none _), part := nofun
       open_ := fun key h => absurd h.2 (none key)
       shut := fun key _ => by
         by_cases hk : Open c s key
         · simp only [Loans.cleared, (mem_keys c s key).mpr hk, ite_true]
         · simp only [Loans.cleared, mt (mem_keys c s key).mp hk, ite_false]; exact g.shut key hk }
+
+/-- **When the SMMU is off again,** it can start anew. -/
+theorem Good.ceases (z : c.Sizes) (g : Good c s t time loans) (hp : s.phase = resting) {v : Nat} (hv : bits v 0 5 = 0) (rest : Nat) :
+    Goes c s (.read controlDone v :: t) time loans ({ s with phase := filling, step := 0, rest }, [], []) := by
+  have b := g.base
+  have st0 := b.stage
+  have o := st0.off (.inr (.inr hp))
+  have off : Off (.read controlDone v) t := ⟨v, rfl, hv, o.is, fun w => (o w).mp⟩
+  have o' := o.stays (e := .read controlDone v) nofun
+  have pt := patient_stays st0.patient (e := .read controlDone v) nofun
+  have qt := (st0.quiet (.inr (.inr (.inr hp)))).stays o' rfl
+  have aw : (hardware c.chip).Away (.read controlDone v :: t) :=
+    Hardware.away_next (h := hardware c.chip) (fun p w => walks_off pt o' qt w) fun p x => by rw [st0.left hp p x]; exact off
+  let s1 : State := { s with phase := filling, step := 0, rest }
+  have st : Stage c s1 (.read controlDone v :: t) := {
+    phases := Nat.zero_le _, patient := pt, settled := fun _ => settled_says o hv, off := fun _ => o', away := fun _ => aw
+    fill := fun _ => ⟨Nat.zero_le _, fun i h => absurd h (Nat.not_lt_zero _), fun h => absurd h.symm (Nat.succ_ne_zero _)⟩
+    aimed := fun h => absurd rfl h, sure := qt.sure, quiet := fun _ => qt
+    again := by rintro (h | h) <;> cases h
+    ending := fun h => absurd h.1 (show ¬ 9 ≤ 0 by decide), left := nofun
+    queue := by rintro (h | h) <;> cases h
+    none := fun _ => st0.none (by omega)
+    idle := by rintro (h | h | h | h | h) <;> cases h
+    ordered := by rintro (h | h | h | h | h) <;> cases h
+    live := fun h => absurd h.1 (show ¬ 3 ≤ 0 by decide)
+    draw := nofun, settle := nofun, open_ := nofun, cut := nofun }
+  have b1 : Base c s1 (.read controlDone v :: t) :=
+    b.step z st ⟨b.slots.placed, b.slots.clear⟩ nofun nofun fun p x _ l => absurd (by rw [st0.left hp p x]; exact off) l
+  have nt : ∀ k, ¬ Open c s k := fun k o => by
+    by_cases e : k < c.devices
+    · exact st0.none (by omega) k ⟨e, o.2⟩
+    · obtain rfl : k = c.devices := by have := o.1; omega
+      rcases g.last o.2 with h | h
+      · rw [hp] at h; exact absurd h.1 (by decide)
+      · rw [hp] at h; exact absurd h.2 (by decide)
+  exact goes_acts {
+    now := g.now, base := b1, bell := g.bell, young := g.young, marks := g.marks
+    last := fun h => absurd ⟨Nat.lt_succ_self _, h⟩ (nt c.devices), part := nofun
+    open_ := fun k o => absurd o (nt k), shut := fun k _ => g.shut k (nt k) } rfl
 
 /-! ## Every call -/
 
@@ -656,6 +823,8 @@ theorem Good.hears (z : c.Sizes) (g : Good c s t time loans) (r v : Nat) : Goes 
       · next hp => exact g.opened z hp _ _
       split
       · next hp => exact g.parts z hp _ _
+      split
+      · next hp => exact g.empties z hp _ _
       · exact q
     · exact q
   split
@@ -664,12 +833,22 @@ theorem Good.hears (z : c.Sizes) (g : Good c s t time loans) (r v : Nat) : Goes 
     split
     · next hp =>
       split
-      · exact gt.clears z hp
+      · exact gt.clears z (settled_says (g.base.stage.queue (.inl hp)).1 ‹_›) hp
       · exact q
     split
     · next hp =>
       split
-      · exact gt.runs hp _ _
+      · exact gt.runs (settled_says (g.base.stage.live (by unfold Live; rw [hp]; decide)).1 ‹_›) hp _ _
+      · exact q
+    split
+    · next hp =>
+      split
+      · exact gt.resumes z (settled_says (g.base.stage.off (.inr (.inl hp))) ‹_›) hp
+      · exact q
+    split
+    · next hp =>
+      split
+      · exact gt.flushes z (settled_says (g.base.stage.again (.inl hp)) ‹_›) hp
       · exact q
     split
     · next hp =>
@@ -705,9 +884,15 @@ theorem Good.ticks (z : c.Sizes) (g : Good c s t time loans) (now : Nat) : Goes 
     · next hs => exact g1.draws z hp hs _ _
     · next hs => exact g1.settles z hp hs
   split
-  · exact g1.asks _ _ _ rfl
+  · next hh =>
+    split
+    · exact goes_acts (l := [.read controlDone]) (g1.now ▸ g1.calm s1.now _ never fun h => absurd hh (by rw [h]; decide)) rfl
+    · exact g1.asks _ _ _ rfl
   split
-  · next hh _ => exact g1.fails z hh
+  · next h0 _ hh _ =>
+    split
+    · next hl => exact g1.fails z hl hh h0
+    · next hl => exact g1.stops_ z (Nat.le_of_not_lt hl) hh
   · exact g1.asks _ _ _ rfl
 
 theorem Good.submits (z : c.Sizes) (g : Good c s t time loans) (q : Job) : Goes c s t time loans (submit c s q) := by

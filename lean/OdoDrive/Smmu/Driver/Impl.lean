@@ -207,12 +207,16 @@ def piece (m : M) (key n : UInt64) : M :=
 
 /-! ## Small steps -/
 
-/-- The SMMU has to stop. Every request ends. -/
-def fail (m : M) : M :=
-  let since := m.get 38 (by decide)
+/-- The SMMU has to stop. -/
+def stop (m : M) (p : UInt64) : M :=
   let soon := later (now m) 1000
-  let m := due (rest (phase (tell m 3 since 0) 9) soon) never
+  let m := due (rest (phase m p) soon) never
   finish (read (write m 96 0x20 0 (by decide)) 99 0x24 (by decide)) 102
+
+/-- And every request ends. -/
+@[inline] def fail (m : M) : M :=
+  let since := m.get 38 (by decide)
+  stop (tell m 3 since 0) 9
 
 /-- After the stores that are in the list up to `p`, the SMMU has to forget what it read. -/
 def flushed (m : M) (p phase_ : UInt64) (h : p.toNat ≤ 124) : M :=
@@ -242,6 +246,16 @@ def begin_ (m : M) : M :=
   let m := write m 117 0x98 0 (by decide)
   let m := write m 120 0x9c 0 (by decide)
   finish (write m 123 0x20 runs (by decide)) 126
+
+/-- The SMMU has stopped, and takes orders again. -/
+def resume (m : M) : M :=
+  let runs := queue m
+  let soon := later (now m) 10
+  let end_ := later (now m) (m.get 18 (by decide))
+  let m := due (rest ((phase m 10).set 35 0 (by decide)) soon) end_
+  let m := write m 96 0x98 0 (by decide)
+  let m := write m 99 0x9c 0 (by decide)
+  finish (write m 102 0x20 runs (by decide)) 105
 
 /-- The driver waits for requests. -/
 @[inline] def idle (m : M) : M := due (rest (phase m 4) never) never
@@ -333,6 +347,11 @@ def forgot (m : M) : M :=
     let a := of m key 0 (by decide)
     let b := of m other 0 (by decide)
     quiet (idle (tell (give (give m key 0 0 (by decide)) other 0 0 (by decide)) 5 a b))
+  else if p = 11 then
+    let since := m.get 38 (by decide)
+    let serial := m.get 37 (by decide)
+    let soon := later (now m) 10
+    finish (write (due (rest (phase ((tell m 4 since 0).set 38 serial (by decide)) 12) soon) never) 96 0x20 0 (by decide)) 99
   else quiet m
 
 /-- A register was read. -/
@@ -342,12 +361,12 @@ def heard (m : M) (register v : UInt64) : M :=
   else if register = 0x24 then
     if p = 1 then if v % 32 = queue m then flushed m 96 2 (by decide) else quiet m
     else if p = 3 then if v % 32 = queue m + 1 then quiet (idle m) else quiet m
-    else if p = 9 then
+    else if p = 9 then if v % 32 = 0 then resume m else quiet m
+    else if p = 10 then if v % 32 = queue m then flushed m 96 11 (by decide) else quiet m
+    else if p = 12 then
       if v % 32 = 0 then
-        let since := m.get 38 (by decide)
-        let serial := m.get 37 (by decide)
         let time := now m
-        quiet ((rest (phase (far (tell m 4 since 0) 0) 0) time).set 38 serial (by decide))
+        quiet (rest (phase (far m 0) 0) time)
       else quiet m
     else quiet m
   else quiet m
@@ -393,13 +412,19 @@ def passed (m : M) : M :=
   else if p = 5 then
     let key := m.get 36 (by decide)
     if n < 64 * roots m + 512 then piece (further m n) key n else enter m key
-  else if p = 9 then
-    let soon := later (now m) 1000
-    ask (rest m soon) 0x24
-  else if m.get 34 (by decide) ≤ now m then fail m
   else
-    let soon := later (now m) 10
-    ask (rest m soon) (if p = 1 then 0x24 else if p = 3 then 0x24 else 0x9c)
+    let end_ := m.get 34 (by decide)
+    if p = 1 || (p = 3 || (p = 9 || (p = 10 || p = 12))) then
+      if end_ ≤ now m || end_ = never then
+        let soon := later (now m) 1000
+        ask (due (rest m soon) never) 0x24
+      else
+        let soon := later (now m) 10
+        ask (rest m soon) 0x24
+    else if end_ ≤ now m then if p < 9 then fail m else stop m 9
+    else
+      let soon := later (now m) 10
+      ask (rest m soon) 0x9c
 
 /-- It is now this late. -/
 def tick (m : M) (late : UInt64) : M :=
@@ -447,7 +472,7 @@ def opened (m : M) : M :=
   let stream := m.get 65 (by decide)
   if h : m.get 16 (by decide) ≤ 16 then
     find (m.set 56 1 (by decide)) stream (UInt64.le_iff_toNat_le.mp h) fun found m =>
-      let yes := m.get 30 (by decide) ≠ 9 && (found < m.get 16 (by decide) && of m found 2 (by decide) = 2)
+      let yes := m.get 30 (by decide) < 9 && (found < m.get 16 (by decide) && of m found 2 (by decide) = 2)
       m.set 60 (if yes then 1 else 0) (by decide)
   else m.set 60 0 (by decide)
 

@@ -95,8 +95,8 @@ def good (c : Config) (s : State) (register : Nat) : Dice Nat := do
   if ← rarely 30 then oneOf [0, 1, 4, 8, 9, 0x18, 0x19, 0x1000004, 2 ^ 32 - 1]
   else if register = ordersDone then
     if ← rarely 4 then return 4 - s.bell else return s.bell
-  else if ← rarely 6 then return if s.phase = halting then c.queue + 1 else 0
-  else if s.phase = halting then return 0
+  else if ← rarely 6 then return if s.phase = halting ∨ s.phase = resting then c.queue + 1 else 0
+  else if s.phase = halting ∨ s.phase = resting then return 0
   else if s.phase = enabling then return c.queue + 1
   else return c.queue
 
@@ -180,11 +180,11 @@ def anything : Dice (List (List Nat)) := do
   let bits ← oneOf [32, 40, 43]
   let depth ← oneOf [6, 16]
   let devices ← oneOf [1, 3, 16]
-  let phase ← oneOf [0, 1, 2, 3, 4, 4, 4, 5, 5, 5, 6, 7, 8, 9]
+  let phase ← oneOf [0, 1, 2, 3, 4, 4, 4, 5, 5, 5, 6, 7, 8, 9, 10, 11, 12]
   let data := 0x10000000
   let mut m : Sparse := [(8, 0x4000000), (9, 0x4000000), (12, bits), (13, ← oneOf [32, 36, 40, 42, 44, 48]), (14, ← below 2), (15, depth), (16, devices), (17, ← below 2),
     (18, 50000), (20, data), (21, 0x60000000), (30, phase), (31, ← oneOf [0, 1, 63, 64, 65, 500, 575, 576, 700, 1535, 1536]),
-    (32, 1000), (33, ← oneOf [500, 3000]), (34, ← oneOf [500, 3000]), (35, ← oneOf [0, 4]), (36, ← below devices),
+    (32, 1000), (33, ← oneOf [500, 3000]), (34, ← oneOf [500, 3000, never]), (35, ← oneOf [0, 4]), (36, ← below devices),
     (37, ← oneOf [40, 40, 2 ^ 55, 2 ^ 55 - 1]), (38, ← oneOf [0, 0, 30])]
   for k in [0, 1, 2, 3, 15, 16] do
     m := m ++ [(128 + 8 * k, ← oneOf [0, 20, 35]), (129 + 8 * k, ← below 5), (130 + 8 * k, ← oneOf [0, 1, 2, 2, 2]),
@@ -225,7 +225,11 @@ def shutting : Dice (List (List Nat)) := do
   let one := fun usual => do if ← rarely 6 then half else oneOf usual
   let shut := [2 ^ 20 + (← below (2 ^ 20)), 0, 0, 0, 0]
   let other := [← one [2 ^ 20, 2 ^ 20, 0, 2 ^ 31, 2 ^ 31 + 2 ^ 20], ← one [0, 0, 1, 0xd], ← one [0, 0, 1, 0xd], ← one [0, 0, 4], ← one [0, 0, 4]]
-  let registers := if ← rarely 4 then shut else other
+  -- Mostly the last change of what runs has taken effect.
+  let settled := match other with
+    | [b, c, _, i, _] => [b, c, c, i, i]
+    | _ => other
+  let registers := [shut, other].getD (← below 4) settled
   let answer := match close (closingOf (words registers.toArray)) with
     | .done => [0, 0, 0]
     | .wait => [1, 0, 0]

@@ -21,10 +21,23 @@ theorem bits_mod {v b : UInt64} (count : Nat) (hb : b.toNat = 2 ^ count) : (v % 
 
 /-! ## Small steps -/
 
-theorem fail_ends (h : Is w m s 96 [] n) (hs : s.Shaped) : Ends w q (fail m) (OdoDrive.Smmu.fail (configOf w) s) :=
-  ((((((h.tell (k := 3) h.g_since (lit 0)).phase (lit 9)).rest (later_now h 1000)).due (lit never)).write (lit 96) (by decide) (hp := by decide) (lit 0x20)
+theorem stop_ends (h : Is w m s 96 [] n) (hs : s.Shaped) {p : UInt64} {F : Nat} (hf : p.toNat = F) (nd : F ≠ 5) {news : List (News Job)}
+    (hn : tiding (configOf w) s q n = news) : Ends w q (stop m p) (OdoDrive.Smmu.stop s F news) :=
+  (((((h.phase hf).rest (later_now h 1000)).due (lit never)).write (lit 96) (by decide) (hp := by decide) (lit 0x20)
     (lit 0) (by decide) (by decide)).read (lit 99) (by decide) (hp := by decide) (lit 0x24) (by decide)).finish (lit 102)
-    ⟨hs.1, hs.2.1, hs.2.2.1, hs.2.2.2.1, hs.2.2.2.2.1, fun x => by cases x⟩ rfl
+    ⟨hs.1, hs.2.1, hs.2.2.1, hs.2.2.2.1, hs.2.2.2.2.1, fun x => absurd x nd⟩ (by rw [← hn]; rfl)
+
+theorem fail_ends (h : Is w m s 96 [] n) (hs : s.Shaped) : Ends w q (fail m) (OdoDrive.Smmu.fail (configOf w) s) :=
+  stop_ends (h.tell (k := 3) h.g_since (lit 0)) hs (lit 9) (by decide) rfl
+
+theorem resume_ends (h : Is w m s 96 [] n) (hn : n.1 = 0) (hs : s.Shaped) : Ends w q (resume m) (OdoDrive.Smmu.resume (configOf w) s) := by
+  obtain ⟨_, _⟩ := n; cases hn
+  have lm := later_now h (m.words 18)
+  rw [h.c_limit] at lm
+  have qu := h.queue
+  exact ((((((((h.phase (lit 10)).bell (lit 0)).rest (later_now h 10)).due lm).write (lit 96) (by decide) (hp := by decide) (lit 0x98) (lit 0) (by decide)
+    (by decide)).write (lit 99) (by decide) (hp := by decide) (lit 0x9c) (lit 0) (by decide) (by decide)).write (lit 102) (by decide) (hp := by decide)
+    (lit 0x20) qu.1 (by decide) (by omega)).finish (lit 105)) ⟨hs.1, Nat.zero_le _, hs.2.2.1, hs.2.2.2.1, hs.2.2.2.2.1, fun x => by cases x⟩ rfl
 
 theorem flushed_ends (h : Is w m s e l n) (hs : s.Shaped) {p f : UInt64} (hp : p.toNat = e) (le : p.toNat ≤ 124) {F : Nat} (hf : f.toNat = F) (nd : F ≠ 5)
     {a : Answer} (ha : ({ s with phase := F, bell := 4 - s.bell, rest := OdoDrive.Smmu.later s.now 10, due := OdoDrive.Smmu.later s.now (configOf w).limit },
@@ -367,6 +380,12 @@ theorem forgot_ends (h : Is w m s 96 [] n) (hn : n.1 = 0) (hs : s.Shaped) (k : (
     · next c => rw [← c]; exact hs.2.2.2.2.1
     · rw [ite_eq_left rfl]; exact hs.2.2.2.2.1
   rw [ite_eq_right p8, ite_eq_right p8]
+  by_cases p11 : s.phase = 11
+  · rw [ite_eq_left p11, ite_eq_left p11]
+    exact ((((((h.tell (k := 4) h.g_since (lit 0)).since h.g_serial).phase (lit 12)).rest (later_now h 10)).due (lit never)).write (lit 96) (by decide)
+      (hp := by decide) (lit 0x20) (lit 0) (by decide) (by decide)).finish (lit 99)
+      ⟨hs.1, hs.2.1, hs.2.2.1, hs.2.2.2.1, hs.2.2.2.2.1, fun x => by cases x⟩ rfl
+  rw [ite_eq_right p11, ite_eq_right p11]
   exact h.quiet hs rfl
 
 theorem heard_ends (h : Is w m s 96 [] n) (hn : n.1 = 0) (hs : s.Shaped) (k : (configOf w).Shaped) (register v : UInt64) :
@@ -407,11 +426,24 @@ theorem heard_ends (h : Is w m s 96 [] n) (hn : n.1 = 0) (hs : s.Shaped) (k : (c
   by_cases p9 : s.phase = 9
   · rw [ite_eq_left p9, ite_eq_left p9]
     by_cases c : bits v.toNat 0 5 = 0
+    · rw [ite_eq_left c, ite_eq_left c]; exact resume_ends h rfl hs
+    · rw [ite_eq_right c, ite_eq_right c]; exact h.quiet hs rfl
+  rw [ite_eq_right p9, ite_eq_right p9]
+  by_cases p10 : s.phase = 10
+  · rw [ite_eq_left p10, ite_eq_left p10]
+    by_cases c : bits v.toNat 0 5 = (configOf w).queue
     · rw [ite_eq_left c, ite_eq_left c]
-      exact (((((h.tell (k := 4) h.g_since (lit 0)).far (lit 0)).phase (lit 0)).rest h.g_now).since h.g_serial).quiet
+      exact flushed_ends h hs (lit 96) (by decide) (lit 11) (by decide) rfl
+    · rw [ite_eq_right c, ite_eq_right c]; exact h.quiet hs rfl
+  rw [ite_eq_right p10, ite_eq_right p10]
+  by_cases p12 : s.phase = 12
+  · rw [ite_eq_left p12, ite_eq_left p12]
+    by_cases c : bits v.toNat 0 5 = 0
+    · rw [ite_eq_left c, ite_eq_left c]
+      exact (((h.far (lit 0)).phase (lit 0)).rest h.g_now).quiet
         ⟨Nat.zero_le _, hs.2.1, hs.2.2.1, hs.2.2.2.1, hs.2.2.2.2.1, fun x => by cases x⟩ rfl
     · rw [ite_eq_right c, ite_eq_right c]; exact h.quiet hs rfl
-  · rw [ite_eq_right p9, ite_eq_right p9]; exact h.quiet hs rfl
+  · rw [ite_eq_right p12, ite_eq_right p12]; exact h.quiet hs rfl
 
 /-! ## Time -/
 
@@ -496,9 +528,10 @@ theorem passed_ends (h : Is w m s 96 [] n) (hn : n.1 = 0) (hs : s.Shaped) (k : (
     unfold Config.pieces; rw [UInt64.toNat_add, UInt64.toNat_mul, r1]; simp only [UInt64.reduceToNat]; omega
   have pc' : (configOf w).pieces ≤ 1536 := by unfold Config.pieces; omega
   have du : m.get 34 (by decide) ≤ now m ↔ s.due ≤ s.now := by unfold now; to_nat [h.g_due, h.g_now]
+  have dn : m.get 34 (by decide) = never ↔ s.due = OdoDrive.Smmu.never := by to_nat [h.g_due]; exact .rfl
   unfold passed OdoDrive.Smmu.passed
   dsimp only
-  simp only [du]
+  simp only [du, dn]
   to_nat [h.g_phase, pc, h.g_step]
   by_cases p4 : s.phase = 4
   · rw [ite_eq_left p4, ite_eq_left p4]; exact h.quiet hs rfl
@@ -515,20 +548,29 @@ theorem passed_ends (h : Is w m s 96 [] n) (hn : n.1 = 0) (hs : s.Shaped) (k : (
     · rw [ite_eq_right c, ite_eq_right c]; exact enter_ends h rfl hs k
   rw [ite_eq_right p5, ite_eq_right p5]
   have still : ∀ t, State.Shaped { s with rest := t } := fun _ => hs
-  by_cases p9 : s.phase = 9
-  · rw [ite_eq_left p9, ite_eq_left p9]; exact (h.rest (later_now h 1000)).ask (still _) (lit 0x24) (by decide) rfl
+  have last : ∀ t u, State.Shaped { s with rest := t, due := u } := fun _ _ => hs
+  have ch : (decide (s.phase = 1) || (decide (s.phase = 3) || (decide (s.phase = 9) || (decide (s.phase = 10) || decide (s.phase = 12))))) = true ↔
+      OdoDrive.Smmu.Changing s.phase := by
+    simp only [Bool.or_eq_true, decide_eq_true_eq]; rfl
+  simp only [ch]
+  by_cases p9 : OdoDrive.Smmu.Changing s.phase
+  · rw [ite_eq_left p9, ite_eq_left p9]
+    have la : (decide (s.due ≤ s.now) || decide (s.due = OdoDrive.Smmu.never)) = true ↔ s.due ≤ s.now ∨ s.due = OdoDrive.Smmu.never := by
+      simp only [Bool.or_eq_true, decide_eq_true_eq]
+    simp only [la]
+    by_cases c : s.due ≤ s.now ∨ s.due = OdoDrive.Smmu.never
+    · rw [ite_eq_left c, ite_eq_left c]
+      exact ((h.rest (later_now h 1000)).due (lit never)).ask (last _ _) (lit 0x24) (by decide) rfl
+    · rw [ite_eq_right c, ite_eq_right c]
+      exact (h.rest (later_now h 10)).ask (still _) (lit 0x24) (by decide) rfl
   rw [ite_eq_right p9, ite_eq_right p9]
   by_cases c : s.due ≤ s.now
-  · rw [ite_eq_left c, ite_eq_left c]; exact fail_ends h hs
+  · rw [ite_eq_left c, ite_eq_left c]
+    by_cases l : s.phase < 9
+    · rw [ite_eq_left l, ite_eq_left l]; exact fail_ends h hs
+    · rw [ite_eq_right l, ite_eq_right l]; exact stop_ends h hs (lit 9) (by decide) rfl
   rw [ite_eq_right c, ite_eq_right c]
-  have r : (if s.phase = 1 then (0x24 : UInt64) else if s.phase = 3 then 0x24 else 0x9c).toNat =
-      if s.phase = 1 ∨ s.phase = 3 then OdoDrive.Smmu.controlDone else OdoDrive.Smmu.ordersDone := by
-    by_cases a : s.phase = 1
-    · rw [ite_eq_left a, ite_eq_left (.inl a)]; rfl
-    · by_cases b : s.phase = 3
-      · rw [ite_eq_right a, ite_eq_left b, ite_eq_left (.inr b)]; rfl
-      · rw [ite_eq_right a, ite_eq_right b, ite_eq_right (fun x => x.elim a b)]; rfl
-  exact (h.rest (later_now h 10)).ask (still _) r (by split <;> decide) rfl
+  exact (h.rest (later_now h 10)).ask (still _) (lit 0x9c) (by decide) rfl
 
 theorem tick_ends (h : Is w m s 96 [] n) (hn : n.1 = 0) (hs : s.Shaped) (k : (configOf w).Shaped) (late : UInt64) :
     Ends w q (tick m late) (OdoDrive.Smmu.tick (configOf w) s late.toNat) := by
