@@ -185,7 +185,7 @@ impl<'a, M: Machine> Driver<'a, M> {
     ///
     /// `address_bits` is how many bits the device's addresses have on this machine: 32 to 64. No request
     /// takes longer than `limit` microseconds. With [`Slot::Switched`] the caller owes duty C11 of
-    /// `docs/CALLER.md`, from before this call on. The machine has to be able to pause (duty C13): the driver does so for 10
+    /// `docs/CALLER.md`, from before this call on. The machine has to be able to pause (duty C14): the driver does so for 10
     /// microseconds after each write while the card's clock is slow, because some controllers lose the next one
     /// otherwise.
     pub fn new(

@@ -81,6 +81,11 @@ fn compare(
             first,
         } => [4, address, count as u64, first as u64, 0],
         Action::Board { register, value } => [5, register.into(), value.into(), 0, 0],
+        Action::Paced {
+            register,
+            value,
+            pause,
+        } => [8, register.into(), value.into(), pause.into(), 0],
         Action::Clean(buffer) => [6, buffer.address, buffer.length, 0, 0],
         Action::Refresh(buffer) => [7, buffer.address, buffer.length, 0, 0],
     };

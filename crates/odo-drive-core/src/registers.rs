@@ -137,7 +137,7 @@ impl<L: Layout> Registers<L> {
     }
 
     /// Gives a way to let time pass, for a driver that needs one: the SD card's. `pause` returns after at least as many
-    /// microseconds as it is told, by a clock that runs whatever the device does. See duty C13 of
+    /// microseconds as it is told, by a clock that runs whatever the device does. See duty C14 of
     /// `docs/CALLER.md`.
     #[must_use]
     pub fn with_pause(mut self, pause: fn(u32)) -> Self {

@@ -4,6 +4,7 @@
 //!
 //! It works on the same words and has to leave the same ones, which `net_measure` checks. The start, the link and
 //! failures are left out: they answer `None`.
+//! What is measured is called and not inlined, as the core is.
 
 use odo_drive_net::cores::Memory;
 
@@ -91,6 +92,7 @@ fn lend(memory: &mut Memory, key: u64, share: usize, length: u64, due: u64) -> O
 }
 
 /// Takes a buffer for a frame that comes in.
+#[inline(never)]
 pub(crate) fn receive(memory: &mut Memory, start: u64, length: u64) -> Option<()> {
     let (count, size) = (memory[44], memory[23]);
     let share = free(memory, start, length)?;
@@ -109,6 +111,7 @@ pub(crate) fn receive(memory: &mut Memory, start: u64, length: u64) -> Option<()
 }
 
 /// Takes a frame to send.
+#[inline(never)]
 pub(crate) fn send(memory: &mut Memory, start: u64, length: u64) -> Option<()> {
     let (count, size) = (memory[46], memory[24]);
     if memory[30] != 4 || memory[41] >= 1 << 55 || count >= size || !(14..=1514).contains(&length) {
@@ -140,6 +143,7 @@ pub(crate) fn send(memory: &mut Memory, start: u64, length: u64) -> Option<()> {
 }
 
 /// Hears the time, before any limit.
+#[inline(never)]
 pub(crate) fn time(memory: &mut Memory, now: u64) -> Option<()> {
     let now = memory[32].max(now);
     let due = SLOTS + 4 * (256 + memory[45] as usize) + 3;
@@ -190,6 +194,7 @@ fn rest(mut list: List<'_>) -> Option<()> {
 }
 
 /// Hears why there was an interrupt.
+#[inline(never)]
 pub(crate) fn interrupts(memory: &mut Memory, value: u64) -> Option<()> {
     if memory[30] != 4 || value & 0x870 != 0 {
         return None;
@@ -204,6 +209,7 @@ pub(crate) fn interrupts(memory: &mut Memory, value: u64) -> Option<()> {
 }
 
 /// Hears two words of a descriptor.
+#[inline(never)]
 pub(crate) fn descriptor(
     memory: &mut Memory,
     address: u64,

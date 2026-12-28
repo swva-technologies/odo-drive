@@ -5,6 +5,7 @@
 #![allow(unsafe_code)]
 
 use core::ptr::NonNull;
+use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use odo_drive_core::{
     carry_out, Answer, BoardRegisters, Cache, Device, Fault, Layout, Place, Region, Registers,
@@ -62,9 +63,21 @@ const ROOM: usize = 1 + 4 + 1 + 4 + 1 + 8 + 1;
 /// What those words hold.
 const GUARD: u32 = 0x5a5a_a5a5;
 
+/// How long the driver paused, in microseconds. It does not begin with 0, because on a real board nobody clears memory
+/// for this program (`board.ld`).
+static PAUSED: AtomicU32 = AtomicU32::new(1);
+
 /// Runs a script on new memory. Returns what came of it, the memory, and the bytes that were cleaned and
 /// refreshed, of descriptors and of buffers.
 fn run(script: Script<'_>) -> (Result<Answer, Fault>, [u32; ROOM], [usize; 4]) {
+    run_with(script, |registers| registers)
+}
+
+/// The same, with a change to the registers before.
+fn run_with(
+    script: Script<'_>,
+    change: fn(Registers<Mixed>) -> Registers<Mixed>,
+) -> (Result<Answer, Fault>, [u32; ROOM], [usize; 4]) {
     let mut list = [0; WORDS];
     for (into, step) in list[LIST..].chunks_exact_mut(4).zip(script) {
         into.copy_from_slice(step);
@@ -89,7 +102,7 @@ fn run(script: Script<'_>) -> (Result<Answer, Fault>, [u32; ROOM], [usize; 4]) {
             return (Err(Fault::List), room, [0; 4]);
         };
         let mut device = Device {
-            registers: Registers::new(start.add(1).cast(), 16, Mixed),
+            registers: change(Registers::new(start.add(1).cast(), 16, Mixed)),
             board: BoardRegisters::new(start.add(6).cast(), 16, Mixed),
             descriptors,
             rings: count(),
@@ -115,8 +128,8 @@ pub(crate) fn check() -> Result<(), Failure> {
         [1, 0, 0x0102_0304, 0],
         [1, 1, 0xabcd, 0],
         [5, 2, 0xef, 0],
-        [8, 0, 7, 0],
-        [8, 1, 8, 0],
+        [9, 0, 7, 0],
+        [9, 1, 8, 0],
         [3, RINGS + 8, 2, 0],
         [6, BUFFERS + 16, 16, 0],
         [7, BUFFERS, 32, 0],
@@ -142,6 +155,19 @@ pub(crate) fn check() -> Result<(), Failure> {
         value: 0xabcd,
     };
     right(answer == Ok(expected), 4)?;
+
+    // A pause comes after its write, as long as was asked. Without a way to pause there is no going on.
+    let script = &[[8, 1, 0xabcd, 25], [1, 0, 1, 0]];
+    let paused = run_with(script, |registers| {
+        PAUSED.store(0, Relaxed);
+        registers.with_pause(|time| {
+            PAUSED.fetch_add(time, Relaxed);
+        })
+    });
+    let good = paused.0 == Ok(Answer::Nothing) && paused.1[1] == 1 && paused.1[2] == 0xabcd;
+    right(good && PAUSED.load(Relaxed) == 25, 5)?;
+    let stopped = run(script);
+    right(stopped.0 == Err(Fault::Pause) && stopped.1[1] == 0, 6)?;
 
     // What does not fit is refused, and nothing is changed.
     let refused: [(Script<'_>, Fault); 13] = [

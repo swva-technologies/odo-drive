@@ -366,6 +366,14 @@ const FAULTS: &[Fault] = &[
         "an action was done wrongly",
     ),
     replaced(
+        "a write without the pause after it",
+        CARRY,
+        "                machine.pause(pause)?;\n",
+        "                let _ = pause;\n",
+        Gate::Host,
+        "an action was done wrongly",
+    ),
+    replaced(
         "shared memory read twice",
         SHARED,
         "        Ok(unsafe { place.read_volatile() })",
@@ -408,10 +416,18 @@ const FAULTS: &[Fault] = &[
     replaced(
         "a card's register in another place",
         "crates/odo-drive-sd/src/registers.rs",
-        "0x30 | 0x34 | 0x36",
-        "0x34 | 0x36",
+        "0x30 | 0x34 | 0x38",
+        "0x34 | 0x38",
         Gate::Host,
         "a register that is not there",
+    ),
+    replaced(
+        "a card's register that is not read as a word",
+        "crates/odo-drive-sd/src/registers.rs",
+        "width: Width::Word,",
+        "width: Width::Half,",
+        Gate::Host,
+        "not a whole word",
     ),
     replaced(
         "a slot that is not told to change its signals",
@@ -548,6 +564,14 @@ const FAULTS: &[Fault] = &[
         "Supply::Low => (1 << 4, 0)",
         Gate::Machines,
         "raspi5b: the program failed",
+    ),
+    replaced(
+        "a pause that takes no time",
+        "crates/odo-drive-test/src/sd_machine.rs",
+        "    while now() - since <= microseconds.into() {}",
+        "    while now() - since > microseconds.into() {}",
+        Gate::Machines,
+        "raspi4b: a write was lost",
     ),
     replaced(
         "a controller's memory for descriptors at another address",

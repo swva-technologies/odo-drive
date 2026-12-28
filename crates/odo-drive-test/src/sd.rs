@@ -110,7 +110,7 @@ pub(crate) fn replay() -> Result<usize, Failure> {
                 continue;
             }
             lives += 1;
-            for place in [12, 13, 15, 16, 47] {
+            for place in [12, 13, 15, 16, 47, 55] {
                 let same = words[place] == vectors.next()?;
                 ensure(same, "the judge made something else of it", at)?;
             }

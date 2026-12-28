@@ -16,6 +16,7 @@ use crate::vectors::{ensure, Failure, Vectors};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
     Write(u32, u32),
+    Pause(u32),
     Read(u32, u32),
     Board(u32, u32),
     Put(u64, u32),
@@ -89,6 +90,9 @@ impl Machine for Liar {
     }
     fn write(&mut self, register: u32, value: u32) -> Result<(), Fault> {
         self.note(Step::Write(register, value))
+    }
+    fn pause(&mut self, microseconds: u32) -> Result<(), Fault> {
+        self.note(Step::Pause(microseconds))
     }
     fn read(&mut self, register: u32) -> Result<u32, Fault> {
         let value = self.lie();
@@ -184,6 +188,14 @@ fn owes<'a>(action: Action<'_>, steps: &'a [Step], answer: &Answer) -> Option<&'
         {
             Some(rest)
         }
+        (
+            Action::Paced {
+                register,
+                value,
+                pause,
+            },
+            [Step::WritesFirst, Step::Write(r, v), Step::Pause(p), rest @ ..],
+        ) if (register, value, pause) == (*r, *v, *p) => Some(rest),
         (Action::Clean(buffer), [Step::Clean(b), rest @ ..]) if buffer == *b => Some(rest),
         (Action::Refresh(buffer), [Step::Refresh(b), rest @ ..]) if buffer == *b => Some(rest),
         (Action::Read { register }, &[Step::Read(r, value), Step::ReadsFirst, ref rest @ ..])

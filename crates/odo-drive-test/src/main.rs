@@ -10,7 +10,8 @@
 //! * runs the whole SD card driver with controllers and cards that lie, stall and go away (`sd_hostile`);
 //! * does the same with the whole USB driver, controllers and devices (`usb_hostile`), and with the whole Ethernet
 //!   driver (`net_hostile`);
-//! * uses registers and shared memory in ordinary memory, and outside of it (`memory`).
+//! * uses registers and shared memory in ordinary memory, and outside of it (`memory`);
+//! * reads a small device tree (`tree`).
 //!
 //! The bare-metal form also reads a register of QEMU's machine that changes with each read, and counts
 //! instructions. `cargo xtask image` runs both.
@@ -32,12 +33,15 @@ mod net_measure;
 #[cfg(target_os = "none")]
 mod net_packets;
 mod net_written;
+#[cfg(target_os = "none")]
+mod pi4;
 mod sd;
 mod sd_hostile;
 #[cfg(target_os = "none")]
 mod sd_machine;
 mod sd_measure;
 mod sd_written;
+mod tree;
 mod usb;
 mod usb_hostile;
 #[cfg(target_os = "none")]
@@ -54,6 +58,7 @@ fn all() -> Result<[usize; 5], vectors::Failure> {
     lists::replay::<lists::Written>()?;
     hostile::check()?;
     memory::check()?;
+    tree::check()?;
     sd_hostile::check()?;
     usb_hostile::check()?;
     net_hostile::check()?;

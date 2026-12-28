@@ -73,7 +73,7 @@ pub trait Machine {
     fn take(&mut self, address: u64) -> Result<u32, Fault> {
         Err(Fault::Address(address))
     }
-    /// Lets at least so many microseconds pass after the last write to a register has reached the device. Only a driver
+    /// Lets at least so many microseconds pass after the last write to a register. Only a driver
     /// whose controllers can lose a write asks for this.
     fn pause(&mut self, _microseconds: u32) -> Result<(), Fault> {
         Err(Fault::Pause)

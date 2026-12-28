@@ -32,36 +32,41 @@ def half : Dice Nat := do
 /-- One of 64 bits. -/
 def full : Dice Nat := do return (← half) * 2 ^ 32 + (← half)
 
+/-- The address of a descriptor. All of it, up to 16 words, has addresses of 64 bits. -/
+def place : Dice Nat := do return (← full) % (2 ^ 64 - 64)
+
 /-- An action that fits. -/
 def action : Dice Action := do
-  match ← below 7 with
+  match ← below 8 with
   | 0 => return .write (← half) (← half)
   | 1 => return .read (← half)
   | 2 =>
     let n := 1 + (← below 9)
-    return .store (← full) (← (List.range n).mapM fun _ => half) (← below n)
+    return .store (← place) (← (List.range n).mapM fun _ => half) (← below n)
   | 3 =>
     let n := 1 + (← below mostLoaded)
-    return .load (← full) n (← below n)
+    return .load (← place) n (← below n)
   | 4 => return .board (← half) (← half)
   | 5 => return .clean ⟨← full, ← full⟩
+  | 6 => return .paced (← half) (← half) (← half)
   | _ => return .refresh ⟨← full, ← full⟩
 
 /-- The steps of a script that ask for an action. -/
 def script : Action → List Nat
   | .write r v => [1, r, v, 0]
   | .read r => [2, r, 0, 0]
-  | .store a ws last => ws.zipIdx.flatMap (fun (w, k) => [8, k, w, 0]) ++ [3, a, ws.length, last]
+  | .store a ws last => ws.zipIdx.flatMap (fun (w, k) => [9, k, w, 0]) ++ [3, a, ws.length, last]
   | .load a n first => [4, a, n, first]
   | .board r v => [5, r, v, 0]
   | .clean s => [6, s.start, s.length, 0]
   | .refresh s => [7, s.start, s.length, 0]
+  | .paced r v pause => [8, r, v, pause]
 
 /-- Some numbers, after how many there are. -/
 def counted (l : List Nat) : List Nat := l.length :: l
 
-/-- What was found: a kind, four numbers, and some words. The Rust part has 32 bits for a register, its value
-and a word, and says that there is no list if the value is larger, and `2 ^ 32` for such a word. -/
+/-- What was found: a kind, four numbers, and some words. The Rust part has 32 bits for a register, its value,
+a pause and a word, and says that there is no list if a value or a pause is larger, and `2 ^ 32` for such a word. -/
 def found : Found → List Nat
   | .over => [0, 0, 0, 0, 0, 0]
   | .bad => bad
@@ -73,6 +78,7 @@ def found : Found → List Nat
     | .board r v => if v < 2 ^ 32 then [5, r, v, 0, 0, 0] else bad
     | .clean s => [6, s.start, s.length, 0, 0, 0]
     | .refresh s => [7, s.start, s.length, 0, 0, 0]
+    | .paced r v pause => if v < 2 ^ 32 ∧ pause < 2 ^ 32 then [8, r, v, pause, 0, 0] else bad
 where
   /-- No list. -/
   bad := [255, 0, 0, 0, 0, 0]
