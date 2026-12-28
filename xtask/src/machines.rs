@@ -386,16 +386,17 @@ fn one(run: &Run<'_>, work: &Path) -> Result<(), String> {
         }
     }
     let status = child.wait().map_err(said)?;
+    // The Raspberry Pi 4's controller loses a write that comes too soon, and the emulator says so. This comes first,
+    // because a card may then never start.
+    let errors = fs::read_to_string(&log).map_err(said)?;
+    if let Some(lost) = errors.lines().find(|line| line.contains(" lost: ")) {
+        return Err(format!("a write was lost: {lost}"));
+    }
     if !status.success() || !again || real && !well {
         return Err(format!("the program failed: {status}"));
     }
     if fast != 2 {
         return Err(format!("{fast} of 2 starts reached {speed}"));
-    }
-    // The Raspberry Pi 4's controller loses a write that comes too soon, and the emulator says so.
-    let errors = fs::read_to_string(&log).map_err(said)?;
-    if let Some(lost) = errors.lines().find(|line| line.contains(" lost: ")) {
-        return Err(format!("a write was lost: {lost}"));
     }
     look(&card, room).map_err(said)?.map_or(Ok(()), Err)
 }

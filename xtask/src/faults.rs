@@ -569,7 +569,7 @@ const FAULTS: &[Fault] = &[
         "a pause that takes no time",
         "crates/odo-drive-test/src/sd_machine.rs",
         "    while now() - since <= microseconds.into() {}",
-        "    while now() - since > microseconds.into() {}",
+        "    let _ = since + u64::from(microseconds);",
         Gate::Machines,
         "raspi4b: a write was lost",
     ),
