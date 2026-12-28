@@ -310,7 +310,7 @@ def lend (c : Config) (s : State) (stream : Nat) (rings data : Span) : Answer :=
 /-- The caller wants a device cut off. -/
 def cut (c : Config) (s : State) (stream : Nat) : Answer :=
   let key := s.find stream c.devices c.devices
-  if s.phase = running ∧ s.serial < many ∧ key < c.devices ∧ (s.slots key).link = 2 then
+  if s.phase = running ∧ s.serial < many ∧ stream < 2 ^ c.depth ∧ key < c.devices ∧ (s.slots key).link = 2 then
     flushed c { ({ s.put c.devices { Slot.empty with mark := s.serial + 1, stream } with serial := s.serial + 1 }).relink key 1 with key } cutting
       [.store (c.entry stream) [void] 0] [.accepted s.serial (.cut stream)]
   else (s, [], [.refused (.cut stream)])
@@ -391,5 +391,117 @@ abbrev guard : Guard where
   step := step
   opened := opened
   wake := wake
+
+/-! ## The driver as words
+
+The core works on 264 words that belong to its caller and that no device can reach. This part says what they mean, so
+that the theorem about the core is about every content that they can have.
+
+| Words | Hold |
+|---|---|
+| 0 to 7 | the reader's, see `OdoDrive.Actions` |
+| 8 to 21 | what is known of the SMMU and its memory: `configOf` |
+| 30 to 38 | the fields of `State`, in their order, without the places |
+| 56 | the answer: 1 if there is one |
+| 57 to 59 | the news: its kind, and two numbers |
+| 60 | whether a device has its memory, when that was asked: `openedIn` |
+| 64 to 69 | the call: what it is, and its numbers |
+| 96 to 127 | the list of actions |
+| from 128 on | the places of the devices, and one more, eight words each |
+-/
+
+/-- How many words there are. -/
+abbrev room : Nat := 264
+
+/-- The configuration in some words. -/
+def configOf (words : Nat → UInt64) : Config where
+  memory :=
+    { grant := ⟨⟨(words 8).toNat, (words 9).toNat⟩, [⟨(words 20).toNat, (words 21).toNat⟩]⟩
+      addressBits := (words 12).toNat
+      rings := sharingOf (words 10).toNat
+      buffers := sharingOf (words 11).toNat }
+  chip := ⟨(words 13).toNat, decide ((words 14).toNat = 1)⟩
+  depth := (words 15).toNat
+  devices := (words 16).toNat
+  cached := decide ((words 17).toNat = 1)
+  limit := (words 18).toNat
+
+/-- The place with this number in some words. -/
+def slotOf (words : Nat → UInt64) (key : Nat) : Slot where
+  mark := (words (128 + 8 * key)).toNat
+  stream := (words (129 + 8 * key)).toNat
+  link := (words (130 + 8 * key)).toNat
+  start := (words (131 + 8 * key)).toNat
+  length := (words (132 + 8 * key)).toNat
+  data := (words (133 + 8 * key)).toNat
+  size := (words (134 + 8 * key)).toNat
+
+/-- The driver's memory in some words. -/
+def stateOf (words : Nat → UInt64) : State where
+  phase := (words 30).toNat
+  step := (words 31).toNat
+  now := (words 32).toNat
+  rest := (words 33).toNat
+  due := (words 34).toNat
+  bell := (words 35).toNat
+  key := (words 36).toNat
+  serial := (words 37).toNat
+  since := (words 38).toNat
+  slots key := if key < 17 then slotOf words key else .empty
+
+/-- The numbers of a configuration fit together. -/
+def Config.Shaped (c : Config) : Prop :=
+  (c.table ≤ 2 ^ 43 ∧ c.table % 4096 = 0) ∧ (32 ≤ c.memory.addressBits ∧ c.memory.addressBits ≤ 43) ∧ (6 ≤ c.depth ∧ c.depth ≤ 20) ∧
+    (1 ≤ c.devices ∧ c.devices ≤ 16) ∧ c.data.start ≤ 2 ^ 43 ∧ c.data.length ≤ 2 ^ 43
+
+/-- So do those of the driver's memory. Of the places, only the one counts that the phase is about. -/
+def State.Shaped (s : State) : Prop :=
+  s.step ≤ 2 ^ 20 + 1 ∧ s.bell ≤ 4 ∧ s.key ≤ 16 ∧ s.serial ≤ many ∧ (s.slots s.key).stream < 2 ^ 20 ∧
+    (s.phase = drawing → (s.slots s.key).start ≤ 2 ^ 44 ∧ (1 ≤ (s.slots s.key).length ∧ (s.slots s.key).length ≤ 2 ^ 44) ∧
+      (s.slots s.key).data ≤ 2 ^ 44 ∧ 1 ≤ (s.slots s.key).size ∧ (s.slots s.key).size ≤ 2 ^ 44)
+
+/-- The numbers in the words fit together, so that they can say something at all. -/
+def Shaped (words : Nat → UInt64) : Prop := (configOf words).Shaped ∧ (stateOf words).Shaped
+
+instance (words : Nat → UInt64) : Decidable (Shaped words) := by unfold Shaped Config.Shaped State.Shaped; infer_instance
+
+/-- The call in some words. The driver never asks what memory holds, so no call says that. -/
+def callOf (words : Nat → UInt64) : Option (Input Job) :=
+  let n := fun i => (words i).toNat
+  match n 64 with
+  | 0 => some (.time (n 65))
+  | 1 => some (.register (n 65) (n 66))
+  | 2 => some (.submit (.lend (n 65) ⟨n 66, n 67⟩ ⟨n 68, n 69⟩))
+  | 3 => some (.submit (.cut (n 65)))
+  | _ => none
+
+/-- The news in some words. The request that it may be about is the one in the call. Kinds 3 and 4 are about all requests
+with a higher mark than the first number. Kind 5 is about the request that lent memory to a device and the one that cut it off, by their marks. -/
+def newsOf (words : Nat → UInt64) (q : Job) : List (News Job) :=
+  let a := (words 58).toNat
+  let b := (words 59).toNat
+  match (words 57).toNat with
+  | 0 => []
+  | 1 => [.accepted a q]
+  | 2 => [.refused q]
+  | 3 => (tickets (configOf words) (stateOf words) a).map fun k => .finished k none
+  | 4 => (tickets (configOf words) (stateOf words) a).map .returned
+  | _ => [.finished (a - 1) (some 0), .returned (a - 1), .finished (b - 1) (some 0), .returned (b - 1)]
+
+/-- The request in a call. -/
+def asked : Input Job → Job
+  | .submit q => q
+  | _ => .cut 0
+
+/-- What a call has to answer to some words: the configuration, which stays, the new state, the actions and the news.
+`none` if the words are not a driver's, or the call is none. -/
+def stepped (words : Nat → UInt64) : Option (Config × Answer) :=
+  match callOf words with
+  | some i => if Shaped words then some (configOf words, step (configOf words) (stateOf words) i) else none
+  | none => none
+
+/-- Whether the device with the stream in word 65 has its memory. -/
+def openedIn (words : Nat → UInt64) : Bool :=
+  decide ((configOf words).devices ≤ 16) && opened (configOf words) (stateOf words) (words 65).toNat
 
 end OdoDrive.Smmu

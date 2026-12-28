@@ -342,7 +342,7 @@ theorem Good.cuts (z : c.Sizes) (g : Good c s t time loans) (stream : Nat) : Goe
   split
   case isFalse => exact fun n hn => ⟨n, loans, .refuses _ .nil, hn, g⟩
   next h =>
-  obtain ⟨hp, hm, hk, hl⟩ := h
+  obtain ⟨hp, hm, -, hk, hl⟩ := h
   have fi : s.Taken (s.find stream c.devices c.devices) ∧ (s.slots (s.find stream c.devices c.devices)).stream = stream := by
     rcases find_is s stream c.devices c.devices with e | e
     · omega
