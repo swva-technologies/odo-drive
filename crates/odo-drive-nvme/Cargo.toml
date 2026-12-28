@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "odo-drive-nvme"
+description = "A proved driver for NVMe disks"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+odo-drive-core = { path = "../odo-drive-core" }
+
+[lints]
+workspace = true

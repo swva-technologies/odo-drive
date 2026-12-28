@@ -84,4 +84,19 @@ theorem gem_judging : Core.Gem.judger.Promise := Core.Gem.judger_keeps
 /-- The code of the GEM driver. -/
 theorem gem_stepper : Core.Gem.stepper.Promise := Core.Gem.stepper_keeps
 
+/-- The NVMe driver, as every driver. -/
+theorem nvme_driver : Nvme.disk.driver.Promise := Nvme.driver_keeps
+
+/-- And its own promises. -/
+theorem nvme_disk : Nvme.disk.Promise := Nvme.disk_keeps
+
+/-- The judge of an NVMe controller, as a judge. -/
+theorem nvme_judge : Judge.Promise Nvme.Config.Valid Nvme.Config.memory Nvme.Config.Agrees Nvme.judge := Nvme.judge_keeps
+
+/-- The code of that judge. -/
+theorem nvme_judging : Core.Nvme.judger.Promise := Core.Nvme.judger_keeps
+
+/-- The code of the NVMe driver. -/
+theorem nvme_stepper : Core.Nvme.stepper.Promise := Core.Nvme.stepper_keeps
+
 end OdoDriveAudit
