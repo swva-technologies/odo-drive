@@ -72,6 +72,8 @@ struct Controller {
     registers: [u32; 0x60 / 4],
     /// Whether time was let pass since the last write to them.
     paused: bool,
+    /// How many microseconds passed in this way since the last look.
+    waited: u32,
     /// Whether it was told to reset itself, and did not say yet that it has.
     resetting: bool,
     /// The interrupt status, and the number of the last command.
@@ -137,6 +139,7 @@ impl Controller {
             table: [0; TABLE as usize / 4],
             registers: [0; 0x60 / 4],
             paused: true,
+            waited: 0,
             resetting: false,
             status: 0,
             index: 0,
@@ -472,6 +475,7 @@ impl Machine for Controller {
     fn pause(&mut self, microseconds: u32) -> Result<(), Fault> {
         // Four periods of 400 kHz.
         self.paused |= microseconds >= 10;
+        self.waited += microseconds;
         Ok(())
     }
 
@@ -604,6 +608,8 @@ struct Seen {
     /// Cards that can be used at 3.3 volts, although all could do 1.8.
     fell: usize,
     most_steps: usize,
+    /// How long the driver paused in one call at most, in microseconds.
+    longest_wait: u32,
 }
 
 /// What a caller knows of its request.
@@ -811,6 +817,8 @@ fn life(seed: u64, told: Option<u64>, memory: &mut Memory, seen: &mut Seen) -> R
         ensure(!late, "it asks to be called after a request's time", at)?;
         seen.most_steps = seen.most_steps.max(machine.steps);
         machine.steps = 0;
+        seen.longest_wait = seen.longest_wait.max(machine.waited);
+        machine.waited = 0;
         if let Some(what) = machine.wrong {
             return Err(Failure(what, at));
         }
@@ -1056,5 +1064,7 @@ pub(crate) fn check() -> Result<(), Failure> {
         && seen.to_end >= 20;
     ensure(enough, "too little happened", seen.good)?;
     // A table of 128 entries with 3 words each, and 128 buffers to clean and to refresh.
-    ensure(seen.most_steps < 700, "a call was long", seen.most_steps)
+    ensure(seen.most_steps < 700, "a call was long", seen.most_steps)?;
+    let waited = seen.longest_wait as usize;
+    ensure(waited <= 100, "a call paused for long", waited)
 }

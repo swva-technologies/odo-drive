@@ -40,6 +40,7 @@ Each is a named assumption and a part of the statements' meaning. None is an axi
 | A6 | A bus address in the grant leads to the memory that the caller means, and to nothing else | the caller, or the firmware that set up the bridge |
 | A7 | Lean's kernel and its three standard axioms, its compiler to C, the C compiler, the linker and Rust | |
 | A8 | A controller that finds a descriptor to be the driver's does not use its other words. Before it uses them it reads the word that says whose it is again, or reads it first | a controller that reads the words of a descriptor in another order and does not look again |
+| A9 | An SD card's controller takes every write to a register. Some lose one that follows another too soon while the card's clock is slow. Ten microseconds after the one before, or with a fast clock, none is lost | a register that does not hold what was written. The driver does not read them back |
 
 **A8 is all that is left to assume about descriptors that change.** The drivers store nothing where the controller may be
 at work (`Driver.Promise.stores_free`), so it never finds a mix of old and new words in a descriptor that is its own. What it

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-/* A plain image for a real Raspberry Pi 5, whose firmware puts it at the address
+/* A plain image for a real Raspberry Pi 5 or 4, whose firmware puts it at the address
    that `config.txt` names. Nobody clears memory for it, so nothing may rely on that. */
 ENTRY(entry)
 OUTPUT_FORMAT(binary)

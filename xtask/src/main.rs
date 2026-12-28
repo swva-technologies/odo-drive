@@ -18,7 +18,7 @@ const HELP: &str = "\
 cargo xtask <command>
 
   setup     install the pinned Lean toolchain
-  emulator  build the emulated Raspberry Pi 5 from its pinned commit, once
+  emulator  build the emulated Raspberry Pis from their pinned commit, once
   fmt       rustfmt; with --check, only look
   lint      clippy, where unsafe stands, the text checks, the versions, markdownlint and shellcheck
   test      the tests of the tools

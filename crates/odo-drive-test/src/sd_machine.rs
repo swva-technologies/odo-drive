@@ -85,8 +85,8 @@ pub(crate) const fn raised(number: usize) -> (usize, u32) {
     (0x1f_0010_8108 + number / 32 * 4, 1 << (number % 32))
 }
 
-/// Runs everything on the machine with this name and this device tree. `false` if it has no controller that is known here.
-pub(crate) fn run(name: &str, tree: &[u8], out: &mut impl Write) -> Result<bool, Failure> {
+/// Runs everything on the machine with this name, and with this device tree if it is a real board. `false` if it has no controller that is known here.
+pub(crate) fn run(name: &str, tree: Option<&[u8]>, out: &mut impl Write) -> Result<bool, Failure> {
     // The Raspberry Pi 5 of `rpi5_machine`, with the board part of its chip.
     if name.contains("raspi5b") {
         let place = Place {
@@ -114,19 +114,19 @@ pub(crate) fn run(name: &str, tree: &[u8], out: &mut impl Write) -> Result<bool,
         }
     } else if name.contains("raspi4b") {
         // On most of these chips the controller finds the memory at 0xc0000000. The firmware changes the tree on the others.
-        let above = tree::above(tree, b"emmc2bus");
-        let _ = match above {
-            Some(above) => writeln!(out, "the controller finds the memory at {above:#x}"),
-            None => writeln!(
-                out,
-                "no device tree says where the controller finds the memory"
-            ),
-        };
+        // The emulated one is of those, and gets no tree.
+        let none = Failure(
+            "no device tree says where the controller finds the memory",
+            0,
+        );
+        let above = tree.map_or(Some(0), |tree| tree::above(tree, b"emmc2bus"));
+        let above = above.ok_or(none)?;
+        let _ = writeln!(out, "the controller finds the memory at {above:#x}");
         let place = Place {
             registers: 0xfe34_0000,
             pending: pending(0xff84_1000, 126),
             bits: 32,
-            above: above.unwrap_or(0),
+            above,
             slot: pi4::slot,
         };
         on(&place, &bcm2711::BOARD, BoardRegisters::none, out)?;

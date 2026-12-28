@@ -52,7 +52,7 @@ pub(crate) fn emulator() -> bool {
     let stamp = home.join("built");
     let wanted = format!("{COMMIT}\n{DEVICES}{CONFIGURE}\n");
     if fs::read_to_string(&stamp).is_ok_and(|built| built == wanted) {
-        println!("the emulated Raspberry Pi 5 is there");
+        println!("the emulated Raspberry Pis are there");
         return true;
     }
     // Another commit changes other files of QEMU, and would not go over what the one before left there.
@@ -264,6 +264,36 @@ pub(crate) fn both(root: &Path) -> bool {
     good
 }
 
+/// Where [`firmware_of_a_pi4`] lies.
+const FIRMWARE: u32 = 0x1f_0000;
+
+/// What a Raspberry Pi 4's firmware leaves behind, as far as the program sees it: a few instructions that start the program with the
+/// address of a device tree, and that tree. It says that the SD card's controller finds the memory where the processor does,
+/// as on the newest stepping, which the emulated one is.
+fn firmware_of_a_pi4() -> Vec<u8> {
+    let text = |text: &[u8; 4]| u32::from_be_bytes(*text);
+    // Put 0x1f0010 into x0 and 0x200000 into x1, and go there.
+    let code = [0xd2a0_03e0, 0xf280_0200, 0xd2a0_0401, 0xd61f_0020_u32];
+    let structure = [
+        // The root, and the bus in it.
+        [1, 0, 1, text(b"emmc"), text(b"2bus"), 0].as_slice(),
+        // Its first property, with 20 bytes: from address 0 there to address 0 here, for 1 GiB.
+        &[3, 20, 0, 0, 0, 0, 0, 0x4000_0000],
+        // The end of both, and of all.
+        &[2, 2, 9],
+    ]
+    .concat();
+    let names = [text(b"dma-"), text(b"rang"), text(b"es\0\0")];
+    let begin = 40;
+    let after = begin + 4 * structure.len() as u32;
+    let length = after + 4 * names.len() as u32;
+    let head = [0xd00d_feed, length, begin, after, 0, 17, 16, 0, 0, 0];
+    let tree = [&head, structure.as_slice(), &names].concat();
+    let code = code.into_iter().flat_map(u32::to_le_bytes);
+    code.chain(tree.into_iter().flat_map(u32::to_be_bytes))
+        .collect()
+}
+
 /// A run of the test program on one machine.
 struct Run<'a> {
     /// What it is called here.
@@ -307,11 +337,17 @@ fn one(run: &Run<'_>, work: &Path) -> Result<(), String> {
     command.arg(format!("if=sd,id=card,format=raw,file={}", card.display()));
     command.args(["-d", "guest_errors", "-D"]).arg(&log);
     if real && pi4 {
-        // QEMU would put a kernel elsewhere than the firmware does.
-        command.args(["-serial", "chardev:out", "-device"]);
-        command.arg(format!(
-            "loader,cpu-num=0,addr=0x200000,force-raw=on,file={program}"
-        ));
+        // QEMU would put a kernel elsewhere than the firmware does. So this does what the firmware does.
+        let firmware = work.join("firmware");
+        fs::write(&firmware, firmware_of_a_pi4()).map_err(said)?;
+        command.args(["-serial", "chardev:out"]);
+        for part in [
+            format!("addr={FIRMWARE:#x},cpu-num=0,file={}", firmware.display()),
+            format!("addr=0x200000,file={program}"),
+        ] {
+            command.arg("-device");
+            command.arg(format!("loader,force-raw=on,{part}"));
+        }
     } else if real {
         command.args(["-serial", "chardev:out", "-kernel"]);
         command.arg(program.to_string());

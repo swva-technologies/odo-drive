@@ -50,7 +50,7 @@ extern "C" fn run(tree: *const u8) -> ! {
     // Without a command line, or on a board, everything else runs first.
     if outside::EMULATED {
         let name = outside::machine(&mut line);
-        match machine(name, &[], &mut out) {
+        match machine(name, None, &mut out) {
             Ok(false) => {}
             result => finish(result.map(|_| ())),
         }
@@ -65,7 +65,7 @@ extern "C" fn run(tree: *const u8) -> ! {
             "hostile devices, registers and shared memory: as they should be"
         );
         if !outside::EMULATED {
-            let known = machine(outside::machine(&mut line), described(tree), &mut out)?;
+            let known = machine(outside::machine(&mut line), Some(described(tree)), &mut out)?;
             return ensure(known, "this test is not for this board", 0);
         }
         measure(&mut out)?;
@@ -90,8 +90,8 @@ fn described<'a>(tree: *const u8) -> &'a [u8] {
     }
 }
 
-/// Runs a driver on the machine with this name. `false` if it is not known.
-fn machine(name: &str, tree: &[u8], out: &mut Console) -> Result<bool, Failure> {
+/// Runs a driver on the machine with this name, and with this device tree if it is a real board. `false` if it is not known.
+fn machine(name: &str, tree: Option<&[u8]>, out: &mut Console) -> Result<bool, Failure> {
     let mut known = crate::net_machine::run(name, out);
     if known == Ok(false) {
         known = crate::usb_machine::run(name, out);

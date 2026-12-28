@@ -13,7 +13,7 @@ From the device trees and drivers of Linux 7.4. "Served" means by a driver that 
 | Board | Processor | SD card slot | USB sockets | Wired network |
 |---|---|---|---|---|
 | Pi 5 | BCM2712, Cortex-A76 | SDHCI: served | two DWC3 with xHCI, in RP1: served | GEM, in RP1: served |
-| Pi 4 B, Pi 400 | BCM2711, Cortex-A72 | SDHCI (`bcm2711-emmc2`): step 11 | xHCI (VIA VL805, on PCIe): step 12 | GENET version 5: step 13 |
+| Pi 4 B, Pi 400 | BCM2711, Cortex-A72 | SDHCI (`bcm2711-emmc2`): served | xHCI (VIA VL805, on PCIe): step 12 | GENET version 5: step 13 |
 | Compute Module 4 | the same | the same, if it has no soldered memory | an xHCI in the chip (step 12), or a DWC2 (step 15) | GENET: step 13 |
 | Pi 3 B, Pi 2 B version 1.2 | BCM2837, Cortex-A53 | SDHCI without DMA (`bcm2835-sdhci`): step 14 | DWC2: step 15 | LAN9514, a USB device: step 16 |
 | Pi 3 B+ | the same | the same | the same | LAN7515, a USB device: step 16 |
@@ -35,9 +35,9 @@ commands than an SD card; Wi-Fi; NVMe on PCIe; and the Pi 5's own USB-C port.
 
 | Finding | Source | What it means |
 |---|---|---|
-| The Pi 4's SDHCI takes only accesses of 32 bits. The driver uses 8 and 16 bits for most registers | `sdhci-iproc.c` | The driver cannot work there today. One write then hits two registers at once, such as Transfer Mode and Command, and the model has to say so |
-| It can lose the second of two writes to one word that follow each other within a few clocks of the card | the same | Block Size with Block Count, and Transfer Mode with Command, are written together |
-| It says version 3.00, ADMA2, addresses of 32 bits, 100 MHz, SDR50 and DDR50, but not SDR104 | Capabilities `0x45ee6432` and `0x0000a525`, from the log of a user's Pi 4 | The judge accepts it. The driver now tries 1.8 volts only where there is SDR104 (decision D50), so it would stay at 50 MHz |
+| The Pi 4's SDHCI takes only accesses of 32 bits. The driver uses 8 and 16 bits for most registers | `sdhci-iproc.c` | One write then hits two registers at once, such as Transfer Mode and Command, and the model has to say so. Step 11 settled it: the driver uses only such words, on every controller (decision D68) |
+| It can lose the second of two writes to one word that follow each other within a few clocks of the card | the same | Block Size with Block Count, and Transfer Mode with Command, are written together, and a pause follows each write while the clock is slow (decision D69) |
+| It says version 3.00, ADMA2, addresses of 32 bits, 100 MHz, SDR50 and DDR50, but not SDR104 | Capabilities `0x45ee6432` and `0x0000a525`, from the log of a user's Pi 4 | The judge accepts it. Up to 0.1.14 the driver tried 1.8 volts only where there is SDR104, so it would have stayed at 50 MHz. Now it takes SDR50 there (decision D70) |
 | On some revisions it reaches only the first 1 GiB of memory, at the bus addresses from `0xc0000000` on | `bcm2711.dtsi` | The caller's to keep (duty C2). The firmware writes the true range into the device tree |
 | What is behind the Pi 4's PCIe reaches only the first 3 GiB | the same | The same |
 | The VL805 reads up to four entries past the end of a ring, and cannot use addresses from 64 GiB on although it says that it can | `xhci-pci.c`, the second since after Linux 6.18 | Step 10 settled both: every xHCI may read ahead in the model, and `Chip::VL805` says how far it reaches. The Pi 4 has at most 8 GiB, so the second matters on other boards |
@@ -51,11 +51,11 @@ commands than an SD card; Wi-Fi; NVMe on PCIe; and the Pi 5's own USB-C port.
 ## Machines for the tests
 
 QEMU 11.2 has a Pi 4 and a Pi 3, and `rpi5_machine` builds that QEMU. On 27 December 2026 Debian's kernel 6.12 ran on both with
-QEMU 11.2.0 as released. "Seen" is what Linux did there. None of our drivers has run on either.
+QEMU 11.2.0 as released. "Seen" is what Linux did there. None of our drivers had run on either then. Since step 11 the one for SD cards runs on `raspi4b`.
 
 | Controller | First machine | Second machine | Seen | What is missing |
 |---|---|---|---|---|
-| SDHCI of the Pi 4 | `raspi4b` | those of step 3 | Linux read a card, without DMA | This SDHCI has no ADMA2, says other capabilities than the real one, takes any width of access, and gets no card from `-drive if=sd` |
+| SDHCI of the Pi 4 | `raspi4b` | those of step 3 | Linux read a card, without DMA. This driver runs, with it | In QEMU as released, this SDHCI has no ADMA2, says other capabilities than the real one, takes any width of access, and gets no card from `-drive if=sd`. `rpi5_machine` has had all of it since commit `38a9344` |
 | xHCI behind the Pi 4's PCIe | `raspi4b` with `qemu-xhci` | those of step 4 | Linux found a keyboard | QEMU has no VL805. Its PCIe has one fixed window, at PCI address `0xc0000000`, and no MSI |
 | GENET | `raspi4b` | **none** | Linux got an address by DHCP | The model always writes the whole buffer, with a status block of 64 bytes and 2 more in front of the frame |
 | SDHCI without DMA | `raspi3b` | `raspi4b` as it is | on `raspi4b` as above. On `raspi3b` Linux used SDHOST | On `raspi3b` the pins of the slot have to be switched first |
@@ -78,12 +78,31 @@ how many bits of an address it can use, which is `Chip::VL805`, and that it read
 | Row | Work | Needs |
 |---|---|---|
 | 11.1 | `rpi5_machine`: the Pi 4's SDHCI with a card, ADMA2, the real capabilities, and only accesses of 32 bits | |
-| 11.2 | The model: one write to a word that holds two or more registers. The way of access is a field of the configuration, set by the board part. The promise `writes_known` speaks of whole words | |
+| 11.2 | The model: one write to a word that holds two or more registers. The promise `writes_known` speaks of whole words. Planned was a field of the configuration for the way of access. It was not needed (decision D68) | |
 | 11.3 | The driver and its core: registers that share a word are written together, and a pause after a write while the card's clock is slow, with proof | 11.2 |
 | 11.4 | SDR50 where a controller has no SDR104. This changes decision D50 | 11.3 |
 | 11.5 | The board part `bcm2711`, and in `docs/CALLER.md` how a Pi 4 switches its slot: by its firmware | 11.3 |
 | 11.6 | Tests on `raspi4b`, and again on the Pi 5 and Versal. Instruction counts for the Pi 5 must not grow by more than 3 in 100 | 11.1, 11.4, 11.5 |
 | 11.7 | The board test for a Pi 4: the program starts on both boards, and the SD card's part runs | 11.6 |
+
+All of it is built. The test on a real Pi 4 ([`BOARD_TEST.md`](../docs/BOARD_TEST.md)) has not been run.
+
+**What it costs.** Instructions under QEMU, `cargo xtask image`, on 28 December 2026. They are no times.
+
+| | Before | After |
+|---|---|---|
+| Judge the controller, once at the start, with its accesses | 4,722 | 4,747 |
+| Take a read or write in 1 buffer, by the core, with care for the cache | 310 | 310 |
+| From the interrupt to the end of such a read | 306 | 304 |
+| Read 4 KiB, by the whole driver | 1,845 | 1,564 |
+| The bare accesses in that | 432 | 112 |
+
+A request takes one register write less, and all registers have one width now, so finding a register costs less. The start of
+a card has 57 writes at 3.3 volts and about 65 at 1.8, each with a pause of 10 microseconds. Beside that a start takes 10 milliseconds or more at 3.3 volts, and
+70 or more where the slot is switched.
+
+The Rust versions of the cores that are measured beside them are no longer inlined, as the cores are not. Before, a change in one file
+moved the counts of others by a tenth.
 
 ## Step 12: USB on the Pi 4
 

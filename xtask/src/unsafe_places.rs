@@ -36,6 +36,7 @@ const ALLOWED: &[(&str, Option<usize>)] = &[
     ("crates/odo-drive-test/src/memory.rs", Some(1)),
     ("crates/odo-drive-test/src/sd_measure.rs", Some(4)),
     ("crates/odo-drive-test/src/sd_machine.rs", None),
+    ("crates/odo-drive-test/src/pi4.rs", None),
     ("crates/odo-drive-test/src/usb_machine.rs", None),
     ("crates/odo-drive-test/src/net_machine.rs", None),
     ("crates/odo-drive-test/src/net_measure.rs", Some(4)),

@@ -21,12 +21,13 @@ theorems hold only if the duties are kept.
 | C11 | If an SD card's slot was called `Switched`: after `Driver::new` and after each call, give the slot what `Driver::supply` says, before the next call. `Off` is no power and signals at 3.3 volts. If the slot is `Fixed`, hand over a card whose signals are at 3.3 volts |
 | C12 | If an xHCI controller is a `Chip` that `keeps` upper halves, such as the uPD72020x: make sure that nobody, firmware included, gave it an address of 4 GiB or above since it last had no power |
 | C13 | Say truthfully which chip a controller is: `Chip` for USB, `reach` in the `Board` for an SD card. Look in [`SOURCES.md`](SOURCES.md). The controller does not say it |
+| C14 | Give the registers of an SD card's controller a way to pause: `Registers::with_pause`. It returns after at least as many microseconds as it is told, by a clock that runs whatever the device does. On Arm, put a `dsb` before looking at the clock |
 
 ## The SD card driver
 
 `odo_drive_sd::Driver` is the whole interface. All times are in microseconds, from a clock of the caller's.
 
-1. Make a `Device` of `odo-drive-core`: the registers with the layout `Sdhci`, those of the board part, the memory
+1. Make a `Device` of `odo-drive-core`: the registers with the layout `Sdhci` and a pause (duty C14), those of the board part, the memory
    for descriptors and up to 15 ranges for buffers, each with its `Cache`. Memory for descriptors of 1,536 bytes is
    enough for the most buffers that a request can have.
 2. `Driver::new` reads three registers and says whether the controller can be served, or why not. It takes a `Slot`,
@@ -42,8 +43,12 @@ theorems hold only if the duties are kept.
   names, or until the next call, whichever the caller likes. Nothing is lost: the driver looks at the controller itself.
 - **A card that is pulled out** is noticed at the next request, which fails. A caller that hears of it earlier, from
   the slot's own pin, can send a flush.
+- **All registers are used as words of 32 bits,** because some controllers take nothing else. A caller that hands the accesses on, such as
+  a program that stands between, has to let them through whole.
+- **The driver pauses** for 10 microseconds after each write while a card starts, a few times in one call at most. It does not pause
+  while requests run.
 - **Signals at 1.8 volts** (`Slot::Switched`). A card that can runs in SDR104, at up to 208 MHz, or in SDR50, at up to
-  100 MHz. Every start of a card then begins without power for 50 milliseconds. The card gets power and signals of the right
+  100 MHz. A controller without SDR104, such as the Raspberry Pi 4's, runs it in SDR50. Every start of a card then begins without power for 50 milliseconds. The card gets power and signals of the right
   level by duty C11, and has up to 10 milliseconds to settle each time. If that is not kept, or the card or the wires
   do not bear it, the driver goes back to 3.3 volts after three tries. A controller that switches the slot by its own
   Power Control and Host Control 2 needs no help: then C11 is kept by doing nothing.
@@ -163,3 +168,22 @@ sheet. None of it was checked on a board.
   clock runs and follows the speed. It also has a mask for interrupts, which is 0 then. Linux does not use that block, so
   the driver does not either. If no interrupt comes, look at that mask. How many queues this GEM has, how far it reads ahead and whether it takes long addresses, the driver reads
   itself, and refuses what it cannot serve.
+
+## What is assumed of a Raspberry Pi 4
+
+Read on 28 December 2026 in Linux 6.18: its device tree files, `sdhci-iproc.c`, `gpio-raspberrypi-exp.c` and `bcm2835-mailbox.c`. None
+of it was checked on a board. Only the SD card is served so far.
+
+- **The controller** is `brcm,bcm2711-emmc2`, with registers at `0xfe340000` and interrupt 126 of the devices (158 counted from
+  0). It needs no board registers: use `bcm2711::BOARD` with `BoardRegisters::none()`, and 32 bits for the addresses.
+- **Addresses.** On most of these chips the controller finds the memory at `0xc0000000`, and only the first GiB of it. So the
+  device's address is the processor's with `0xc0000000` added (duty C2), and all memory for this device has to lie in that GiB. The later stepping
+  C0 has the processor's addresses. The firmware writes into the device tree which it is: read `dma-ranges` of the
+  node `emmc2bus`, and do not guess.
+- **The slot** is switched by the firmware. The two pins belong to a chip that only the firmware reaches. Pin 6 of that chip is high for
+  power, and pin 4 is high for signals at 1.8 volts, which Linux gives 5 milliseconds to settle. The caller asks through
+  the mailbox at `0xfe00b880`, channel 8, with the tag `0x00038043` (set up a pin and its level) or `0x00038041` (its level only). The
+  firmware counts these pins from 128 on, so they are 134 and 132. Its answer has 0 in place of the pin if all went
+  well. `crates/odo-drive-test/src/pi4.rs` does it. A caller that must not reach the mailbox uses `Slot::Fixed`.
+- **A card in the slot** is not reported: the board's device tree says that the pin for it cannot be used. The driver looks once a second.
+- **Caches.** The controller does not snoop.

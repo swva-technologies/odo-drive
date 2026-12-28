@@ -16,9 +16,9 @@ odo-drive-usb = { path = "../odo-drive-usb" }
 odo-drive-net = { path = "../odo-drive-net" }
 
 [features]
-# For a real Raspberry Pi 5: a plain image that talks through the serial port.
+# For a real Raspberry Pi 5 or 4: a plain image that talks through the serial port.
 board = []
-# The same, for the test of USB and not of the SD card.
+# The same for a Raspberry Pi 5 only, for the test of USB and not of the SD card.
 usb = ["board"]
 # And for that of Ethernet.
 net = ["board"]
