@@ -163,6 +163,20 @@ theorem wrote_other {t : Trace} {a last x v : Nat} {ws : List Nat} (hx : x < a �
     Trace.Wrote (.store a ws last :: t) x v ↔ t.Wrote x v := by
   rw [Trace.Wrote, ite_eq_right (by omega)]
 
+/-- What was written is what is there. -/
+theorem wrote_word {t : Trace} {x v w : Nat} (h : t.Wrote x v) (h' : t.Word x w) : w = v := by
+  induction t with
+  | nil => exact h.elim
+  | cons e t ih =>
+    cases e with
+    | store a ws last =>
+      unfold Trace.Wrote at h
+      unfold Trace.Word at h'
+      split at h
+      · next p => rw [ite_eq_left p, h] at h'; cases h'; rfl
+      · next p => rw [ite_eq_right p] at h'; exact ih h h'
+    | write | read | load | board => exact ih h h'
+
 /-! ## Lists of actions -/
 
 /-- What some actions add to the trace. -/

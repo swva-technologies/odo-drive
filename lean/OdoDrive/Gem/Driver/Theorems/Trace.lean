@@ -34,20 +34,6 @@ theorem holds_other {t : Trace} {i j a b h a' b' h' last : Nat} (ne : i ≠ j) (
   rw [ite_eq_left w] at e
   exact (wrote_other (by omega)).mpr (hh.2.2 w)
 
-/-- What was written is what is there. -/
-theorem wrote_word {t : Trace} {x v w : Nat} (h : t.Wrote x v) (h' : t.Word x w) : w = v := by
-  induction t with
-  | nil => exact h.elim
-  | cons e t ih =>
-    cases e with
-    | store a ws last =>
-      unfold Trace.Wrote at h
-      unfold Trace.Word at h'
-      split at h
-      · next p => rw [ite_eq_left p, h] at h'; cases h'; rfl
-      · next p => rw [ite_eq_right p] at h'; exact ih h h'
-    | write | read | load | board => exact ih h h'
-
 /-- An action that the driver may take, if it writes only these descriptors. It has no use for a pause. -/
 def Fine (c : Config) (t : Trace) (P : Nat → Prop) : Action → Prop
   | .write r v => Aim c r v ∧ (r = control → bit v 2 ∨ bit v 3 → Set c t)
