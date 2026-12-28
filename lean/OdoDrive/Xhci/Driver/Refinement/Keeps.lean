@@ -17,7 +17,7 @@ variable {w : Nat → UInt64} {q : Work} {m : M} {s : State} {e : Nat} {l : List
 theorem Ends.more {a : Answer} {x y : Nat} (h : Ends w q x m a) (hy : x ≤ y) : Ends w q y m a :=
   ⟨h.is_, h.first, Nat.le_trans h.most hy⟩
 
-theorem loaded_ends (h : Is w q m s 800 [] {}) (k : Known w) {at_ first a b d c : UInt64} {most : Nat} (hm : 822 ≤ most) :
+theorem loaded_ends (h : Is w q m s 800 [] {}) (k : Known w) {at_ first a b d c : UInt64} {most : Nat} (hm : 826 ≤ most) :
     Ends w q most (loaded m at_ first a b d c)
       (OdoDrive.Xhci.loaded (configOf w) s at_.toNat [a.toNat, b.toNat, d.toNat, c.toNat] first.toNat) := by
   have ev := eventAt_toNat h k h.g_turn' h.turn_lt
@@ -47,7 +47,7 @@ theorem loaded_ends (h : Is w q m s 800 [] {}) (k : Known w) {at_ first a b d c 
   simp only [ite_eq_right (not_not_intro lap)]
   have entry : (a + 4294967296 * b).toNat = wide a.toNat b.toNat := by
     unfold wide; rw [UInt64.toNat_add, UInt64.toNat_mul]; simp only [UInt64.reduceToNat]; omega
-  have r := event_ends h k (d := d) (c := c) entry (Nat.le_refl 813)
+  have r := event_ends h k (d := d) (c := c) entry (Nat.le_refl 817)
   obtain ⟨n, hn, i⟩ := r.is_
   have ph := i.g_phase
   simp only [ph]
@@ -237,9 +237,15 @@ theorem shapes_iff : shapes m = true ↔ OdoDrive.Xhci.Shaped m.words := by
   unfold shapes OdoDrive.Xhci.Shaped
   simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, eq_iff, UInt64.lt_iff_toNat_lt,
     UInt64.le_iff_toNat_le, Mem.get_eq, UInt64.reduceToNat, Nat.reducePow, Nat.reduceSub, UInt64.toNat_mod]
-  refine and_congr_right fun _ => and_congr_right fun _ => and_congr_right fun _ => and_congr_right fun h1 => and_congr_right fun h2 => ?_
+  refine and_congr_right fun h0 => and_congr_right fun _ => and_congr_right fun _ => and_congr_right fun h1 => and_congr_right fun h2 => ?_
   have : (m.words 18).toNat * (m.words 19).toNat ≤ 134217728 * 128 := Nat.mul_le_mul h1 h2
-  rw [UInt64.toNat_mul, Nat.mod_eq_of_lt (by omega)]
+  have lg : (18446744073709289472 - 65536 * m.words 14).toNat = 18446744073709289472 - 65536 * (m.words 14).toNat := by
+    have e : (65536 * m.words 14).toNat = 65536 * (m.words 14).toNat := by rw [UInt64.toNat_mul]; simp only [UInt64.reduceToNat]; omega
+    rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr (by rw [e]; simp only [UInt64.reduceToNat]; omega)), e]; rfl
+  have z : m.words 55 ≠ 0 ↔ ¬ (m.words 55).toNat = 0 := not_congr (by rw [eq_iff]; rfl)
+  rw [UInt64.toNat_mul, Nat.mod_eq_of_lt (by omega), lg, z]
+  refine and_congr_right fun _ => and_congr_right fun _ => and_congr_right fun _ => and_congr_right fun _ => and_congr ?_ Iff.rfl
+  omega
 
 /-- **A call that has an answer:** it is the one of the specification. -/
 theorem step_ends (hr : m.rounds = 0) {i : OdoDrive.Input Work} (hi : OdoDrive.Xhci.callOf m.words = some i)
@@ -339,7 +345,7 @@ theorem Is.config (h : Is w q m s e l n) (k : Known w) : configOf m.words = conf
   have f := fun j hj => h.fixed j hj
   have wp : (w 15).toNat ≤ 32 := by have := k.ports; simpa [configOf] using this
   unfold configOf OdoDrive.Xhci.chipOf
-  rw [f 53 (by unfold Fixed; omega), f 54 (by unfold Fixed; omega), f 9 (by unfold Fixed; omega), f 10 (by unfold Fixed; omega), f 11 (by unfold Fixed; omega), f 12 (by unfold Fixed; omega),
+  rw [f 53 (by unfold Fixed; omega), f 54 (by unfold Fixed; omega), f 55 (by unfold Fixed; omega), f 9 (by unfold Fixed; omega), f 10 (by unfold Fixed; omega), f 11 (by unfold Fixed; omega), f 12 (by unfold Fixed; omega),
     f 13 (by unfold Fixed; omega), f 14 (by unfold Fixed; omega), f 15 (by unfold Fixed; omega), f 16 (by unfold Fixed; omega),
     f 17 (by unfold Fixed; omega), f 18 (by unfold Fixed; omega), f 19 (by unfold Fixed; omega), f 20 (by unfold Fixed; omega),
     f 21 (by unfold Fixed; omega), f 22 (by unfold Fixed; omega), f 23 (by unfold Fixed; omega)]
@@ -391,10 +397,10 @@ theorem step_shaped {words : Nat → UInt64} {i : Input Work} (hi : OdoDrive.Xhc
   have b := x.bounded
   rw [← x.state] at b
   have f := fun j hj => x.fixed j hj
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, -⟩ := sh
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, hL, -⟩ := sh
   unfold OdoDrive.Xhci.Shaped
   rw [f 14 (by unfold Fixed; omega), f 15 (by unfold Fixed; omega), f 17 (by unfold Fixed; omega), f 18 (by unfold Fixed; omega),
-    f 19 (by unfold Fixed; omega), f 21 (by unfold Fixed; omega), f 23 (by unfold Fixed; omega)]
-  exact ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, b.kind, b.slot, b.first, b.second, b.serial⟩
+    f 19 (by unfold Fixed; omega), f 21 (by unfold Fixed; omega), f 23 (by unfold Fixed; omega), f 55 (by unfold Fixed; omega)]
+  exact ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, hL, b.kind, b.slot, b.first, b.second, b.serial⟩
 
 end OdoDrive.Core.Xhci

@@ -373,7 +373,7 @@ def contexts (c : Config) (s : State) : List Action :=
   else []
 
 /-- The endpoint that a command is about. Only one of type 15 is about one: Stop Endpoint, for the lane `cleared`. -/
-def State.target (s : State) : Nat := if s.kind = 15 then (s.lanes (4 * s.slot + s.cleared)).door % 32 else 0
+def State.target (s : State) : Nat := if s.kind = 15 then (s.lanes (4 * s.slot + s.cleared % 4)).door % 32 else 0
 
 /-- Gives the controller the command that the state names. -/
 def send (c : Config) (s : State) : State × List Action :=
@@ -781,6 +781,7 @@ def Shaped (words : Nat → UInt64) : Prop :=
   (words 14).toNat ≤ 32 ∧ (words 15).toNat ≤ 32 ∧ ((words 17).toNat = 32 ∨ (words 17).toNat = 64) ∧
     (words 18).toNat ≤ 2 ^ 27 ∧ (words 19).toNat ≤ 128 ∧ (words 18).toNat * (words 19).toNat ≤ (words 23).toNat ∧
     (words 23).toNat % 64 = 0 ∧ (words 23).toNat ≤ 2 ^ 64 - 2 ^ 18 ∧ (words 21).toNat ≤ 2 ^ 64 - 2 ^ 18 ∧
+    (words 55 ≠ 0 → (words 21).toNat + 65536 * (words 14).toNat ≤ 2 ^ 64 - 2 ^ 18) ∧
     (words 30).toNat ≤ 15 ∧ (words 31).toNat ≤ 32 ∧ (words 38).toNat < 32 ∧ (words 41).toNat < 32 ∧
     (words 49).toNat ≤ tickets
 

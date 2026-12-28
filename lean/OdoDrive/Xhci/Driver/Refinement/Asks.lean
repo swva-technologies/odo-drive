@@ -38,21 +38,32 @@ theorem command_ends (h : Is w q m s e (OdoDrive.Xhci.contexts (configOf w) s) n
   have p7 := add_place (d := 7) (D := 7) he rfl (by omega)
   have p14 := add_place (d := 14) (D := 14) he rfl (by omega)
   have p17 := add_place (d := 17) (D := 17) he rfl (by omega)
-  have a : (if m.words 30 = 9 ∨ m.words 30 = 10 then 0 else base m + 4096 * m.words 31).toNat =
-      if s.kind = 9 ∨ s.kind = 10 then 0 else (configOf w).input s.slot := by
+  have a : (if m.words 30 = 9 ∨ m.words 30 = 10 ∨ m.words 30 = 15 then 0 else base m + 4096 * m.words 31).toNat =
+      if s.kind = 9 ∨ s.kind = 10 ∨ s.kind = 15 then 0 else (configOf w).input s.slot := by
     to_nat [h.g_kind]
-    by_cases c : s.kind = 9 ∨ s.kind = 10
+    by_cases c : s.kind = 9 ∨ s.kind = 10 ∨ s.kind = 15
     · simp only [ite_eq_left c]; rfl
     · simp only [ite_eq_right c]
       unfold OdoDrive.Xhci.Config.input
       simp only [UInt64.toNat_add, UInt64.toNat_mul, UInt64.reduceToNat, h.c_base k, h.g_slot]; omega
   have f1 : (6146 + other (m.words 44 % 2)).toNat = OdoDrive.Xhci.last 6 2 (1 - s.cycle) := by
     rw [UInt64.toNat_add, oc]; unfold OdoDrive.Xhci.last; simp only [UInt64.reduceToNat]; omega
-  have f2 : (1024 * m.words 30 + m.words 44 % 2 + 16777216 * m.words 31).toNat =
-      OdoDrive.Xhci.last s.kind 0 s.cycle + 2 ^ 24 * s.slot := by
+  have tk : (4 * m.words 31 + m.words 33 % 4).toNat = 4 * s.slot + s.cleared % 4 := by
+    simp only [UInt64.toNat_add, UInt64.toNat_mul, UInt64.toNat_mod, UInt64.reduceToNat, h.g_slot, h.g_cleared]; omega
+  have tg : (if m.words 30 = 15 then of m (4 * m.words 31 + m.words 33 % 4) 4 (by decide) % 32 else 0).toNat = s.target := by
+    unfold State.target
+    to_nat [h.g_kind]
+    by_cases c : s.kind = 15
+    · simp only [ite_eq_left c]
+      have := h.l_door tk (by omega)
+      rw [UInt64.toNat_mod]; simp only [UInt64.reduceToNat]; omega
+    · simp only [ite_eq_right c]; rfl
+  have ts : s.target < 32 := by unfold State.target; split <;> omega
+  have f2 : (1024 * m.words 30 + m.words 44 % 2 + 65536 * (if m.words 30 = 15 then of m (4 * m.words 31 + m.words 33 % 4) 4 (by decide) % 32 else 0) +
+      16777216 * m.words 31).toNat = OdoDrive.Xhci.last s.kind 0 s.cycle + 2 ^ 16 * s.target + 2 ^ 24 * s.slot := by
     unfold OdoDrive.Xhci.last
-    simp only [UInt64.toNat_add, UInt64.toNat_mul, UInt64.reduceToNat, hc, h.g_kind, h.g_slot]; omega
-  have small : ∀ {x : Nat}, x = (if s.kind = 9 ∨ s.kind = 10 then 0 else (configOf w).input s.slot) → x < 2 ^ 64 := by
+    simp only [UInt64.toNat_add, UInt64.toNat_mul, UInt64.reduceToNat, hc, h.g_kind, h.g_slot, tg]; omega
+  have small : ∀ {x : Nat}, x = (if s.kind = 9 ∨ s.kind = 10 ∨ s.kind = 15 then 0 else (configOf w).input s.slot) → x < 2 ^ 64 := by
     intro x hx; rw [hx, ← a]; exact UInt64.toNat_lt _
   have r := (((((h.work (lit 1)).cycle oc (by omega)).store (hp := by omega) he b2 ((low_toNat _).trans (congrArg _ b1))
       ((high_toNat _).trans (congrArg _ b1)) (lit 0) f1 ⟨low_lt _, high_lt (by simp only [UInt64.reduceToNat]; omega), by decide,
@@ -81,33 +92,36 @@ theorem Is.l_cycle' (h : Is w q m s e l n) {key : UInt64} {K : Nat} (hK : key.to
   have := h.l_cycle hK hk
   exact ⟨by rw [UInt64.toNat_mod]; exact this, by omega⟩
 
-theorem endpoint_is (h : Is w q m s e l n) (k : Known w) {place address key interval type packet : UInt64}
-    {hp : place.toNat + 14 ≤ 880} (he : place.toNat = e) {A N E I T P : Nat} (hA : address.toNat = A) (hA' : A < 2 ^ 64 - 16)
+theorem endpoint_is (h : Is w q m s e l n) (k : Known w) {place address key interval packet type burst : UInt64}
+    {hp : place.toNat + 14 ≤ 880} (he : place.toNat = e) {A N E : Nat} {p : OdoDrive.Xhci.Endpoint} (hA : address.toNat = A) (hA' : A < 2 ^ 64 - 16)
     (hN : N ≤ 32) (hE : E < 3)
-    (hK : key.toNat = 4 * N + E) (hI : interval.toNat = I) (hT : type.toNat = T) (hT' : 1 ≤ T ∧ T ≤ 7) (hP : packet.toNat = P) :
-    Is w q (endpoint m place address key interval type packet hp) s (e + 14)
-      (l ++ (configOf w).endpoint A N E I T P (s.lanes (4 * N + E)).cycle) n := by
+    (hK : key.toNat = 4 * N + E) (hI : interval.toNat = p.interval) (hP : packet.toNat = p.packet) (hT : type.toNat = p.type)
+    (hB : burst.toNat = p.burst) :
+    Is w q (endpoint m place address key interval packet type burst hp) s (e + 14)
+      (l ++ (configOf w).endpoint A N E p (s.lanes (4 * N + E)).cycle) n := by
   have r := ring_toNat h k hN (show E < 4 by omega) (x := key / 4) (y := key % 4)
     (by rw [UInt64.toNat_div, hK]; simp only [UInt64.reduceToNat]; omega) (by rw [UInt64.toNat_mod, hK]; simp only [UInt64.reduceToNat]; omega)
   obtain ⟨r1, r2, r3⟩ := ring_facts k hN (show E < 4 by omega)
   obtain ⟨c1, c2⟩ := h.l_cycle' hK (by omega)
   have p7 := add_place (d := 7) (D := 7) he rfl (by omega)
-  have i1 : (65536 * (interval % 256)).toNat = 65536 * (I % 256) := by
+  have i1 : (65536 * (interval % 256)).toNat = 65536 * (p.interval % 256) := by
     simp only [UInt64.toNat_mul, UInt64.toNat_mod, UInt64.reduceToNat, hI]; omega
-  have pk : (65536 * (packet % 65536) + 8).toNat = 65536 * (P % 65536) + 8 := by
-    simp only [UInt64.toNat_add, UInt64.toNat_mul, UInt64.toNat_mod, UInt64.reduceToNat, hP]; omega
-  have pk2 : (65536 * (packet % 65536) + 8 + 8 * type - 2).toNat = 65536 * (P % 65536) + 8 * T + 6 := by
-    have : (65536 * (packet % 65536) + 8 + 8 * type).toNat = 65536 * (P % 65536) + 8 + 8 * T := by
-      rw [UInt64.toNat_add, pk, UInt64.toNat_mul, hT]; simp only [UInt64.reduceToNat]; omega
-    rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr (by rw [this]; simp only [UInt64.reduceToNat]; omega)), this]
-    simp only [UInt64.reduceToNat]; omega
+  have pk : (if type = 2 ∨ type = 6 then 3072 else 65536 * (packet % 65536) + 8).toNat =
+      if p.type = 2 ∨ p.type = 6 then 3072 else 65536 * (p.packet % 65536) + 8 := by
+    to_nat [hT]
+    split
+    · rfl
+    · simp only [UInt64.toNat_add, UInt64.toNat_mul, UInt64.toNat_mod, UInt64.reduceToNat, hP]; omega
+  have pk2 : (65536 * (packet % 65536) + 256 * (burst % 256) + 8 * (type % 8) + 6).toNat =
+      65536 * (p.packet % 65536) + 256 * (p.burst % 256) + 8 * (p.type % 8) + 6 := by
+    simp only [UInt64.toNat_add, UInt64.toNat_mul, UInt64.toNat_mod, UInt64.reduceToNat, hP, hB, hT]; omega
   have lo : (low (base m + 4096 * (key / 4) + 3072 + 64 * (key % 4)) + of m key 1 (by decide) % 2).toNat =
       OdoDrive.Xhci.low ((configOf w).ring N E) + (s.lanes (4 * N + E)).cycle := by
     rw [UInt64.toNat_add, low_toNat, r, c1]; omega
   have ad : (address + 16).toNat = A + 16 := by rw [UInt64.toNat_add, hA]; simp only [UInt64.reduceToNat]; omega
   have x := (h.store (hp := by omega) he hA i1 pk2 lo ((high_toNat _).trans (congrArg _ r))
       ⟨by omega, by omega, by omega, high_lt (by omega)⟩).store (hp := by omega) p7 ad pk (lit 0) (lit 0) (lit 0)
-      ⟨by omega, by decide, by decide, by decide⟩
+      ⟨by split <;> omega, by decide, by decide, by decide⟩
   simp only [List.append_assoc] at x
   exact x
 
@@ -150,8 +164,8 @@ theorem send_ends (h : Is w q m s 800 [] n) (k : Known w) {most : Nat} (hm : 859
   by_cases c11 : m.words 30 = 11
   · have d11 : s.kind = 11 := by rw [← h.g_kind, c11]; rfl
     rw [ite_eq_left c11]
-    have r := ((endpoint_is about_ k (hp := by decide) (lit 807) (atn (lit 2) (by decide)).1 (atn (lit 2) (by decide)).2 hs (E := 0) (by decide) k0
-      (lit 0) (lit 4) (by decide) h.g_packet).store (hp := by decide) (lit 821) in_ (lit 0) (lit 3) (lit 0) (lit 0) (by decide))
+    have r := ((endpoint_is about_ k (hp := by decide) (lit 807) (atn (lit 2) (by decide)).1 (atn (lit 2) (by decide)).2 hs (E := 0)
+      (p := ⟨1, 0, s.shape.packet, 4, 0⟩) (by decide) k0 (lit 0) h.g_packet (lit 4) (lit 0)).store (hp := by decide) (lit 821) in_ (lit 0) (lit 3) (lit 0) (lit 0) (by decide))
     refine command_ends (hp := by decide) (e := 828) ?_ k (lit 828) (by omega)
     unfold OdoDrive.Xhci.contexts
     simp only [ite_eq_left d11]
@@ -161,8 +175,8 @@ theorem send_ends (h : Is w q m s 800 [] n) (k : Known w) {most : Nat} (hm : 859
   by_cases c13 : m.words 30 = 13
   · have d13 : s.kind = 13 := by rw [← h.g_kind, c13]; rfl
     rw [ite_eq_left c13]
-    have r := ((endpoint_is h k (hp := by decide) (lit 800) (atn (lit 2) (by decide)).1 (atn (lit 2) (by decide)).2 hs (E := 0) (by decide) k0
-      (lit 0) (lit 4) (by decide) h.g_packet).store (hp := by decide) (lit 814) in_ (lit 0) (lit 2) (lit 0) (lit 0) (by decide))
+    have r := ((endpoint_is h k (hp := by decide) (lit 800) (atn (lit 2) (by decide)).1 (atn (lit 2) (by decide)).2 hs (E := 0)
+      (p := ⟨1, 0, s.shape.packet, 4, 0⟩) (by decide) k0 (lit 0) h.g_packet (lit 4) (lit 0)).store (hp := by decide) (lit 814) in_ (lit 0) (lit 2) (lit 0) (lit 0) (by decide))
     refine command_ends (hp := by decide) (e := 821) ?_ k (lit 821) (by omega)
     unfold OdoDrive.Xhci.contexts
     simp only [ite_eq_right d11, ite_eq_left d13]
@@ -181,7 +195,7 @@ theorem send_ends (h : Is w q m s 800 [] n) (k : Known w) {most : Nat} (hm : 859
     have n2 : (m.words 41 + 1).toNat = s.shape.second.number + 1 := by
       rw [UInt64.toNat_add, h.g_two]; simp only [UInt64.reduceToNat]; omega
     have r := endpoint_is about_ k (hp := by decide) (lit 807) (atn n1 (by omega)).1 (atn n1 (by omega)).2 hs (E := 1) (by decide)
-      (k1 (lit 1) (by decide)) h.g_one1 (lit 7) (by decide) h.g_one2
+      (k1 (lit 1) (by decide)) h.g_one1 h.g_one2 h.g_one3 h.g_one4
     by_cases c0 : m.words 41 = 0
     · have d0 : s.shape.second.number = 0 := by rw [← h.g_two, c0]; rfl
       rw [ite_eq_left c0]
@@ -198,7 +212,7 @@ theorem send_ends (h : Is w q m s 800 [] n) (k : Known w) {most : Nat} (hm : 859
           OdoDrive.Xhci.low (1 + 2 ^ s.shape.first.number + 2 ^ s.shape.second.number) := by
         rw [low_toNat, UInt64.toNat_add, UInt64.toNat_add, s1, s2, UInt64.toNat_one]; congr 1; omega
       have r := (endpoint_is r k (hp := by decide) (lit 821) (atn n2 (by omega)).1 (atn n2 (by omega)).2 hs (E := 2) (by decide)
-        (k1 (lit 2) (by decide)) h.g_two1 (lit 7) (by decide) h.g_two2).store (hp := by decide) (lit 835) in_ (lit 0) fl (lit 0) (lit 0)
+        (k1 (lit 2) (by decide)) h.g_two1 h.g_two2 h.g_two3 h.g_two4).store (hp := by decide) (lit 835) in_ (lit 0) fl (lit 0) (lit 0)
           ⟨by decide, low_lt _, by decide, by decide⟩
       refine command_ends (hp := by decide) (e := 842) ?_ k (lit 842) (by omega)
       unfold OdoDrive.Xhci.contexts
@@ -210,6 +224,45 @@ theorem send_ends (h : Is w q m s 800 [] n) (k : Known w) {most : Nat} (hm : 859
     unfold OdoDrive.Xhci.contexts
     simp only [ite_eq_right d11, ite_eq_right d13, ite_eq_right d12]
     exact h
+
+theorem unstopped_toNat (h : Is w q m s e l n) {first : UInt64} {F : Nat} (hf : first.toNat = F) :
+    (unstopped m first).toNat = ({ s with cleared := F } : State).unstopped := by
+  have hs := h.bounded.slot
+  have k0 : (4 * m.words 31).toNat = 4 * s.slot + 0 := four_toNat h.g_slot hs
+  have k1 : ∀ {x : UInt64} {X : Nat}, x.toNat = X → X < 4 → (4 * m.words 31 + x).toNat = 4 * s.slot + X := fun hx hX => by
+    rw [UInt64.toNat_add, k0, hx]; omega
+  have m0 := h.l_mode k0 (by omega)
+  have m1 := h.l_mode (k1 (x := 1) (X := 1) rfl (by decide)) (by omega)
+  have m2 := h.l_mode (k1 (x := 2) (X := 2) rfl (by decide)) (by omega)
+  unfold unstopped State.unstopped
+  to_nat [hf, m0, m1, m2]
+  simp only [Nat.le_zero_eq]
+  split
+  · rfl
+  split
+  · rfl
+  split <;> rfl
+
+theorem unstopped_le (s : State) : s.unstopped ≤ 3 := by unfold State.unstopped; simp only; split <;> (try split) <;> (try split) <;> omega
+
+/-- How far the stopping is, need not be written yet. The core writes it once, when it knows which endpoint is next. -/
+theorem closing_ends (h : Is w q m s 800 [] n) (k : Known w) {first : UInt64} {F : Nat} (hf : first.toNat = F) {most : Nat} (hm : 817 ≤ most) :
+    Ends w q most (closing m first) ((OdoDrive.Xhci.closing (configOf w) { s with cleared := F }).1,
+      (OdoDrive.Xhci.closing (configOf w) { s with cleared := F }).2, n.all) := by
+  have u := unstopped_toNat h hf
+  unfold closing OdoDrive.Xhci.closing
+  dsimp only
+  generalize ({ s with cleared := F } : State).unstopped = u' at u ⊢
+  have kd : (if unstopped m first = 3 then (10 : UInt64) else 15).toNat = if u' = 3 then 10 else 15 := by
+    to_nat [u]
+    split <;> rfl
+  have g := (h.cleared u).kind kd (by split <;> omega)
+  refine command_ends (e := 800) ?_ k (lit 800) (by omega)
+  have : OdoDrive.Xhci.contexts (configOf w) { s with cleared := u', kind := if u' = 3 then 10 else 15 } = [] := by
+    unfold OdoDrive.Xhci.contexts
+    split <;> rfl
+  rw [this]
+  exact g
 
 /-! ## Requests -/
 
@@ -231,7 +284,7 @@ theorem take_is (h : Is w q m s e l n) (hs : s.serial < tickets) {key : UInt64} 
   exact (h.serial a1 hs).tell57 (by simp only [Mem.get_eq, UInt64.reduceToNat]; rw [f]; rfl)
 
 theorem opened_is (h : Is w q m s e l n) (hs : s.serial < tickets) {v kind x : UInt64} {V K X : Nat} (hv : v.toNat = V)
-    (hK : kind.toNat = K) (hX : x.toNat = X) (h13 : K ≤ 13) (h32 : X ≤ 32) :
+    (hK : kind.toNat = K) (hX : x.toNat = X) (h13 : K ≤ 15) (h32 : X ≤ 32) :
     Is w q (opened m v kind x) (OdoDrive.Xhci.opened (configOf w) s V K X s.shape) e l { n with a := [.accepted (s.fresh 0) q] } := by
   have t := take_is h hs (lit 0) (by decide)
   have f : (256 * m.words 49).toNat = s.fresh 0 := by
@@ -244,8 +297,8 @@ theorem opened_is (h : Is w q m s e l n) (hs : s.serial < tickets) {v kind x : U
 
 /-- The shape in the words of a call. -/
 def shapeIn (w : Nat → UInt64) : Shape :=
-  ⟨((w 75).toNat, (w 76).toNat, (w 77).toNat), (w 78).toNat, ⟨(w 79).toNat, (w 80).toNat, (w 81).toNat⟩,
-    ⟨(w 82).toNat, (w 83).toNat, (w 84).toNat⟩⟩
+  ⟨((w 75).toNat, (w 76).toNat, (w 77).toNat), (w 78).toNat, OdoDrive.Xhci.endpointOf (w 79) (w 80) (w 81),
+    OdoDrive.Xhci.endpointOf (w 82) (w 83) (w 84)⟩
 
 /-- Ten words of the state are the shape. -/
 theorem shape_is {m' : M} {S : Shape} (h : Is w q m s e l n) (o : ∀ j, ¬ (34 ≤ j ∧ j ≤ 43) → m'.words j = m.words j)
@@ -282,7 +335,7 @@ theorem shaped_is (h : Is w q m s e l n) (s1 : (w 79).toNat < 32) (s2 : (w 82).t
     rfl
 
 theorem shapeless_is (h : Is w q m s e l n) : Is w q (shapeless m) { s with shape := .empty } e l n := by
-  refine shape_is h (fun j hj => ?_) rfl (by decide) (by decide) rfl
+  refine shape_is h (fun j hj => ?_) rfl (by decide) (by decide) (by simp [stateOf, shapeless, Mem.words_set, OdoDrive.Xhci.endpointOf, Shape.empty])
   unfold shapeless
   simp only [Mem.words_set, UInt64.reduceToNat]
   repeat rw [ite_eq_right (by omega)]
@@ -301,9 +354,13 @@ theorem allowed_iff (h : Is w q m s e l n) (k : Known w) {kind x : UInt64} :
   have sl := k.slots
   have one : (m.words 79).toNat = (shapeIn w).first.number := by rw [h.fixed 79 (by unfold Fixed; omega)]; rfl
   have two : (m.words 82).toNat = (shapeIn w).second.number := by rw [h.fixed 82 (by unfold Fixed; omega)]; rfl
+  have t1 : (m.words 81 / 65536 % 256).toNat = (shapeIn w).first.type := by
+    rw [h.fixed 81 (by unfold Fixed; omega), UInt64.toNat_mod, UInt64.toNat_div]; rfl
+  have t2 : (m.words 84 / 65536 % 256).toNat = (shapeIn w).second.type := by
+    rw [h.fixed 84 (by unfold Fixed; omega), UInt64.toNat_mod, UInt64.toNat_div]; rfl
   unfold allowed Allowed good OdoDrive.Xhci.Endpoint.good
   simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, apply_ite (· = true), eq_iff, UInt64.lt_iff_toNat_lt,
-    UInt64.le_iff_toNat_le, Mem.get_eq, UInt64.reduceToNat, ne_eq, h.c_slots, one, two, and_assoc]
+    UInt64.le_iff_toNat_le, Mem.get_eq, UInt64.reduceToNat, ne_eq, h.c_slots, one, two, t1, t2, and_assoc]
   refine and_congr_right fun _ => and_congr_right fun _ => ?_
   by_cases k9 : kind.toNat = 9
   · simp only [ite_eq_left k9]
@@ -338,7 +395,7 @@ theorem commands_ends (k : Known w) {kind x : UInt64} (h : Is w (.command kind.t
   have al := c.2
   unfold Allowed at al
   obtain ⟨⟨s1, s2⟩, al⟩ := al
-  have bounds : kind.toNat ≤ 13 ∧ x.toNat ≤ 32 := by
+  have bounds : kind.toNat ≤ 15 ∧ x.toNat ≤ 32 := by
     split at al
     · omega
     · omega
@@ -355,7 +412,11 @@ theorem commands_ends (k : Known w) {kind x : UInt64} (h : Is w (.command kind.t
   by_cases c11 : kind.toNat = 11
   · simp only [ite_eq_left c11]
     exact (shaped_is (opened_is h hs (lit 2) rfl rfl bounds.1 bounds.2) s1 s2).ask (lit 0x10004) (by decide) rfl (by omega)
-  · simp only [ite_eq_right c11]
+  simp only [ite_eq_right c11]
+  by_cases d10 : kind.toNat = 10
+  · simp only [ite_eq_left d10]
+    exact closing_ends (shaped_is (opened_is h hs (lit 1) rfl rfl bounds.1 bounds.2) s1 s2) k (lit 0) (by omega)
+  · simp only [ite_eq_right d10]
     exact send_ends (shaped_is (opened_is h hs (lit 1) rfl rfl bounds.1 bounds.2) s1 s2) k hm
 
 theorem resets_ends (k : Known w) {place : UInt64} (h : Is w (.reset place.toNat) m s 800 [] {})
@@ -388,18 +449,35 @@ theorem lend_is (h : Is w q m s e l n) (hs : s.serial < tickets) {key length : U
   exact g
 
 theorem idle_iff (h : Is w q m s e l n) (k : Known w) {x y : UInt64} :
-    idle m x y = true ↔ 1 ≤ x.toNat ∧ x.toNat ≤ (configOf w).slots ∧ y.toNat < 3 ∧ (s.lanes (4 * x.toNat + y.toNat)).mode = 1 := by
+    idle m x y = true ↔ 1 ≤ x.toNat ∧ x.toNat ≤ (configOf w).slots ∧ y.toNat < 3 ∧ (s.lanes (4 * x.toNat + y.toNat)).mode = 1 ∧
+      ¬ (s.work = 1 ∧ s.slot = x.toNat) := by
   have sl := k.slots
   unfold idle
   simp only [Bool.and_eq_true, decide_eq_true_eq, eq_iff, UInt64.lt_iff_toNat_lt, UInt64.le_iff_toNat_le, Mem.get_eq,
-    UInt64.reduceToNat, h.c_slots]
+    UInt64.reduceToNat, h.c_slots, Bool.not_eq_true', Bool.and_eq_false_iff, decide_eq_false_iff_not, h.g_work, h.g_slot]
   refine and_congr_right fun _ => and_congr_right fun _ => and_congr_right fun hy => ?_
-  rw [mode_iff h rfl (show x.toNat ≤ 32 by omega) rfl (by omega)]
+  rw [Decidable.not_and_iff_not_or_not, mode_iff h rfl (show x.toNat ≤ 32 by omega) rfl (by omega)]
 
 theorem share_toNat (h : Is w q m s e l n) (k : Known w) {x : UInt64} {X : Nat} (hx : x.toNat = X) (hX : X ≤ 32) {d : UInt64} {D : Nat}
     (hd : d.toNat = D) (hD : D < 1024) : (m.words 21 + 1024 * x + d).toNat = (configOf w).data + 1024 * X + D := by
   have := k.data
   simp only [UInt64.toNat_add, UInt64.toNat_mul, UInt64.reduceToNat, h.c_data, hx, hd]; omega
+
+theorem _root_.OdoDrive.Xhci.Config.Big.large {c : Config} {lane length : Nat} (h : c.Big lane length) : c.large = true := h.1
+
+theorem window_toNat (h : Is w q m s e l n) (k : Known w) {x : UInt64} {X : Nat} (hx : x.toNat = X) (hX : X ≤ (configOf w).slots)
+    (hl : (configOf w).large = true) : (m.words 21 + 65536 * x).toNat = ((configOf w).window X).start := by
+  have := k.wide hl
+  have := k.slots
+  unfold OdoDrive.Xhci.Config.window
+  simp only [UInt64.toNat_add, UInt64.toNat_mul, UInt64.reduceToNat, h.c_data, hx]; omega
+
+/-- Whether a buffer is a large one. -/
+theorem big_iff (h : Is w q m s e l n) {length : UInt64} {L E : Nat} (hL : length.toNat = L) (hE : E ≠ 0) :
+    big m length = true ↔ (configOf w).Big E L := by
+  unfold big OdoDrive.Xhci.Config.Big OdoDrive.Xhci.shareLength
+  rw [Bool.and_eq_true, decide_eq_true_eq, decide_eq_true_eq, UInt64.lt_iff_toNat_lt, hL, ite_eq_right hE]
+  exact ⟨fun x => ⟨h.c_large.mp x.1, hE, x.2⟩, fun x => ⟨h.c_large.mpr x.1, x.2.2⟩⟩
 
 theorem flags_toNat {a c : UInt64} {A C : Nat} (ha : a.toNat = A) (hA : A < 2 ^ 31) (hc : c.toNat = C) (hC : C < 2) :
     (a + c).toNat = A + C ∧ A + C < 2 ^ 32 := by rw [UInt64.toNat_add, ha, hc]; omega
@@ -422,6 +500,9 @@ theorem limit_toNat (h : Is w q m s e l n) :
   rw [h.g_now, h.c_limit] at d
   exact d
 
+/-- The control endpoint has no large buffer. -/
+theorem place_zero (c : Config) (n length : Nat) : c.place n 0 length = c.share n 0 := ite_eq_right fun h => h.2.1 rfl
+
 theorem controls_ends (k : Known w) {x y setup start length : UInt64}
     (h : Is w (.transfer x.toNat y.toNat (some setup.toNat) (some ⟨start.toNat, length.toNat⟩)) m s 800 [] {})
     (hr : ¬ (s.phase ≠ 5 ∨ tickets ≤ s.serial)) {most : Nat} (hm : 834 ≤ most) :
@@ -432,7 +513,8 @@ theorem controls_ends (k : Known w) {x y setup start length : UInt64}
   unfold controls OdoDrive.Xhci.submit
   simp only [ite_eq_right hr, idle_iff h k, Option.some.injEq, forall_eq']
   to_nat [h.g_work]
-  by_cases i : 1 ≤ x.toNat ∧ x.toNat ≤ (configOf w).slots ∧ y.toNat < 3 ∧ (s.lanes (4 * x.toNat + y.toNat)).mode = 1
+  by_cases i : 1 ≤ x.toNat ∧ x.toNat ≤ (configOf w).slots ∧ y.toNat < 3 ∧ (s.lanes (4 * x.toNat + y.toNat)).mode = 1 ∧
+      ¬ (s.work = 1 ∧ s.slot = x.toNat)
   rotate_left
   · rw [ite_eq_right (fun c => i c.1), ite_eq_right (fun c => i c.1.1)]; exact refuse_ends h (by omega)
   have hX : x.toNat ≤ 32 := by omega
@@ -444,12 +526,14 @@ theorem controls_ends (k : Known w) {x y setup start length : UInt64}
     rw [UInt64.add_zero] at t
     rw [y0]; exact t
   have sn : ((configOf w).share x.toNat y.toNat).length = 512 := by rw [y0]; rfl
-  rw [sh, sn]
+  have pz : ∀ n, (configOf w).place x.toNat y.toNat n = (configOf w).share x.toNat y.toNat := fun n => by rw [y0]; exact place_zero _ _ _
+  have nb : ∀ n, (configOf w).Big y.toNat n → ¬ s.Shut x.toNat y.toNat := fun n b => absurd y0 b.2.1
+  rw [pz, sh, sn]
   by_cases c : (start.toNat = ((configOf w).share x.toNat y.toNat).start ∧ 1 ≤ length.toNat ∧ length.toNat ≤ 512) ∧ s.work = 0
   rotate_left
-  · rw [ite_eq_right (fun d => c ⟨⟨d.2.2.1, d.2.2.2.1, d.2.2.2.2.1⟩, d.2.2.2.2.2⟩), ite_eq_right (fun d => c ⟨d.1.2, d.2.2.1⟩)]
+  · rw [ite_eq_right (fun d => c ⟨⟨d.2.2.1, d.2.2.2.1, d.2.2.2.2.1⟩, d.2.2.2.2.2⟩), ite_eq_right (fun d => c ⟨d.1.2.1, d.2.2.1⟩)]
     exact refuse_ends h (by omega)
-  rw [ite_eq_left ⟨i, y0, c.1.1, c.1.2.1, c.1.2.2, c.2⟩, ite_eq_left ⟨⟨i, c.1⟩, y0, c.2, setup.toNat_lt⟩]
+  rw [ite_eq_left ⟨i, y0, c.1.1, c.1.2.1, c.1.2.2, c.2⟩, ite_eq_left ⟨⟨i, c.1, nb _⟩, y0, c.2, setup.toNat_lt⟩]
   have K : (4 * x).toNat = 4 * x.toNat + y.toNat := by rw [four_toNat rfl hX, y0, Nat.add_zero]
   have g := (((lend_is h hs K (by omega) (length := length) rfl).work (lit 5)).slot (v := x) rfl hX).due (limit_toNat h)
   obtain ⟨c1, c2⟩ := h.l_cycle' K (by omega)
@@ -462,7 +546,7 @@ theorem controls_ends (k : Known w) {x y setup start length : UInt64}
   have r3 := (ring0_toNat h k rfl hX (d := 48) (D := 48) rfl (by decide)).2
   obtain ⟨-, hi, -⟩ := ring_facts k hX (show 0 < 4 by decide)
   have b := bell_toNat rfl hX
-  exact ((((((g.clean (t := (configOf w).share x.toNat y.toNat) (b := 512) (lit 800) sh sn.symm).store (lit 803) r3
+  exact ((((((g.clean (t := ⟨((configOf w).share x.toNat y.toNat).start, length.toNat⟩) (lit 800) sh rfl).store (lit 803) r3
     ((low_toNat _).trans (congrArg _ r0)) ((high_toNat _).trans (congrArg _ r0)) (lit 0) (fo 6146 (by decide)).1
     ⟨low_lt _, high_lt (by omega), by decide, (fo 6146 (by decide)).2⟩).store (lit 810) r2 (lit 0) (lit 0) (lit 0) (fl 4128 (by decide)).1
     ⟨by decide, by decide, by decide, (fl 4128 (by decide)).2⟩).store (lit 817) r1 (low_toNat _) (high_toNat _) rfl (fl 68644 (by decide)).1
@@ -480,18 +564,19 @@ theorem commands0_ends (k : Known w) {x y setup : UInt64}
   unfold commands0 OdoDrive.Xhci.submit
   simp only [ite_eq_right hr, idle_iff h k]
   to_nat [h.g_work]
-  by_cases i : (1 ≤ x.toNat ∧ x.toNat ≤ (configOf w).slots ∧ y.toNat < 3 ∧ (s.lanes (4 * x.toNat + y.toNat)).mode = 1) ∧
-      y.toNat = 0 ∧ s.work = 0
+  by_cases i : (1 ≤ x.toNat ∧ x.toNat ≤ (configOf w).slots ∧ y.toNat < 3 ∧ (s.lanes (4 * x.toNat + y.toNat)).mode = 1 ∧
+      ¬ (s.work = 1 ∧ s.slot = x.toNat)) ∧ y.toNat = 0 ∧ s.work = 0
   rotate_left
   · rw [ite_eq_right i, ite_eq_right (fun c => i ⟨c.1.1, c.2.1, c.2.2.1⟩)]; exact refuse_ends h (by omega)
-  rw [ite_eq_left i, ite_eq_left ⟨⟨i.1, by simp⟩, i.2.1, i.2.2, setup.toNat_lt⟩]
+  rw [ite_eq_left i, ite_eq_left ⟨⟨i.1, by simp, fun b => absurd i.2.1 b.2.1⟩, i.2.1, i.2.2, setup.toNat_lt⟩]
   obtain ⟨i, y0, w0⟩ := i
   have hX : x.toNat ≤ 32 := by omega
   have sh : (m.words 21 + 1024 * x).toNat = ((configOf w).share x.toNat y.toNat).start := by
     have t := share_toNat h k rfl hX (d := 0) (D := 0) rfl (by decide)
     rw [UInt64.add_zero] at t
     rw [y0]; exact t
-  have sn : ((configOf w).share x.toNat y.toNat).length = 512 := by rw [y0]; rfl
+  have pz : ∀ n, (configOf w).place x.toNat y.toNat n = (configOf w).share x.toNat y.toNat := fun n => by rw [y0]; exact place_zero _ _ _
+  rw [pz]
   have K : (4 * x).toNat = 4 * x.toNat + y.toNat := by rw [four_toNat rfl hX, y0, Nat.add_zero]
   have g := (((lend_is h hs K (by omega) (length := 0) rfl).work (lit 5)).slot (v := x) rfl hX).due (limit_toNat h)
   obtain ⟨c1, c2⟩ := h.l_cycle' K (by omega)
@@ -504,7 +589,7 @@ theorem commands0_ends (k : Known w) {x y setup : UInt64}
   have r3 := (ring0_toNat h k rfl hX (d := 48) (D := 48) rfl (by decide)).2
   obtain ⟨-, hi, -⟩ := ring_facts k hX (show 0 < 4 by decide)
   have b := bell_toNat rfl hX
-  exact ((((((g.clean (t := (configOf w).share x.toNat y.toNat) (b := 512) (lit 800) sh sn.symm).store (lit 803) r3
+  exact ((((((g.clean (t := ⟨((configOf w).share x.toNat y.toNat).start, 0⟩) (b := 0) (lit 800) sh rfl).store (lit 803) r3
     ((low_toNat _).trans (congrArg _ r0)) ((high_toNat _).trans (congrArg _ r0)) (lit 0) (fo 6146 (by decide)).1
     ⟨low_lt _, high_lt (by omega), by decide, (fo 6146 (by decide)).2⟩).store (lit 810) r2 (lit 0) (lit 0) (lit 0) (fl 69664 (by decide)).1
     ⟨by decide, by decide, by decide, (fl 69664 (by decide)).2⟩).store (lit 817) r1 (low_toNat _) (high_toNat _) (lit 8)
@@ -523,7 +608,8 @@ theorem reports_ends (k : Known w) {x y start length : UInt64}
   unfold reports OdoDrive.Xhci.submit
   simp only [ite_eq_right hr, idle_iff h k, Option.some.injEq, forall_eq']
   to_nat []
-  by_cases i : (1 ≤ x.toNat ∧ x.toNat ≤ (configOf w).slots ∧ y.toNat < 3 ∧ (s.lanes (4 * x.toNat + y.toNat)).mode = 1) ∧ ¬ y.toNat = 0
+  by_cases i : (1 ≤ x.toNat ∧ x.toNat ≤ (configOf w).slots ∧ y.toNat < 3 ∧ (s.lanes (4 * x.toNat + y.toNat)).mode = 1 ∧
+      ¬ (s.work = 1 ∧ s.slot = x.toNat)) ∧ ¬ y.toNat = 0
   rotate_left
   · rw [ite_eq_right (fun c => i ⟨c.1, c.2.1⟩), ite_eq_right (fun c => i ⟨c.1.1, c.2⟩)]; exact refuse_ends h (by omega)
   obtain ⟨i, y0⟩ := i
@@ -533,14 +619,34 @@ theorem reports_ends (k : Known w) {x y start length : UInt64}
   have sh : (m.words 21 + 1024 * x + (256 + 256 * y)).toNat = ((configOf w).share x.toNat y.toNat).start := by
     rw [share_toNat h k rfl hX o (by omega)]
     unfold OdoDrive.Xhci.Config.share OdoDrive.Xhci.shareStart; rw [ite_eq_right y0]
-  have sn : ((configOf w).share x.toNat y.toNat).length = 256 := by
-    unfold OdoDrive.Xhci.Config.share OdoDrive.Xhci.shareLength; rw [ite_eq_right y0]
-  rw [sh, sn]
-  by_cases c : start.toNat = ((configOf w).share x.toNat y.toNat).start ∧ 1 ≤ length.toNat ∧ length.toNat ≤ 256
+  have bg := big_iff h (L := length.toNat) rfl y0
+  have wn := fun b => window_toNat h k (x := x) rfl i.2.1 (OdoDrive.Xhci.Config.Big.large (bg.mp b))
+  have st : (if big m length = true then m.words 21 + 65536 * x else m.words 21 + 1024 * x + (256 + 256 * y)).toNat =
+      ((configOf w).place x.toNat y.toNat length.toNat).start := by
+    unfold OdoDrive.Xhci.Config.place
+    by_cases b : big m length = true
+    · rw [ite_eq_left b, ite_eq_left (bg.mp b)]; exact wn b
+    · rw [ite_eq_right b, ite_eq_right (mt bg.mpr b)]; exact sh
+  have ln : (if big m length = true then (65536 : UInt64) else 256).toNat = ((configOf w).place x.toNat y.toNat length.toNat).length := by
+    unfold OdoDrive.Xhci.Config.place
+    by_cases b : big m length = true
+    · rw [ite_eq_left b, ite_eq_left (bg.mp b)]; rfl
+    · rw [ite_eq_right b, ite_eq_right (mt bg.mpr b)]; unfold OdoDrive.Xhci.Config.share OdoDrive.Xhci.shareLength; rw [ite_eq_right y0]; rfl
+  have lm : ((configOf w).place x.toNat y.toNat length.toNat).length ≤ 65536 := by rw [← ln]; split <;> decide
+  have sb : shut m (4 * x + (3 - y)) = true ↔ s.Shut x.toNat y.toNat := by
+    have o : (3 - y).toNat = 3 - y.toNat := UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr (by simp only [UInt64.reduceToNat]; omega))
+    unfold shut State.Shut
+    simp only [Bool.or_eq_true, decide_eq_true_eq, eq_iff, mode_iff h rfl hX o (by omega)]
+    rfl
+  rw [st, ln]
+  simp only [sb, bg]
+  by_cases c : (start.toNat = ((configOf w).place x.toNat y.toNat length.toNat).start ∧ 1 ≤ length.toNat ∧
+      length.toNat ≤ ((configOf w).place x.toNat y.toNat length.toNat).length) ∧
+      ((configOf w).Big y.toNat length.toNat → ¬ s.Shut x.toNat y.toNat)
   rotate_left
-  · rw [ite_eq_right (fun d => c d.2.2), ite_eq_right (fun d => c d.1.2)]
+  · rw [ite_eq_right (fun d => c ⟨⟨d.2.2.1, d.2.2.2.1, d.2.2.2.2.1⟩, fun x y => d.2.2.2.2.2 ⟨x, y⟩⟩), ite_eq_right (fun d => c d.1.2)]
     exact refuse_ends h (by omega)
-  rw [ite_eq_left ⟨i, y0, c⟩, ite_eq_left ⟨⟨i, c⟩, y0⟩]
+  rw [ite_eq_left ⟨i, y0, c.1.1, c.1.2.1, c.1.2.2, fun x => c.2 x.1 x.2⟩, ite_eq_left ⟨⟨i, c⟩, y0⟩]
   have K : (4 * x + y).toNat = 4 * x.toNat + y.toNat := by rw [UInt64.toNat_add, four_toNat rfl hX]; omega
   have g := lend_is h hs K (by omega) (length := length) rfl
   obtain ⟨c1, c2⟩ := h.l_cycle' K (by omega)
@@ -555,7 +661,7 @@ theorem reports_ends (k : Known w) {x y start length : UInt64}
   have dr : (of m (4 * x + y) 4 (by decide) % 256).toNat = (s.lanes (4 * x.toNat + y.toNat)).door := by
     rw [UInt64.toNat_mod]; exact h.l_door K (by omega)
   have dl : (s.lanes (4 * x.toNat + y.toNat)).door < 2 ^ 32 := by have := h.l_door K (by omega); omega
-  exact ((((g.clean (t := (configOf w).share x.toNat y.toNat) (b := 256) (lit 800) sh sn.symm).store (lit 803) r1
+  exact ((((g.clean (t := ⟨start.toNat, length.toNat⟩) (lit 800) rfl rfl).store (lit 803) r1
     ((low_toNat _).trans (congrArg _ r0)) ((high_toNat _).trans (congrArg _ r0)) (lit 0) (fo 6146 (by decide)).1
     ⟨low_lt _, high_lt (by omega), by decide, (fo 6146 (by decide)).2⟩).store (lit 810) r0 (low_toNat _) (high_toNat _) rfl (fl 1060 (by decide)).1
     ⟨low_lt _, high_lt (UInt64.toNat_lt _), by omega, (fl 1060 (by decide)).2⟩).write (lit 817) b.1 dr b.2

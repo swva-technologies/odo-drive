@@ -319,20 +319,35 @@ def command (m : M) (place : UInt64) (h : place.toNat ≤ 860) : M :=
   let n := m.get 31 (by decide)
   let b := base m
   let cycle := m.get 44 (by decide) % 2
-  let p := if kind = 9 ∨ kind = 10 then 0 else b + 4096 * n
+  let p := if kind = 9 ∨ kind = 10 ∨ kind = 15 then 0 else b + 4096 * n
+  let target := if kind = 15 then of m (4 * n + m.get 33 (by decide) % 4) 4 (by decide) % 32 else 0
   let m := (work m 1).set 44 (other cycle) (by decide)
   let m := store m place (b + 2064) (low (b + 2048)) (high (b + 2048)) 0 (6146 + other cycle) (by omega)
-  let m := store m (place + 7) (b + 2048) (low p) (high p) 0 (1024 * kind + cycle + 16777216 * n) (by omega)
+  let m := store m (place + 7) (b + 2048) (low p) (high p) 0 (1024 * kind + cycle + 65536 * target + 16777216 * n) (by omega)
   finish (write m (place + 14) 0x30000 0 (by omega)) (place + 17)
 
+/-- The next lane of the command's slot to stop, from `first` on, or 3 if none is left. -/
+@[inline] def unstopped (m : M) (first : UInt64) : UInt64 :=
+  let key := 4 * m.get 31 (by decide)
+  if first = 0 ∧ of m key 0 (by decide) ≠ 0 then 0
+  else if first ≤ 1 ∧ of m (key + 1) 0 (by decide) ≠ 0 then 1
+  else if first ≤ 2 ∧ of m (key + 2) 0 (by decide) ≠ 0 then 2
+  else 3
+
+/-- On the way to give a slot back: stops the next endpoint, or asks for the end of the slot. -/
+def closing (m : M) (first : UInt64) : M :=
+  let e := unstopped m first
+  command ((m.set 33 e (by decide)).set 30 (if e = 3 then 10 else 15) (by decide)) 800 (by decide)
+
 /-- The context of an endpoint. -/
-def endpoint (m : M) (place address key interval type packet : UInt64) (h : place.toNat + 14 ≤ 880) : M :=
+def endpoint (m : M) (place address key interval packet type burst : UInt64) (h : place.toNat + 14 ≤ 880) : M :=
   have h7 : (place + 7).toNat = place.toNat + 7 := toNat_add_of_le (z := 880) (by simp; omega)
   let ring := base m + 4096 * (key / 4) + 3072 + 64 * (key % 4)
   let cycle := of m key 1 (by decide) % 2
-  let packet := 65536 * (packet % 65536) + 8
-  let m := store m place address (65536 * (interval % 256)) (packet + 8 * type - 2) (low ring + cycle) (high ring) (by omega)
-  store m (place + 7) (address + 16) packet 0 0 0 (by omega)
+  let packet := 65536 * (packet % 65536)
+  let average := if type = 2 ∨ type = 6 then 3072 else packet + 8
+  let m := store m place address (65536 * (interval % 256)) (packet + 256 * (burst % 256) + 8 * (type % 8) + 6) (low ring + cycle) (high ring) (by omega)
+  store m (place + 7) (address + 16) average 0 0 0 (by omega)
 
 /-- The slot's own context. -/
 @[inline] def about (m : M) (address : UInt64) : M :=
@@ -349,19 +364,23 @@ def send (m : M) : M :=
   let size := m.get 17 (by decide)
   if kind = 11 then
     let m := about m (at_ + size)
-    let m := endpoint m 807 (at_ + 2 * size) (4 * n) 0 4 (m.get 37 (by decide)) (by decide)
+    let m := endpoint m 807 (at_ + 2 * size) (4 * n) 0 (m.get 37 (by decide)) 4 0 (by decide)
     command (flags m 821 at_ 3 (by decide)) 828 (by decide)
   else if kind = 13 then
-    let m := endpoint m 800 (at_ + 2 * size) (4 * n) 0 4 (m.get 37 (by decide)) (by decide)
+    let m := endpoint m 800 (at_ + 2 * size) (4 * n) 0 (m.get 37 (by decide)) 4 0 (by decide)
     command (flags m 814 at_ 2 (by decide)) 821 (by decide)
   else if kind = 12 then
     let one := m.get 38 (by decide)
     let two := m.get 41 (by decide)
+    let more := m.get 40 (by decide)
     let m := about m (at_ + size)
-    let m := endpoint m 807 (at_ + (one + 1) * size) (4 * n + 1) (m.get 39 (by decide)) 7 (m.get 40 (by decide)) (by decide)
+    let m := endpoint m 807 (at_ + (one + 1) * size) (4 * n + 1) (m.get 39 (by decide)) (more % 65536) (more / 65536 % 256)
+      (more / 16777216 % 256) (by decide)
     if two = 0 then command (flags m 821 at_ (low (1 + ((1 : UInt64) <<< one))) (by decide)) 828 (by decide)
     else
-      let m := endpoint m 821 (at_ + (two + 1) * size) (4 * n + 2) (m.get 42 (by decide)) 7 (m.get 43 (by decide)) (by decide)
+      let more := m.get 43 (by decide)
+      let m := endpoint m 821 (at_ + (two + 1) * size) (4 * n + 2) (m.get 42 (by decide)) (more % 65536) (more / 65536 % 256)
+        (more / 16777216 % 256) (by decide)
       command (flags m 835 at_ (low (1 + ((1 : UInt64) <<< one) + ((1 : UInt64) <<< two))) (by decide)) 842 (by decide)
   else command m 800 (by decide)
 
@@ -404,7 +423,9 @@ def shapeless (m : M) : M :=
   (m.set 42 0 (by decide)).set 43 0 (by decide)
 
 /-- Whether an endpoint can be one that a command describes. -/
-@[inline] def good (number : UInt64) : Bool := 2 ≤ number && number < 32
+@[inline] def good (number more : UInt64) : Bool :=
+  let type := more / 65536 % 256
+  (2 ≤ number && number < 32) && (type = 2 || (type = 6 || type = 7))
 
 /-- Whether the driver can carry out this command now. -/
 @[inline] def allowed (m : M) (kind n : UInt64) : Bool :=
@@ -418,7 +439,7 @@ def shapeless (m : M) : M :=
         (if kind = 11 then of m key 0 (by decide) = 0
         else if kind = 13 then of m key 0 (by decide) = 1
         else kind = 12 && (of m key 0 (by decide) = 1 && (of m (key + 1) 0 (by decide) = 0 &&
-          (of m (key + 2) 0 (by decide) = 0 && (good one && (two = 0 || good two && two ≠ one)))))))))))
+          (of m (key + 2) 0 (by decide) = 0 && (good one (m.get 81 (by decide)) && (two = 0 || good two (m.get 84 (by decide)) && two ≠ one)))))))))))
 
 /-- The caller wants a command to be carried out. -/
 def commands (m : M) (kind n : UInt64) : M :=
@@ -427,6 +448,7 @@ def commands (m : M) (kind n : UInt64) : M :=
       let ticket := 256 * m.get 49 (by decide)
       quiet (tell (take m 0) 60 6 ticket 0 (by decide))
     else if kind = 11 then ask (shaped (opened m 2 kind n)) 0x10004
+    else if kind = 10 then closing (shaped (opened m 1 kind n)) 0
     else send (shaped (opened m 1 kind n))
   else refuse m
 
@@ -446,7 +468,16 @@ def resets (m : M) (place : UInt64) : M :=
 
 /-- Whether a request can be a lane's now. -/
 @[inline] def idle (m : M) (n e : UInt64) : Bool :=
-  1 ≤ n && (n ≤ m.get 14 (by decide) && (e < 3 && of m (4 * n + e) 0 (by decide) = 1))
+  1 ≤ n && (n ≤ m.get 14 (by decide) && (e < 3 && (of m (4 * n + e) 0 (by decide) = 1 &&
+    !(m.get 28 (by decide) = 1 && m.get 31 (by decide) = n))))
+
+/-- Whether a buffer of this length has to be the large one, for a lane that may have it. -/
+@[inline] def big (m : M) (length : UInt64) : Bool := m.get 55 (by decide) ≠ 0 && 256 < length
+
+/-- Whether a lane has a buffer. -/
+@[inline] def shut (m : M) (key : UInt64) : Bool :=
+  let mode := of m key 0 (by decide)
+  mode = 2 || mode = 5
 
 /-- The caller wants a control transfer with data. -/
 def controls (m : M) (n e setup start length : UInt64) : M :=
@@ -457,7 +488,7 @@ def controls (m : M) (n e setup start length : UInt64) : M :=
     let ring := base m + 4096 * n + 3072
     let end_ := later (now m) (m.get 20 (by decide))
     let m := due (slot (work (lend m key length) 5) n) end_
-    let m := care m 800 6 share 512 (by decide)
+    let m := care m 800 6 share length (by decide)
     let m := store m 803 (ring + 48) (low ring) (high ring) 0 (6146 + other cycle) (by decide)
     let m := store m 810 (ring + 32) 0 0 0 (4128 + cycle) (by decide)
     let m := store m 817 (ring + 16) (low start) (high start) length (68644 + cycle) (by decide)
@@ -474,7 +505,7 @@ def commands0 (m : M) (n e setup : UInt64) : M :=
     let ring := base m + 4096 * n + 3072
     let end_ := later (now m) (m.get 20 (by decide))
     let m := due (slot (work (lend m key 0) 5) n) end_
-    let m := care m 800 6 share 512 (by decide)
+    let m := care m 800 6 share 0 (by decide)
     let m := store m 803 (ring + 48) (low ring) (high ring) 0 (6146 + other cycle) (by decide)
     let m := store m 810 (ring + 32) 0 0 0 (69664 + cycle) (by decide)
     let m := store m 817 (ring + 16) (low setup) (high setup) 8 (2112 + cycle) (by decide)
@@ -482,16 +513,18 @@ def commands0 (m : M) (n e setup : UInt64) : M :=
     finish (write m 831 (0x30000 + 4 * n) 1 (by decide)) 834
   else refuse m
 
-/-- The caller wants to wait for a report. -/
+/-- The caller wants to wait for a report, or to move data in bulk. -/
 def reports (m : M) (n e start length : UInt64) : M :=
-  let share := m.get 21 (by decide) + 1024 * n + (256 + 256 * e)
-  if idle m n e ∧ e ≠ 0 ∧ start = share ∧ 1 ≤ length ∧ length ≤ 256 then
+  let large := big m length
+  let share := if large then m.get 21 (by decide) + 65536 * n else m.get 21 (by decide) + 1024 * n + (256 + 256 * e)
+  if idle m n e ∧ e ≠ 0 ∧ start = share ∧ 1 ≤ length ∧ length ≤ (if large then 65536 else 256) ∧
+      ¬ (large = true ∧ shut m (4 * n + (3 - e)) = true) then
     let key := 4 * n + e
     let cycle := of m key 1 (by decide) % 2
     let door := of m key 4 (by decide) % 256
     let ring := base m + 4096 * n + 3072 + 64 * e
     let m := lend m key length
-    let m := care m 800 6 share 256 (by decide)
+    let m := care m 800 6 start length (by decide)
     let m := store m 803 (ring + 16) (low ring) (high ring) 0 (6146 + other cycle) (by decide)
     let m := store m 810 ring (low start) (high start) length (1060 + cycle) (by decide)
     finish (write m 817 (0x30000 + 4 * n) door (by decide)) 820
@@ -525,8 +558,9 @@ def transferred (m : M) (n e entry code left : UInt64) : M :=
     if length ≠ 0 ∧ entry = (if e = 0 then 1 else 0) then
       let good := code = 1 ∨ code = 13
       let m := if good ∧ left ≤ length then over m 6 ticket (length - left) else over m 5 ticket 0
-      let start := m.get 21 (by decide) + 1024 * n + (if e = 0 then 0 else 256 + 256 * e)
-      let m := care m 800 7 start (if e = 0 then 512 else 256) (by decide)
+      let start := if e ≠ 0 ∧ big m length then m.get 21 (by decide) + 65536 * n
+        else m.get 21 (by decide) + 1024 * n + (if e = 0 then 0 else 256 + 256 * e)
+      let m := care m 800 7 start length (by decide)
       if good ∧ e = 0 then finish (mode (work m 6) key 3) 803
       else finish (mode (if e = 0 then work m 0 else m) key (if good then 1 else 4)) 803
     else
@@ -561,6 +595,11 @@ def completed (m : M) (code n : UInt64) : M :=
       let m := freed m 63 (mine + 2) (by decide)
       let m := tell m 66 6 ticket 0 (by decide)
       quiet (mode (mode (mode (mode (work m 0) mine 0) (mine + 1) 0) (mine + 2) 0) (mine + 3) 0)
+  else if kind = 15 then
+    if code = 1 ∨ code = 12 ∨ code = 19 then
+      let done := m.get 33 (by decide)
+      closing m (if done < 3 then done + 1 else 3)
+    else fail m
   else if code ≠ 1 then
     let m := over (work m 0) 5 ticket 0
     quiet (if kind = 11 then mode m mine 4 else m)
@@ -710,8 +749,9 @@ def tick (m : M) (late : UInt64) : M :=
   let b := m.get 23 (by decide)
   m.get 14 (by decide) ≤ 32 && (m.get 15 (by decide) ≤ 32 && ((size = 32 || size = 64) && (page ≤ 134217728 && (pads ≤ 128 &&
     (page * pads ≤ b && (b % 64 = 0 && (b ≤ 18446744073709289472 && (m.get 21 (by decide) ≤ 18446744073709289472 &&
-      (m.get 30 (by decide) ≤ 13 && (m.get 31 (by decide) ≤ 32 && (m.get 38 (by decide) < 32 && (m.get 41 (by decide) < 32 &&
-        m.get 49 (by decide) ≤ 36028797018963968))))))))))))
+      ((m.get 55 (by decide) = 0 || m.get 21 (by decide) ≤ 18446744073709289472 - 65536 * m.get 14 (by decide)) &&
+      (m.get 30 (by decide) ≤ 15 && (m.get 31 (by decide) ≤ 32 && (m.get 38 (by decide) < 32 && (m.get 41 (by decide) < 32 &&
+        m.get 49 (by decide) ≤ 36028797018963968)))))))))))))
 
 /-- One call, as the words 72 to 84 say. Word 56 gets 1, or 0 if the words are not a driver's or the call is none. -/
 @[export odo_drive_xhci_step]
