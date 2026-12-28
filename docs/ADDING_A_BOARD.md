@@ -43,6 +43,9 @@ For the Ethernet driver it is a `Board` of `odo-drive-net`, which is data too:
 | `pins` | what goes into the register for the pins to the link chip |
 | `fixes` | up to 4 registers of the link chip: what is written first, which bits are then kept, and which are set |
 
+A device on PCI Express has to be confined by the board: with an SMMU, or with the windows of the bridge above it. `odo-drive-bridge` does that for the BCM2712. Another bridge with
+windows needs its own file in `Hardware/`, and a step of the plan.
+
 For the NVMe driver there is one number: the `reach` in its `Board`. It is 64 with `PLAIN`, and 48 with `NITRO`. All else that differs between
 boards is PCI, which is the caller's.
 

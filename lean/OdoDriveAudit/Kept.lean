@@ -99,4 +99,10 @@ theorem nvme_judging : Core.Nvme.judger.Promise := Core.Nvme.judger_keeps
 /-- The code of the NVMe driver. -/
 theorem nvme_stepper : Core.Nvme.stepper.Promise := Core.Nvme.stepper_keeps
 
+/-- The windows of a bridge: a device reaches its own memory and nothing else. -/
+theorem bridge_windows : Bridge.Promise Bridge.plan := Bridge.plan_keeps
+
+/-- The code that says what to write for them. -/
+theorem bridge_planner : Core.Bridge.planner.Promise := Core.Bridge.planner_keeps
+
 end OdoDriveAudit

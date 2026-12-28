@@ -114,6 +114,76 @@ impl<L: Layout, B: Layout, R: Cache, D: Cache> Machine for Device<'_, L, B, R, D
     }
 }
 
+/// A device that has registers and shares no memory with the processor.
+pub struct Alone<L>(
+    /// Its registers.
+    pub Registers<L>,
+);
+
+impl<L: Layout> Machine for Alone<L> {
+    fn rings(&self) -> Buffer {
+        Buffer {
+            address: 0,
+            length: 0,
+        }
+    }
+
+    fn buffers(&self, _: usize) -> Option<Buffer> {
+        None
+    }
+
+    fn lines(&self) -> Lines {
+        Lines {
+            rings: 0,
+            buffers: 0,
+        }
+    }
+
+    fn write(&mut self, register: u32, value: u32) -> Result<(), Fault> {
+        self.0.write(register, value)
+    }
+
+    fn read(&mut self, register: u32) -> Result<u32, Fault> {
+        self.0.read(register)
+    }
+
+    fn board(&mut self, register: u32, _: u32) -> Result<(), Fault> {
+        Err(Fault::Register(register))
+    }
+
+    fn put(&mut self, address: u64, _: u32) -> Result<(), Fault> {
+        Err(Fault::Address(address))
+    }
+
+    fn get(&mut self, address: u64) -> Result<u32, Fault> {
+        Err(Fault::Address(address))
+    }
+
+    fn writes_first(&mut self) {
+        barriers::writes_first();
+    }
+
+    fn reads_first(&mut self) {
+        barriers::reads_first();
+    }
+
+    fn clean_descriptor(&mut self, descriptor: Buffer) -> Result<(), Fault> {
+        Err(Fault::Address(descriptor.address))
+    }
+
+    fn refresh_descriptor(&mut self, descriptor: Buffer) -> Result<(), Fault> {
+        Err(Fault::Address(descriptor.address))
+    }
+
+    fn clean(&mut self, buffer: Buffer) -> Result<(), Fault> {
+        Err(Fault::Address(buffer.address))
+    }
+
+    fn refresh(&mut self, buffer: Buffer) -> Result<(), Fault> {
+        Err(Fault::Address(buffer.address))
+    }
+}
+
 /// Where the processor finds a buffer that lies in one of these whole.
 #[inline]
 fn find(regions: &[Region], buffer: Buffer) -> Result<(core::ptr::NonNull<u8>, usize), Fault> {

@@ -7,6 +7,11 @@
 
 #![allow(unsafe_code)]
 
+use core::ptr::NonNull;
+
+use odo_drive_bridge::{Bcm2712, Windows};
+use odo_drive_core::{Alone, Registers};
+
 use crate::sd_machine::{address, pause};
 use crate::vectors::{ensure, Failure};
 
@@ -27,8 +32,8 @@ fn read(at: usize) -> u32 {
 }
 
 fn write(at: usize, value: u32) {
-    // SAFETY: `at` is one of the registers above, which nothing else uses. The bridge lets a device reach all of the main
-    // memory: what it does there is up to who gives it addresses.
+    // SAFETY: `at` is one of the registers above, which nothing else uses. None of them opens a window to the main memory: only
+    // `Windows` does.
     unsafe { address(at).cast::<u32>().write_volatile(value) }
 }
 
@@ -58,8 +63,12 @@ fn device(offset: usize) -> usize {
     BRIDGE + 0x8000 + offset
 }
 
-/// Starts the bridge and turns on the device behind it. Its registers are at [`WINDOW`] then, for 1 MiB.
-pub(crate) fn turn_on() -> Result<(), Failure> {
+/// The windows of this bridge.
+pub(crate) type Guard = Windows<Alone<Bcm2712>>;
+
+/// Starts the bridge and turns on the device behind it. Its registers are at [`WINDOW`] then, for 1 MiB. It reaches no memory before the
+/// guard is told which.
+pub(crate) fn turn_on() -> Result<Guard, Failure> {
     // Reset 43 is that of the bridge. The device is in reset too.
     write(RESETS + 0x18, 1 << 11);
     pause(200);
@@ -74,12 +83,15 @@ pub(crate) fn turn_on() -> Result<(), Failure> {
     pause(200);
     // The device may use memory, in pieces of 512 bytes, and a device that is not there reads as ones.
     change(0x4008, 0x30_3480, 0x20_3480);
-    // It finds the main memory above 64 GiB, and all 64 GiB of it.
+    // The device is still in reset, so it never finds a window open that was not opened for it. Its interrupt is the pin's, so there is
+    // no window for messages either.
+    let start: NonNull<u8> = address(BRIDGE);
+    // SAFETY: these are the registers of this bridge, which nothing else uses while the guard lives but this file, and this file not those
+    // of the windows. No device behind the bridge is at work.
+    let registers = unsafe { Registers::new(start, 0x9310, Bcm2712) };
+    let guard = Windows::shut(Alone(registers), ABOVE)
+        .map_err(|_| Failure("the windows were not shut", 0))?;
     for (register, value) in [
-        (0x402c, 21),
-        (0x4030, (ABOVE >> 32) as u32),
-        (0x40ac, 1),
-        (0x40b0, 0),
         // The way there: 1 MiB, all numbers in units of that.
         (0x400c, THERE),
         (0x4010, 0),
@@ -133,5 +145,5 @@ pub(crate) fn turn_on() -> Result<(), Failure> {
     write(device(0x10), THERE);
     write(device(0x14), 0);
     write(device(0x04), 0x6);
-    Ok(())
+    Ok(guard)
 }

@@ -33,6 +33,9 @@ const ALLOWED: &[(&str, Option<usize>)] = &[
     // The faces of the NVMe driver's cores.
     ("odo-drive-nvme: calls.rs", Some(1)),
     ("crates/odo-drive-nvme/src/cores.rs", Some(2)),
+    // The face of the core for the windows of a bridge.
+    ("odo-drive-bridge: calls.rs", Some(1)),
+    ("crates/odo-drive-bridge/src/cores.rs", Some(1)),
     // The test program, which is never part of a product.
     ("odo-drive-test: calls.rs", Some(1)),
     ("crates/odo-drive-test/src/lists.rs", Some(1)),
@@ -57,7 +60,7 @@ const ALLOWED: &[(&str, Option<usize>)] = &[
 const BUILDS: [&str; 3] = [
     "--workspace --all-targets",
     "-p odo-drive-test --features usb --target aarch64-unknown-none-softfloat",
-    "-p odo-drive-core -p odo-drive-sd -p odo-drive-usb -p odo-drive-net -p odo-drive-nvme -p odo-drive-test --target aarch64-unknown-none-softfloat",
+    "-p odo-drive-core -p odo-drive-sd -p odo-drive-usb -p odo-drive-net -p odo-drive-nvme -p odo-drive-bridge -p odo-drive-test --target aarch64-unknown-none-softfloat",
 ];
 
 /// Runs the check on the tree at `root`.

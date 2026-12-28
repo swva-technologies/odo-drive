@@ -2,16 +2,16 @@
 # For Odo
 
 What Odo needs to use these drivers. There are four: SD cards, USB keyboards and mice, Ethernet, and
-NVMe disks.
+NVMe disks. A fifth crate keeps a disk to its own memory.
 
 ## What to pin
 
-The commit on `main` that merges version 0.1.16. Lean 4.37.1, Rust 1.94.1, no dependencies. It holds the drivers for SD
+The commit on `main` that merges version 0.1.17. Lean 4.37.1, Rust 1.94.1, no dependencies. It holds the drivers for SD
 cards, USB, Ethernet and NVMe.
 
 | | |
 |---|---|
-| Crates | `odo-drive-core`, `odo-drive-sd`, `odo-drive-usb`, `odo-drive-net`, `odo-drive-nvme` |
+| Crates | `odo-drive-core`, `odo-drive-sd`, `odo-drive-usb`, `odo-drive-net`, `odo-drive-nvme`, `odo-drive-bridge` |
 | Lean library | `OdoDrive`. It imports only Lean core and `Std` |
 
 ## Theorems to import: SD card
@@ -67,8 +67,31 @@ All in the module `OdoDrive.Sdhci.Driver.Theorems.Promises`, unless another is n
 | `OdoDrive.Nvme.judge_keeps` | `OdoDrive.Nvme.Judge.Theorems` | only a controller and memory that the driver can serve are accepted |
 | `OdoDrive.Core.Nvme.stepper_keeps`, `judger_keeps` | `OdoDrive.Nvme.Driver.Refinement.Keeps`, `OdoDrive.Nvme.Judge.Refinement` | the linked code answers what the specifications say, on any content of its memory, with bounded work |
 
+## Theorems to import: the windows of a bridge
+
+| Theorem | In the module | Says |
+|---|---|---|
+| `OdoDrive.Bridge.plan_keeps` | `OdoDrive.Bridge.Windows.Theorems` | all of `Bridge.Promise`: **a device behind the bridge reaches the memory of its driver and nothing else,** at every moment after the first ten writes and whatever the registers held before. With no memory, or with a range that is refused, it reaches nothing |
+| `OdoDrive.Core.Bridge.planner_keeps` | `OdoDrive.Bridge.Windows.Refinement` | the linked code answers what the specification says, on any content of its memory, with bounded work |
+
 All of these use only `propext`, `Classical.choice` and `Quot.sound`. The list with their exact statements is
 `lean/OdoDriveAudit/Kept.lean`, and the words they use are defined in `lean/OdoDrive/Promises/Spec.lean`.
+
+## New in 0.1.17
+
+**A disk on a Raspberry Pi 5 can be kept to its own memory** (decisions D80 to D83): the crate `odo-drive-bridge`, and the section `Bridge` in `Promises/Spec.lean` with
+`Hardware/Bridge/`. No earlier statement changed, nor did the linked code of the drivers. `odo-drive-core` has one more type, `Alone`, for registers without shared memory.
+
+What Odo has to do for it:
+
+- **Shut the windows before the link comes up, open them for the driver's memory, and shut them at the end** (duty C16 of [`CALLER.md`](CALLER.md)). Whoever has the bridge's registers can
+  undo this, so no guest gets them.
+- **Line up the memory:** a range that begins at a multiple of its length, a power of two, takes one of the ten windows.
+- **Use the interrupt's pin.** The windows leave no room for messages.
+- **Encrypt in the guest.** The windows protect all other memory, and not what is on the disk. A guest that uses LUKS with `dm-integrity` or another authenticated way finds data that the disk changed. It does not
+  find an old copy that is given back as new. Odo needs no cryptography of its own for this.
+
+This rests on assumption A10 of the [threat model](THREAT_MODEL.md), which only a real board can confirm.
 
 ## New in 0.1.16
 
@@ -154,7 +177,7 @@ A proof that builds a `Hardware` or a `Driver.Promise` of its own has to fill th
 
 ## What Odo has to do
 
-[`CALLER.md`](CALLER.md), duties C1 to C15 and the section on each driver. In short: its own memory for the
+[`CALLER.md`](CALLER.md), duties C1 to C16 and the section on each driver. In short: its own memory for the
 device with true bus addresses, cache operations or uncached memory, interrupts, the time, a pause, and the switches of the SD card's slot.
 
 ## What works, and how it was tested
@@ -214,7 +237,8 @@ controller does it, and compared with what was lent.
 
 **NVMe.** Reads of 4 KiB to 1 MiB and writes of 4 KiB to 128 KiB, in buffers that begin at a page and beside one. Each write got a flush and was read again. Up to
 31 requests at once. The whole disk was compared from outside afterwards. Requests that must be refused. The controller was stopped 20 times while it
-read, and no buffer changed later. An idle driver was called 4 times in 2 seconds.
+read, and no buffer changed later. An idle driver was called 4 times in 2 seconds. On the emulated Raspberry Pi 5
+the disk had windows for its memory only. It was then sent to a buffer without a window, and worked on with none at all: not a byte changed there either time, and it worked again after.
 
 **The disk is QEMU's in all of these.** The machines differ in the way to it, and in the size of its blocks and requests. So nothing here says that a disk of
 another maker works.
@@ -227,14 +251,14 @@ serve another.
 
 ## Measurements
 
-In [the plan](../planning/PLAN.md), steps 3 to 7 and 17. They are instruction counts and say nothing about time.
+In [the plan](../planning/PLAN.md), steps 3 to 7, 17 and 18. They are instruction counts and say nothing about time.
 
 ## What is trusted or not proved
 
-- **Assumptions A1 to A9** of the [threat model](THREAT_MODEL.md). The one to know: when the controller says that it is
+- **Assumptions A1 to A10** of the [threat model](THREAT_MODEL.md). The one to know: when the controller says that it is
   done, it is (A3).
 - **That the files say what the standard means:** `lean/OdoDrive/Hardware/Sdhci/Spec.lean`, the same for
-  `Xhci`, `Gem` and `Nvme`, and the specifications.
+  `Xhci`, `Gem`, `Nvme` and `Bridge`, and the specifications.
 - **That a real board works.** The facts about the Raspberry Pi 5 come from reading Linux, and the emulated board was
   built from the same source.
 - **That a device is found.** The promises allow a driver that hears nothing. The tests show the rest.
@@ -248,4 +272,4 @@ In [the plan](../planning/PLAN.md), steps 3 to 7 and 17. They are instruction co
   The same files of `crates/odo-drive-net/src/` do for Ethernet what those for the SD card do, and none of them touches a
   device.
   The same files of `crates/odo-drive-nvme/src/` do for NVMe what those for the SD card do. None of them touches a device, and its `board.rs` names no
-  register.
+  register. In `crates/odo-drive-bridge/src/`, `registers.rs` says where the registers of the windows are and `cores.rs` calls the core.

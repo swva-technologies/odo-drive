@@ -85,6 +85,10 @@ technical choice made while planning; the maintainer can change any of them. Num
 | D77 | A doorbell gets only values that it does not have | Default |
 | D78 | A list of pages that reaches the last place of its page may lead anywhere in the model. The driver never makes one | Default |
 | D79 | Both machines for NVMe are run by the QEMU that is built from source, which got `virt` for it | Default |
+| D80 | On a Raspberry Pi 5 a device behind PCI Express gets windows for its driver's memory only, by a proved core. All five ways to lessen the danger of a hostile disk are to be built: see steps 18 to 20 of the plan | Maintainer |
+| D81 | A range is cut into exact windows. None is ever wider than the memory, and a range that ten windows cannot have is refused | Default |
+| D82 | All ten windows are shut before one is opened, also those that nobody used | Default |
+| D83 | The windows are a crate of their own, which needs no driver, and which no driver needs | Default |
 
 ## D7: a core that lists actions
 
@@ -359,3 +363,17 @@ it is not about memory.
 By the standard, the last address in a page of a list is that of another list only if there are more pages than places. Some controllers take it for
 one in any case: Linux keeps lists away from the end of a page for one by O2 Micro (`NVME_QUIRK_DMAPOOL_ALIGN_512`). So
 the model lets a controller go anywhere from such a list. The driver's lists never reach that place, and this needs no setting.
+
+## D81: exact windows
+
+A window of the next power of two would take one for each range, and would let the disk reach what lies beside its memory. So a range is cut from both ends into blocks that a
+window can have, the smallest first. This takes as few windows as there can be for one range. That was compared with a search over all ways to cut, for every range of up to 89 pages at every
+start of up to 39 pages. It is not promised. What is promised is that the windows are the range, no byte more or less.
+
+## D82: shut first
+
+A window that firmware or an earlier owner left open is as bad as none. So nothing that the registers held before counts: the theorem is about any content. Older chips of this
+family come out of a reset with one of the ten open. In the first ten writes only the size of each window becomes 0. A new window gets its
+size last, when the addresses are there. So it is never open with half of an address.
+
+A plan that is refused shuts everything, too. A caller that overlooks the answer has a disk that does not work, and not one that reaches everything.

@@ -181,6 +181,11 @@ disk of 8 GB or more in it. The disk keeps its power during the whole test.
 | `a write came after the end` | **the driver must not be used with this disk,** and the maintainer has to know |
 | `all is well` | the end |
 
+The line `the disk was kept out of memory that is not its own, twice` comes just before the end. It says that the windows of the bridge work on real silicon, which is assumption A10
+of the [threat model](THREAT_MODEL.md). **`the disk wrote outside of its windows` is the worst result there is: tell the maintainer, and use only disks that are trusted.** If it
+stops at `the windows were refused` or `the bridge is gone`, or if nothing more is said after the disk was stopped 20 times, write that down, too: a real bridge may answer a disk that it keeps out in another way than
+the emulated one.
+
 Then run `cargo xtask disk /dev/…` on a computer with the disk in it. It compares the disk with what must be on it, and only reads.
 
 Try disks of different makers: the emulated one says nothing about them. Still to measure, with a caller that has interrupts and caches: the time and the processor load of

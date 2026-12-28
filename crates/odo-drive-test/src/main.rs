@@ -5,7 +5,7 @@
 //!
 //! * replays what the specification of the action lists says against the linked cores (`lists`);
 //! * does the same for the drivers of SD cards (`sd`), of USB (`usb`), of Ethernet (`net`) and of NVMe disks
-//!   (`nvme`), with their judges;
+//!   (`nvme`), with their judges, and for the windows of a bridge (`bridge`);
 //! * carries out lists on a machine that answers each read with another value, and checks each step
 //!   (`hostile`);
 //! * runs the whole SD card driver with controllers and cards that lie, stall and go away (`sd_hostile`);
@@ -21,6 +21,7 @@
 
 #[cfg(target_os = "none")]
 mod bare_metal;
+mod bridge;
 mod constant;
 mod dice;
 mod hostile;
@@ -61,8 +62,9 @@ mod vectors;
 mod written;
 
 /// Runs everything that both forms do. The answer is how many vectors agreed: of lists, of the SD card driver, of
-/// the driver of an xHCI controller, of USB devices, and of the Ethernet driver.
-fn all() -> Result<[usize; 6], vectors::Failure> {
+/// the driver of an xHCI controller, of USB devices, of the Ethernet driver, of the NVMe driver and of the
+/// windows of a bridge.
+fn all() -> Result<[usize; 7], vectors::Failure> {
     let agreed = lists::replay::<lists::Linked>()?;
     lists::replay::<lists::Written>()?;
     hostile::check()?;
@@ -79,11 +81,12 @@ fn all() -> Result<[usize; 6], vectors::Failure> {
         usb::devices()?,
         net::replay()?,
         nvme::replay()?,
+        bridge::replay()?,
     ])
 }
 
 /// Says how many vectors agreed.
-fn say(out: &mut impl core::fmt::Write, agreed: [usize; 6]) {
+fn say(out: &mut impl core::fmt::Write, agreed: [usize; 7]) {
     let of = [
         "lists of actions",
         "SD card driver",
@@ -91,6 +94,7 @@ fn say(out: &mut impl core::fmt::Write, agreed: [usize; 6]) {
         "hubs, keyboards and mice",
         "Ethernet driver",
         "NVMe driver",
+        "windows of a bridge",
     ];
     for (of, agreed) in of.into_iter().zip(agreed) {
         let _ = writeln!(out, "{of}: {agreed} vectors agree with the specification");
@@ -107,6 +111,7 @@ fn main() -> Result<(), vectors::Failure> {
     usb_measure::measure(&mut String::new(), || 0)?;
     net_measure::measure(&mut String::new(), || 0)?;
     nvme_measure::measure(&mut String::new(), || 0)?;
+    bridge::measure(&mut String::new(), || 0)?;
     println!("hostile devices, registers and shared memory: as they should be");
     Ok(())
 }
