@@ -1209,11 +1209,48 @@ fn formats(memory: &mut Memory) -> Result<(), Failure> {
     Ok(())
 }
 
+/// A request that gets no answer ends when its time is over, which counts from when it was handed over, and not before.
+fn overdue(memory: &mut Memory) -> Result<(), Failure> {
+    let controller = Controller::new(0, Manners::default());
+    let (bits, settings) = (controller.bits, controller.settings);
+    let controller = RefCell::new(controller);
+    let driver = Driver::new(memory, Watched(&controller), &PLAIN, bits, settings);
+    let mut driver = driver.map_err(|_| Failure("a controller was refused", 0))?;
+    let fault = |_| Failure("a fault", 0);
+    let mut now = 0;
+    while driver.blocks().is_none() {
+        ensure(now < 60_000_000, "the disk is not ready", 0)?;
+        now = driver.wake().unwrap_or(u64::MAX);
+        driver.poll(now, |_| {}).map_err(fault)?;
+        controller.borrow_mut().go_on();
+    }
+    // From here on the controller does nothing.
+    let handed = now + settings.limit / 2;
+    let submitted = driver.submit(handed, Job::Flush, |_| {}).map_err(fault)?;
+    ensure(
+        submitted != Submitted::Refused,
+        "a good request was refused",
+        0,
+    )?;
+    let end = handed + settings.limit;
+    ensure(driver.wake() == Some(end), "a wrong time to be called", 0)?;
+    for (now, over) in [(end - 1, false), (end, true)] {
+        let mut ended = false;
+        let polled = driver.poll(now, |event| {
+            ended |= matches!(event, Event::Finished(_, Err(_)));
+        });
+        polled.map_err(fault)?;
+        ensure(ended == over, "a request's time was counted wrongly", 0)?;
+    }
+    Ok(())
+}
+
 /// Runs many lives.
 pub(crate) fn check() -> Result<(), Failure> {
     let mut memory = [0; odo_drive_nvme::ROOM];
     judges(&mut memory)?;
     formats(&mut memory)?;
+    overdue(&mut memory)?;
     let mut seen = Seen::default();
     for seed in 0..LIVES {
         life(seed, &mut memory, &mut seen).map_err(|what| Failure(what, seed as usize))?;

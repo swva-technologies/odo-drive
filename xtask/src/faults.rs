@@ -117,11 +117,15 @@ const WRITER: &str = "lean/OdoDriveTest/Writer/Impl.lean";
 const DRIVER: &str = "crates/odo-drive-sd/src/driver.rs";
 const USB_DRIVER: &str = "crates/odo-drive-usb/src/driver.rs";
 const NET_DRIVER: &str = "crates/odo-drive-net/src/driver.rs";
+const NVME_DRIVER: &str = "crates/odo-drive-nvme/src/driver.rs";
+const NVME_MACHINE: &str = "crates/odo-drive-test/src/nvme_machine.rs";
 const CARRY: &str = "crates/odo-drive-core/src/carry.rs";
 const REGISTERS: &str = "crates/odo-drive-core/src/registers.rs";
 const SHARED: &str = "crates/odo-drive-core/src/shared.rs";
 const ROOT_MODULE: &str = "lean/OdoDrive.lean";
 const USB_JUDGE: &str = "lean/OdoDrive/Xhci/Judge/Spec.lean";
+const NVME: &str = "lean/OdoDrive/Hardware/Nvme/Spec.lean";
+const NVME_JUDGE: &str = "lean/OdoDrive/Nvme/Judge/Spec.lean";
 const GEM: &str = "lean/OdoDrive/Hardware/Gem/Spec.lean";
 
 const FAULTS: &[Fault] = &[
@@ -205,6 +209,22 @@ const FAULTS: &[Fault] = &[
         "",
         Gate::Build,
         "Judge/Theorems.lean",
+    ),
+    replaced(
+        "an NVMe controller that forgets where it writes what a disk is",
+        NVME,
+        ".command 0 a, .page x => ∃ w, Command t a w ∧ kind w = 6 ∧ x = one w",
+        ".command 0 a, .page x => ∃ w, Command t a w ∧ kind w = 6 ∧ x = one w ∧ 0 < x",
+        Gate::Build,
+        "Examples.lean",
+    ),
+    replaced(
+        "a judge that forgets how far an NVMe controller reaches",
+        NVME_JUDGE,
+        "  else if ¬ m.addressBits ≤ w.reach then .error .reach\n",
+        "",
+        Gate::Build,
+        "Nvme/Judge/Theorems.lean",
     ),
     replaced(
         "a register for an address that counts as known",
@@ -534,6 +554,54 @@ const FAULTS: &[Fault] = &[
         "a frame came back before its buffer was refreshed",
     ),
     replaced(
+        "an NVMe core that differs from its specification",
+        "lean/OdoDrive/Nvme/Driver/Spec.lean",
+        "rest := later s.now 10000 }, [.write control still",
+        "rest := later s.now 10001 }, [.write control still",
+        Gate::Host,
+        "Refinement",
+    ),
+    replaced(
+        "an NVMe controller that is taken for one with a longer reach",
+        NVME_DRIVER,
+        "memory[word::REACH] = board.reach;",
+        "memory[word::REACH] = 64;",
+        Gate::Host,
+        "another verdict",
+    ),
+    replaced(
+        "a disk's data given back before the buffer is refreshed",
+        NVME_DRIVER,
+        "                let answer = carry_out(self.memory, &mut self.machine);\n                if answer.is_ok() {\n                    note(self.memory);\n                }\n                answer",
+        "                note(self.memory);\n                carry_out(self.memory, &mut self.machine)",
+        Gate::Host,
+        "data came back before its buffer was refreshed",
+    ),
+    replaced(
+        "a disk's buffers given back before the controller has stopped",
+        "crates/odo-drive-nvme/src/cores.rs",
+        "hear(if kind == 3 {",
+        "hear(if kind == 4 {",
+        Gate::Host,
+        "news of a request that is not open",
+    ),
+    replaced(
+        "a request whose time runs before it is handed over",
+        NVME_DRIVER,
+        "        if now > self.memory[word::NOW] {",
+        "        if now == 1 {",
+        Gate::Host,
+        "a wrong time to be called",
+    ),
+    replaced(
+        "NVMe cores over their budget",
+        "crates/odo-drive-test/src/nvme_measure.rs",
+        "const BUDGET: u64 = 3;",
+        "const BUDGET: u64 = 1;",
+        Gate::Emulated,
+        "over budget",
+    ),
+    replaced(
         "a register of a network controller that is missing",
         "crates/odo-drive-net/src/registers.rs",
         "0x440..=0x458 | 0x480..=0x498 |",
@@ -598,6 +666,30 @@ const FAULTS: &[Fault] = &[
         "    move |i| 1 ^ !(first",
         Gate::Machines,
         "raspi5b: block ",
+    ),
+    replaced(
+        "a doorbell of an NVMe controller that is missing",
+        "crates/odo-drive-nvme/src/registers.rs",
+        "DOORBELLS..END if",
+        "DOORBELLS..0x100c if",
+        Gate::Machines,
+        "nvme-virt: the program failed",
+    ),
+    replaced(
+        "a doorbell of a queue that is not there",
+        NVME_MACHINE,
+        "        let _ = writeln!(out, \"all is well\");",
+        "        unsafe { address(place.registers + 0x1010).cast::<u32>().write_volatile(0) };\n        let _ = writeln!(out, \"all is well\");",
+        Gate::Machines,
+        "the disk was used wrongly",
+    ),
+    replaced(
+        "a program that expects more of the disk than was written",
+        NVME_MACHINE,
+        "    move |i| !(at",
+        "    move |i| 1 ^ !(at",
+        Gate::Machines,
+        "nvme-pi5: block ",
     ),
 ];
 
