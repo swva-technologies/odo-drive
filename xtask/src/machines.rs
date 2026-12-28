@@ -28,7 +28,7 @@ pub(crate) const PI: &str = "-machine raspi5b,pcie2-preinit=on -m 4G";
 const DEVICES: &str =
     "CONFIG_RASPI5=y\nCONFIG_RASPI=y\nCONFIG_XLNX_VERSAL=y\nCONFIG_XILINX_AXI=y\nCONFIG_SPLIT_IRQ=y\n\
      CONFIG_SSI_M25P80=y\nCONFIG_GENERIC_LOADER=y\nCONFIG_ARM_GICV5=y\n\
-     CONFIG_USB_HID=y\nCONFIG_USB_HUB=y\nCONFIG_NVME_PCI=y\nCONFIG_ARM_VIRT=y\nCONFIG_SBSA_REF=y\n";
+     CONFIG_USB_HID=y\nCONFIG_USB_HUB=y\nCONFIG_USB_STORAGE_CLASSIC=y\nCONFIG_NVME_PCI=y\nCONFIG_ARM_VIRT=y\nCONFIG_SBSA_REF=y\n";
 /// What is changed in QEMU: a file, what is there once, and what has to be there. The emulated SMMU works out which of up to 16 first tables of
 /// a second stage an address belongs to, and then drops that number by aligning the address of the table to the size of all of them. So
 /// every address of 512 GiB and above is looked up in the wrong one, and the main memory of `sbsa-ref` is there. Arm's
