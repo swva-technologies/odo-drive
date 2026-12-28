@@ -28,7 +28,7 @@ For the USB driver there are three parts, all data:
 
 | Part | Says |
 |---|---|
-| a `Board` of `odo-drive-usb` | which ports of the controller are for USB 2, and how many devices each may have |
+| a `Board` of `odo-drive-usb` | which ports of the controller are served, and how many devices each may have. Those for USB 2 are enough for keyboards and mice. If there are to be disks, those for USB 3 are named, too |
 | a `Chip` | how many bits of an address the controller's chip can use, and whether it keeps old ones over a reset. `Chip::STANDARD` unless it is in the [list](SOURCES.md) |
 | a list of `Bits`, only for a controller inside a DWC3 | which bits of its global registers get which value, once, before the driver starts |
 
@@ -62,7 +62,7 @@ boards is PCI, which is the caller's.
 4. If it needs something else, such as another order of steps or a register that must be read first, it does not fit.
    Tell the maintainer. That is a new field in the configuration, with a promise about it, and not a second driver.
 5. Add the machine to `run` in `crates/odo-drive-test/src/sd_machine.rs`, `usb_machine.rs`, `net_machine.rs` or `nvme_machine.rs`,
-   and to `xtask/src/machines.rs`, `user.rs`, `network.rs` or `disks.rs` if QEMU has it.
+   and to `xtask/src/machines.rs`, `user.rs`, `usb_disks.rs`, `network.rs` or `disks.rs` if QEMU has it.
 6. Name it in [`HANDOVER.md`](HANDOVER.md), with how it was tested.
 
 ## Shown on several machines
@@ -84,6 +84,8 @@ All run the same program, byte for byte, with the same driver in it: `cargo xtas
 | Lines of code for it | 0 | 1 | 40 |
 | Lines of proof for it | 0 | 0 | 0 |
 | Run | yes, emulated | yes, emulated | yes, emulated |
+
+Disks on USB need nothing more from a board than the numbers of its ports. They run on the same four controllers.
 
 | Ethernet | Xilinx Versal | Xilinx ZynqMP | Raspberry Pi 5 |
 |---|---|---|---|

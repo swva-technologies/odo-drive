@@ -1,12 +1,12 @@
 <!-- SPDX-License-Identifier: MIT -->
 # For Odo
 
-What Odo needs to use these drivers. There are four: SD cards, USB keyboards and mice, Ethernet, and
+What Odo needs to use these drivers. There are four: SD cards, USB keyboards, mice and disks, Ethernet, and
 NVMe disks. Two more crates keep a disk to its own memory: one on a Raspberry Pi 5, one on a board with an SMMU.
 
 ## What to pin
 
-The commit on `main` that merges version 0.1.19. Lean 4.37.1, Rust 1.94.1, no dependencies. It holds the drivers for SD
+The commit on `main` that merges version 0.1.20. Lean 4.37.1, Rust 1.94.1, no dependencies. It holds the drivers for SD
 cards, USB, Ethernet and NVMe.
 
 | | |
@@ -36,12 +36,13 @@ All in the module `OdoDrive.Sdhci.Driver.Theorems.Promises`, unless another is n
 |---|---|---|
 | `OdoDrive.Xhci.transferAddresses_in_driverRegion` | `OdoDrive.Xhci.Driver.Theorems.Kept` | **every address and length that the controller follows lies in the memory that the driver was given,** on every input |
 | `OdoDrive.Xhci.driver_keeps` | the same | all of `Driver.Promise`, as for the SD card |
-| `OdoDrive.Xhci.host_keeps` | the same | while work with a limit is open, the driver asks to be called no later than at its end |
+| `OdoDrive.Xhci.host_keeps` | the same | while work with a limit is open, the driver asks to be called no later than at its end. A device's slot is given back only when none of its endpoints is at work |
 | `OdoDrive.Xhci.judge_keeps` | `OdoDrive.Xhci.Judge.Theorems` | only a controller and memory that the driver can serve are accepted |
 | `OdoDrive.Usb.Devices.machine_keeps` | `OdoDrive.Usb.Devices.Theorems.Promise` | all of `Usb.Machine.Promise`: numbers are never used again, a device costs only itself and what is plugged into it, what a device held goes up when it goes, each port has a fixed share, and one that does not get ready is given up in time |
 | `OdoDrive.Usb.report_keeps` | `OdoDrive.Usb.Report.Theorems` | a report of any bytes gives a fixed number of acts at most, and only what changed |
 | `OdoDrive.Usb.configuration_keeps` | `OdoDrive.Usb.Configuration.Theorems` | the reader of descriptors answers any bytes |
-| `OdoDrive.Core.Xhci.stepper_keeps`, `judger_keeps` and `OdoDrive.Core.Usb.devices_keeps` | `OdoDrive.Xhci.Driver.Refinement.Keeps`, `OdoDrive.Xhci.Judge.Refinement`, `OdoDrive.Usb.Devices.Refinement` | the linked code answers what the specifications say, on any content of its memory, with bounded work |
+| `OdoDrive.Usb.Disk.store_keeps` | `OdoDrive.Usb.Disk.Theorems` | all of `Usb.Store.Promise`, for one disk: **what is written is what the caller waits for,** and no command is sent but eight kinds. Done means that the disk said so and that all data moved. A request ends once, with no transfer open. What is taken lies on the disk, by the size that it said itself. A command that takes too long ends the use of the disk |
+| `OdoDrive.Core.Xhci.stepper_keeps`, `judger_keeps`, `OdoDrive.Core.Usb.devices_keeps` and `OdoDrive.Core.Usb.Disk.disk_keeps` | `OdoDrive.Xhci.Driver.Refinement.Keeps`, `OdoDrive.Xhci.Judge.Refinement`, `OdoDrive.Usb.Devices.Refinement`, `OdoDrive.Usb.Disk.Refinement` | the linked code answers what the specifications say, on any content of its memory, with bounded work |
 
 ## Theorems to import: Ethernet
 
@@ -87,6 +88,45 @@ All in the module `OdoDrive.Sdhci.Driver.Theorems.Promises`, unless another is n
 
 All of these use only `propext`, `Classical.choice` and `Quot.sound`. The list with their exact statements is
 `lean/OdoDriveAudit/Kept.lean`, and the words they use are defined in `lean/OdoDrive/Promises/Spec.lean`.
+
+## New in 0.1.20
+
+**The USB driver serves disks and sticks** (decisions D93 to D98), and **a fault of the USB driver is corrected** (decision D92). Use this version for USB, with disks or without.
+
+**The fault.** When a device was unplugged or failed, the driver gave its slot in the controller back while a transfer could still wait there. The xHCI standard forbids that in section 4.6.4 and leaves open what a controller does then. All versions up to 0.1.19 did so.
+No address outside of the lent memory was in such a transfer, and no test or machine showed any harm. But no theorem covered it, because the model had no such rule. Now each endpoint is stopped first, and
+`Host.Promise.disables_idle` says so.
+
+**A second, smaller one:** a device that was changed for another right after it had failed could be overlooked until it was plugged in again. That touched no promise.
+
+**The Rust interface changed:**
+
+| What | Now |
+|---|---|
+| `odo_drive_usb::Driver::new` | takes the places for disks after its `Memory`: `&mut []` for none, or an array of `Disk`, one for each disk at the same time |
+| `Limits` | has the field `disk`: how long one command to a disk may take. 30 seconds unless the caller says otherwise |
+| `Act` | has the new kind `Disk(DiskNews)`. A `match` needs one more case |
+| `Driver::submit` with `Job` and `Submitted` | new: read, write and flush |
+| `data_length_with_disks` | new: with disks the memory for buffers has 64 KiB for each device and one more, and begins at a multiple of 64 KiB |
+| `Board::ports` | its ports may be those for USB 3, too. For the Raspberry Pi 5: `BOARD_WITH_DISKS` |
+
+**`Promises/Spec.lean` and `Hardware/` changed,** and nothing is promised less:
+
+| What | Now |
+|---|---|
+| `Xhci.Host.Promise` | has `disables_idle`. That work has a limit is not said of transfers in bulk: the driver of the disk has that limit |
+| `Xhci.Config` | has the field `large`: there are buffers for disks. `Valid` asks for their memory |
+| `Xhci.Endpoint` | has the fields `type` and `burst` |
+| `Usb.Store.Promise` and `Hardware/Storage/` | new: what is said to a disk, and what the caller hears |
+
+What Odo has to do for disks:
+
+- **Give a guest a disk by its number,** and give that up at `NotReady`. A disk that comes back has another number, and may be another disk.
+- **Copy** between the guest's memory and the disk's buffer, or let the guest's requests end there. The buffers have fixed places (decision D93).
+- **Say `NotReady` and `Failed` to the guest as errors.** Never say that a write is safe before a `Flush` was `Done`.
+- **Encrypt in the guest,** as for NVMe. A USB disk reaches no memory by itself, so it needs neither the windows nor an SMMU. That makes it the better choice for a disk that one does not trust.
+
+New to assume is A12 of the [threat model](THREAT_MODEL.md), which is about the disk's contents only.
 
 ## New in 0.1.19
 
@@ -227,6 +267,7 @@ device with true bus addresses, cache operations or uncached memory, interrupts,
 | xHCI, at the speeds of USB 1 and 2 | none | on QEMU's `virt` with `qemu-xhci`, version 8.2.2 |
 | the same, inside a DWC3 | Xilinx Versal | on QEMU's `xlnx-versal-virt`. Not on a real one |
 | the same | Raspberry Pi 5, the two in RP1 | on the emulated board of `rpi5_machine`. **Not on a real one** |
+| USB disks with the protocol bulk only | on all four controllers above | with QEMU's `usb-storage`, at the speeds of USB 3 and USB 1, by the QEMU of `rpi5_machine` for the Raspberry Pi 5 and by version 8.2.2 for the others. **With no real disk** |
 | Cadence GEM with up to 8 queues | Xilinx Versal, Xilinx ZynqMP | on QEMU's `xlnx-versal-virt` and `xlnx-zcu102`, version 8.2.2. Not on real ones |
 | the same | Raspberry Pi 5, the one in RP1 | on the emulated board of `rpi5_machine`, also with the program for a real board. **Not on a real one** |
 | NVM Express over PCI Express | none | on QEMU's `virt`, by the QEMU of `rpi5_machine`, with blocks of 512 bytes |
@@ -265,6 +306,14 @@ controllers with random devices behind them. In half of these the controller lie
 controller does it, and compared with what was lent. In the others every good device had to be heard as it was. The test
 that runs each time has 100 of them.
 
+**USB disks.** Reads and writes of 4 KiB to 64 KiB, with blocks of 512 and of 4,096 bytes, each write with a flush and read again, on two disks at once and at a place beyond 2 TiB. Requests that must be refused. A disk was
+taken out while it was read, put in again behind a hub, and put back. Afterwards both disks were compared from outside.
+
+Beside that, 17,400 answers of the disk's specification were compared with the linked code, and 5,000 lives of a controller had random devices behind them, good and bad disks among them. About 67,000 requests to good disks were done
+there, and each was compared with what the disk held. The bad ones gave wrong answers, wrong lengths, wrong sizes or none. The test that runs each time has 100 lives.
+
+**The disk is QEMU's or a stand-in of this project in all of these.** Real sticks are known for breaking the rules. Such a one is given up here, and not helped along as Linux does with its list of exceptions.
+
 **Ethernet.** Frames of 60 to 1,514 bytes in both directions, each compared when it came back, with long and with short
 addresses. The cable was taken out and put back. The controller was stopped 50 times while frames came in, and no buffer changed
 later.
@@ -294,14 +343,14 @@ serve another.
 
 ## Measurements
 
-In [the plan](../planning/PLAN.md), steps 3 to 7 and 17 to 19. They are instruction counts and say nothing about time.
+In [the plan](../planning/PLAN.md), steps 3 to 7 and 17 to 20. They are instruction counts and say nothing about time.
 
 ## What is trusted or not proved
 
-- **Assumptions A1 to A11** of the [threat model](THREAT_MODEL.md). The one to know: when the controller says that it is
+- **Assumptions A1 to A12** of the [threat model](THREAT_MODEL.md). The one to know: when the controller says that it is
   done, it is (A3).
 - **That the files say what the standard means:** `lean/OdoDrive/Hardware/Sdhci/Spec.lean`, the same for
-  `Xhci`, `Gem`, `Nvme`, `Bridge` and `Smmu`, and the specifications.
+  `Xhci`, `Storage`, `Gem`, `Nvme`, `Bridge` and `Smmu`, and the specifications.
 - **That a real board works.** The facts about the Raspberry Pi 5 come from reading Linux, and the emulated board was
   built from the same source.
 - **That a device is found.** The promises allow a driver that hears nothing. The tests show the rest.
@@ -310,7 +359,7 @@ In [the plan](../planning/PLAN.md), steps 3 to 7 and 17 to 19. They are instruct
   `device.rs` in `crates/odo-drive-core/src/`. In `crates/odo-drive-sd/src/`, `registers.rs` and `board.rs` say where the
   registers are and what the board gets, `cores.rs` calls the linked cores, and `driver.rs` hands answers from
   one side to the other. None of these four touches a device. The same files of `crates/odo-drive-usb/src/` do the same
-  for USB, with two additions. `registers.rs` reads where the controller says that its registers are. `driver.rs` copies
+  for USB, and `disk.rs` puts the words of the disk's core into names. There are two additions. `registers.rs` reads where the controller says that its registers are. `driver.rs` copies
   what a device sent out of the shared memory, each word once, and `board.rs` changes bits of a DWC3's global registers.
   The same files of `crates/odo-drive-net/src/` do for Ethernet what those for the SD card do, and none of them touches a
   device.

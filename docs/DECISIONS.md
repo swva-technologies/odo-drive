@@ -450,3 +450,68 @@ after the limit every millisecond. Nothing is lost by that. Either no memory is 
 register that lets the SMMU send interrupts (section 6.3.17). A register whose sign never agrees with it is never written, so such an SMMU counts as not shut.
 
 Both rules are in the model (`Streams` and `Hasty` in `Hardware/Smmu/Spec.lean`), so a driver that breaks one of them has no proof.
+
+## D92: endpoints stop before a slot is given back
+
+The xHCI standard says in section 4.6.4 that every endpoint of a device has to be stopped before Disable Slot, and that a controller may do anything otherwise. Up to version 0.1.19 the
+driver gave a slot back while a transfer could still wait there: that of a keyboard, a mouse or a hub, which waits for the next report all the time. The model did not have this rule, so the proofs did not show it.
+
+No address outside of the lent memory was ever in such a transfer. But what a controller does when the standard sets it free, no theorem can say. Now the driver sends Stop Endpoint for each endpoint that it ever rang the bell of, waits for
+each answer, and then gives the slot back. If the controller refuses for another reason than that the endpoint does not run, it is started again. The rule is in `Hardware/Xhci/Spec.lean` (`Busy`, `Disables`), and that the
+driver keeps it is `Host.Promise.disables_idle`. The hostile controllers watch for it too.
+
+## D93: transfers in bulk
+
+A disk moves its data over two more endpoints, one in each direction. Each slot gets one buffer of 64 KiB for both, after the small buffers for reports and descriptors. It begins at a multiple of 64 KiB, because no entry of a ring
+may go across one. So every transfer is one entry, and what the caller gets back is a whole buffer.
+
+The buffers lie at fixed places, and the caller works in them. A caller that has its data elsewhere has to copy it. For that no address of a caller is ever checked while requests run,
+and the proof of the main theorem stays as it was: an order has a slot, an endpoint and a length, and no address.
+
+The driver of the controller sets no limit for such a transfer. It cannot know how long a disk may take. The driver of the disk knows, and has one (`Store.Promise.gives_up`).
+
+A caller without disks gives no place for one. Then the memory for buffers is as small as before, and disks are left alone.
+
+## D94: a core for each disk
+
+What is said to a disk is a third core, with 80 words for each disk. The caller hands over as many as there are to be disks at once. The core knows no address, just like the one for the devices, and gives its orders to the driver
+of the controller in the same words. So the three cores have one theorem about memory, and it does not depend on what a disk says.
+
+## D95: one transfer at a time
+
+A command is up to three transfers: the command, its data and the answer. Each waits for the end of the one before. A driver could hand over all three at once and would be called once for a request, not three times.
+
+Then two or three buffers would be with the controller while a disk may already have broken the rules, and a disk that answers too early would have to be told apart from one that sent too little data. One after the other, the driver
+knows at each moment what the next bytes are. The price is measured in instructions and accesses ([the plan](../planning/PLAN.md), step 20). What it costs in time only a real board can say. If it is too
+much, handing over the answer's transfer together with the data comes first.
+
+For the same reason there is one request at a time for each disk. The protocol allows no more anyway. USB Attached SCSI does, but many sticks do not have it, and its bytes are harder to judge.
+
+## D96: what is said to a disk
+
+`Hardware/Storage/Spec.lean` says what 31 bytes mean to a disk. The promises are about these bytes and not about the driver's own words for them: a write goes to a disk only while the caller waits for just this write, with this place and
+this number of blocks, and nothing but eight kinds of commands is ever sent. A disk's size is what it said in this very answer.
+
+**Done means that the disk said so and that all of the data moved.** A disk reports by two ways how much is missing: by the length of the transfer, and by a number in its answer. Either is enough to call the request failed.
+
+Blocks of 512, 1,024, 2,048 and 4,096 bytes are served. A block whose number fits in 32 bits is asked for with a command of 10 bytes, which every disk knows, and others with one of 16.
+
+## D97: a disk that breaks the rules
+
+After a wrong answer nobody knows where in the protocol a disk is. The standard has a way to bring it back in order, with a request and two endpoints to clear. The driver resets the port instead and sets the device up again: that is there
+already for all devices, works also if the disk does not listen, and leaves one way less to prove. It is slower, and it happens only after a fault. The caller hears `Failed` and then `NotReady`, and `Ready` with
+a new number if the disk came back. A device gets three tries, and then it is left alone until it is plugged in again.
+
+A disk that stops an endpoint (a stall) is treated the same way. The standard lets a disk do that also in good order, when it has less data than was asked for. The driver's own questions ask for no more than disks have. But a
+read that fails can end so on some disks. Then it costs a new start of the disk, and the caller hears `Lost` and not the reason.
+
+**A replug could be missed.** Working on this showed an old weakness: when a device had failed and was changed for another before the driver looked at the port again, the driver could take the new one for the old, and
+leave it alone. It now looks at the sign for "something changed" before it gives a port up. No promise was broken, because none says that a device is found.
+
+## D98: what is not served
+
+- The second and further units of a device, such as the slots of a card reader. The first one is used.
+- A device that is a keyboard and a disk: only the keyboard is used.
+- USB Attached SCSI (D95), and the older ways without bulk endpoints.
+- Hubs of USB 3. Behind a hub a disk of USB 3 runs at the speed of USB 2, over the hub's other half.
+- A disk that says it is protected against writing gets the write, and refuses it.
