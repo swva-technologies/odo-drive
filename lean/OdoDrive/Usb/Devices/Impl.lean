@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
-import OdoDrive.Usb.Configuration.Impl
+import OdoDrive.Usb.Pipes.Impl
 
 /-!
 # The devices of one controller: the core
@@ -133,12 +133,21 @@ def listen (m : M) (i lane : UInt64) : M :=
 /-- The number that the controller has for an endpoint which sends. -/
 @[inline] def index (f : UInt64) : UInt64 := if f = 0 then 0 else 2 * (f / 65536 % 16) + 1
 
+/-- Whether an endpoint is one of a disk. -/
+@[inline] def store (f : UInt64) : Bool := f / 512 % 2 = 1
+
+/-- What the controller has to know of an endpoint. -/
+@[inline] def ability (f kind speed : UInt64) : UInt64 :=
+  f / 4294967296 % 2048 + 65536 * kind + 16777216 * (if 4 ≤ speed then f / 281474976710656 % 16 else 0)
+
 /-- A command for the device, with what the controller has to know about it. With `all`, that is its endpoints too.
-Each is asked every 2 ^ 6 times 125 microseconds, which is 8 ms. -/
+Each that sends reports is asked every 2 ^ 6 times 125 microseconds, which is 8 ms. -/
 def command (m : M) (kind i : UInt64) (all : Bool) : M :=
   let first := if all then of m i 16 else 0
   let second := if all then of m i 17 else 0
-  let top := if index first < index second then index second else index first
+  let disk := store first
+  let index1 := if disk then index first - 1 else index first
+  let top := if index1 < index second then index second else index1
   let slot := of m i 6
   let p := i / word m 12
   let m := order m 0 4 kind slot
@@ -146,8 +155,10 @@ def command (m : M) (kind i : UInt64) (all : Bool) : M :=
       134217728 * (if top = 0 then 1 else top))
     (65536 * portNumber m p + 16777216 * (if all then of m i 13 else 0))
     (of m i 9 + 65536 * (if all then of m i 14 else 0))
-  put (put (put (put (put (put (put m 23 (of m i 11)) 24 (index first)) 25 6) 26 (first / 4294967296 % 2048))
-    27 (index second)) 28 6) 29 (second / 4294967296 % 2048)
+  let every := if disk then 0 else 6
+  let speed := of m i 7
+  put (put (put (put (put (put (put m 23 (of m i 11)) 24 index1) 25 every) 26 (ability first (if disk then 2 else 7) speed))
+    27 (index second)) 28 every) 29 (ability second (if disk then 6 else 7) speed)
 
 /-- Notes what the work is for. -/
 @[inline] def busied (m : M) (work i : UInt64) : M := put (put m 4 work) 5 i
@@ -220,8 +231,9 @@ abbrev most : UInt64 := 0x4000000000000000
 
 /-- The driver has set it up, and will ask its endpoints. All ports of a hub are looked at once. -/
 def ready (m : M) (i : UInt64) : M :=
-  let second := if of m i 17 = 0 then 0 else 1
-  let m := give (give m i 20 1) i 21 second
+  let disk := store (of m i 16)
+  let second := if disk ∨ of m i 17 = 0 then 0 else 1
+  let m := give (give m i 20 (if disk then 0 else 1)) i 21 second
   let m := if of m i 12 = 0 then m
     else give (give m i 22 ((2 <<< (of m i 13 % 16)) - 2)) i 23 1
   goes (put m 6 0) i 15 0
@@ -233,10 +245,24 @@ def ready (m : M) (i : UInt64) : M :=
 def quick (m : M) (i speed : UInt64) : M :=
   let parent := of m i 2
   let hub := parent - 1
-  let translator := if parent = 0 ∨ speed = 3 then 0
+  let translator := if parent = 0 ∨ 3 ≤ speed then 0
     else if of m hub 7 = 3 then of m hub 6 + 256 * of m i 3
     else of m hub 9
-  give (give (give m i 7 speed) i 9 translator) i 11 (if speed = 3 then 64 else 8)
+  give (give (give m i 7 speed) i 9 translator) i 11 (if 4 ≤ speed then 512 else if speed = 3 then 64 else 8)
+
+/-- Whether an endpoint for data in bulk has the largest packet that its speed asks for. -/
+@[inline] def suits (f speed : UInt64) : Bool :=
+  let packet := f / 4294967296 % 2048
+  if 4 ≤ speed then packet = 1024 else if speed = 3 then packet = 512 else packet ≤ 64
+
+/-- The device may be a disk. If it is none, it is left alone. -/
+def stored (m : M) (i moved : UInt64) : M :=
+  let m := readPipes m moved
+  let speed := of m i 7
+  if word m 36 = 0 ∨ word m 37 = 0 ∨ word m 38 = 0 ∨ suits (word m 37) speed = false ∨ suits (word m 38) speed = false then leave m i
+  else
+    let second := word m 38
+    goes (give (give m i 16 (word m 37)) i 17 second) i 8 0
 
 /-- What a device says of its configuration. -/
 def configured (m : M) (i moved : UInt64) : M :=
@@ -247,7 +273,7 @@ def configured (m : M) (i moved : UInt64) : M :=
     let m := give m i 15 (w / 1099511627776 % 256)
     if of m i 12 ≠ 0 then
       if word m 39 = 0 then leave m i else goes (give m i 16 (word m 39)) i 9 0
-    else if word m 37 = 0 then leave m i
+    else if word m 37 = 0 ∨ 4 ≤ of m i 7 then stored m i moved
     else
       let second := word m 38
       goes (give (give m i 16 (word m 37)) i 17 second) i 8 0
@@ -259,7 +285,7 @@ def advance (m : M) (i moved granted : UInt64) : M :=
   if stage = 1 then
     if of m i 2 = 0 then
       let speed := portStatus m (i / word m 12) / 1024 % 16
-      if 1 ≤ speed ∧ speed ≤ 3 then goes (quick m i speed) i 3 50000 else leave m i
+      if 1 ≤ speed ∧ (speed ≤ 3 ∨ speed ≤ 5 ∧ word m 36 ≠ 0) then goes (quick m i speed) i 3 50000 else leave m i
     else goes m i 2 20000
   else if stage = 2 then
     -- Bit 4 says that the port is still being reset, and bit 1 that the device can be used.
@@ -271,14 +297,21 @@ def advance (m : M) (i moved granted : UInt64) : M :=
   else if stage = 4 then goes m i 5 10000
   else if stage = 5 then
     let packet := w / 72057594037927936
-    if moved < 8 ∨ w / 256 % 256 ≠ 1 ∨ (packet ≠ 8 ∧ packet ≠ 16 ∧ packet ≠ 32 ∧ packet ≠ 64) then fail m i
+    -- At the speeds of USB 3 the size is always 512, and the device says 9, since 2 ^ 9 is that.
+    if 4 ≤ of m i 7 then
+      if moved < 8 ∨ w / 256 % 256 ≠ 1 ∨ packet ≠ 9 then fail m i
+      else if w / 4294967296 % 256 = 9 then leave m i
+      else goes m i 7 0
+    else if moved < 8 ∨ w / 256 % 256 ≠ 1 ∨ (packet ≠ 8 ∧ packet ≠ 16 ∧ packet ≠ 32 ∧ packet ≠ 64) then fail m i
     else
       let old := of m i 11
       goes (give (give m i 11 packet) i 12 (if w / 4294967296 % 256 = 9 then 1 else 0)) i (if packet = old then 7 else 6) 0
   else if stage = 6 then goes m i 7 0
   else if stage = 7 then configured m i moved
   else if stage = 8 then goes m i 9 0
-  else if stage = 9 then goes m i (if of m i 12 = 0 then 13 else 10) 0
+  else if stage = 9 then
+    if of m i 12 = 0 ∧ store (of m i 16) = true then ready m i
+    else goes m i (if of m i 12 = 0 then 13 else 10) 0
   else if stage = 10 then
     let count := w / 65536 % 256
     if moved < 8 ∨ count = 0 then leave m i
@@ -367,7 +400,10 @@ def report (m : M) (i lane moved : UInt64) : M :=
       give (if moved < 3 then m else moveAct m w) i at_ new small
   restart (put (give (give m i 10 0) i (if lane = 1 then 20 else 21) 1 (by split <;> decide)) 2 (i % 32))
 
-/-- An endpoint has news. -/
+/-- A disk works, so a later failure is a first one. -/
+def praised (m : M) (i : UInt64) : M := if dying m i then m else give m i 10 0
+
+/-- An endpoint has news. Those of a disk are only looked at to see whether it failed. -/
 def reported (m : M) (i lane : UInt64) (ok : Bool) (moved : UInt64) : M :=
   if dying m i then m
   else if !ok then fail m i
@@ -375,15 +411,17 @@ def reported (m : M) (i lane : UInt64) (ok : Bool) (moved : UInt64) : M :=
     let news := if moved = 0 then 0 else if moved = 1 then word m 896 % 256 else word m 896 % 65536
     let all := (2 <<< (of m i 13 % 16)) - 2
     restart (give (give (give m i 22 (of m i 22 ||| (news &&& all))) i 20 1) i 10 0)
+  else if store (of m i 16) then m
   else report m i lane moved
 
 /-- The xHCI driver has news, as that driver's own words say it. 2: the work was not taken. 3 and 5: it failed. 6: it is
-done. -/
+done. 16 and 17: a disk works, or failed. -/
 def news (m : M) (kind ticket moved granted : UInt64) : M :=
   let key := if kind = 2 then word m 40 else ticket % 256
-  if kind = 2 ∨ kind = 3 ∨ kind = 5 ∨ kind = 6 then
-    if key % 4 = 0 then answered m (kind = 6) moved granted
+  if kind = 2 ∨ kind = 3 ∨ kind = 5 ∨ kind = 6 ∨ kind = 16 ∨ kind = 17 then
+    if key % 4 = 0 then if kind = 16 ∨ kind = 17 then m else answered m (kind = 6) moved granted
     else if holder m (key / 4) = 0 then m
+    else if kind = 16 then praised m (holder m (key / 4) - 1)
     else reported m (holder m (key / 4) - 1) (key % 4) (kind = 6) moved
   else m
 
@@ -424,9 +462,16 @@ def controller (m : M) (phase work : UInt64) : M :=
 /-- There is more to do at this place. -/
 @[inline] def stay (m : M) : M := put m 30 1
 
+/-- Says of a disk that it can be used (1), or that it is gone (2), and notes that. -/
+def announce (m : M) (i what : UInt64) : M :=
+  let id := of m i 0
+  let slot := of m i 6
+  stay (give (put (put (put m 42 what) 33 id) 43 slot) i 18 (if what = 1 then 1 else 0))
+
 /-- Takes out a device that is gone, step by step. -/
 def bury (m : M) (i : UInt64) : M :=
-  if of m i 18 ≠ 0 ∨ of m i 19 ≠ 0 then
+  if of m i 18 ≠ 0 ∧ store (of m i 16) = true then announce m i 2
+  else if of m i 18 ≠ 0 ∨ of m i 19 ≠ 0 then
     let second := of m i 18 = 0
     let f := if second then of m i 17 else of m i 16
     let at_ : UInt64 := if second then 19 else 18
@@ -481,7 +526,8 @@ def visit (m : M) (i : UInt64) : M :=
         else if free then stay (perform m i)
         else next m
     else if stage = 15 ∧ word m 9 ≠ 0 then
-      if of m i 20 = 1 ∧ (of m i 12 = 0 ∨ of m i 22 = 0) then stay (listen m i 1)
+      if store (of m i 16) = true ∧ of m i 18 = 0 then announce m i 1
+      else if of m i 20 = 1 ∧ (of m i 12 = 0 ∨ of m i 22 = 0) then stay (listen m i 1)
       else if of m i 21 = 1 then stay (listen m i 2)
       else if (of m i 12 ≠ 0 ∧ of m i 22 ≠ 0) ∧ gone = 0 ∧ free then nurse m i
       else next m
@@ -525,7 +571,7 @@ that the controller gave last. 3: that driver's phase and open work. -/
 def step (m : M) : M :=
   let a := word m 49
   let b := word m 50
-  let m := put (put (put m 30 0) 32 0) 35 0
+  let m := put (put (put (put m 30 0) 32 0) 35 0) 42 0
   if word m 48 = 0 then time m a
   else if word m 48 = 1 then stay (port m a b)
   else if word m 48 = 2 then stay (news m a b (word m 51) (word m 52))

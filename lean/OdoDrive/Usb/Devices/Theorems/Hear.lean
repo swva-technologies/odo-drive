@@ -42,7 +42,7 @@ macro "only" : tactic => `(tactic| repeat' first
   | with_reducible exact Mild.rfl)
 
 theorem Only.configured (r : Rules perPort limit s) {q : UInt64} (hq : q.toNat % 32 = i) (moved : UInt64) : Only i s (configured s q moved) := by
-  unfold Devices.configured; only
+  unfold Devices.configured Devices.stored; only
 
 theorem Only.advance (r : Rules perPort limit s) {q : UInt64} (hq : q.toNat % 32 = i) (moved granted : UInt64) :
     Only i s (advance s q moved granted) := by
@@ -245,8 +245,14 @@ theorem reported_good (r : Rules perPort limit s) {q : UInt64} (hq : q.toNat < 3
   unfold reported
   refine Good.ite (fun _ => Good.rfl r) fun _ => ?_
   refine Good.ite (fun _ => Good.only r (Only.fail r Mild.rfl mq) hq own) fun _ => ?_
-  refine Good.ite (fun _ => ?_) fun _ => (Good.rfl r).mild (Mild.rfl.report mq lane moved) hq own
+  refine Good.ite (fun _ => ?_) fun _ =>
+    Good.ite (fun _ => Good.rfl r) fun _ => (Good.rfl r).mild (Mild.rfl.report mq lane moved) hq own
   exact ((Good.rfl r).mild (((Mild.rfl.give (by decide) mq).give (by decide) mq).give (by decide) mq) hq own).restart
+
+theorem praised_good (r : Rules perPort limit s) {q : UInt64} (hq : q.toNat < 32) :
+    Good perPort limit (Under s q.toNat) (Under s q.toNat) s (praised s q) := by
+  unfold praised
+  exact Good.ite (fun _ => Good.rfl r) fun _ => (Good.rfl r).mild (Mild.rfl.give (by decide) (Nat.mod_eq_of_lt hq)) hq fun l => (r.shape _ hq l.firm).own
 
 theorem news_good (r : Rules perPort limit s) (kind ticket moved granted : UInt64) (hT : (speaker s kind ticket).toNat < 32) :
     Good perPort limit (Under s (speaker s kind ticket).toNat) (Under s (speaker s kind ticket).toNat) s (news s kind ticket moved granted) := by
@@ -256,11 +262,11 @@ theorem news_good (r : Rules perPort limit s) (kind ticket moved granted : UInt6
   generalize (if kind = 2 then get s At.asked else ticket % 256) = key
   by_cases k0 : key % 4 = 0
   · simp only [ite_eq_left k0]
-    exact fun hT => Good.ite (fun _ => answered_good r _ _ _ hT) fun _ => Good.rfl r
+    exact fun hT => Good.ite (fun _ => Good.ite (fun _ => Good.rfl r) fun _ => answered_good r _ _ _ hT) fun _ => Good.rfl r
   · simp only [ite_eq_right k0]
     by_cases h0 : holder s (key / 4) = 0
     · simp only [ite_eq_left h0]; exact fun hT => absurd hT (by decide)
     · simp only [ite_eq_right h0]
-      exact fun hT => Good.ite (fun _ => reported_good r hT _ _ _) fun _ => Good.rfl r
+      exact fun hT => Good.ite (fun _ => Good.ite (fun _ => praised_good r hT) fun _ => reported_good r hT _ _ _) fun _ => Good.rfl r
 
 end OdoDrive.Usb.Devices

@@ -75,12 +75,16 @@ theorem Quiet.perform (h : Quiet s t) (i : UInt64) : Quiet s (perform t i) := by
     | with_reducible exact h.fetch ..
     | with_reducible exact (h.command ..).order ..
 
+theorem Quiet.announce (h : Quiet s t) (i w : UInt64) : Quiet s (announce t i w) := by
+  unfold Devices.announce Devices.stay; quiet
+
 /-- Goes through steps that are known to be quiet, too. -/
 macro "quieter" : tactic => `(tactic| repeat' first
   | with_reducible assumption
   | with_reducible exact Quiet.rfl
   | with_reducible refine Quiet.ite (fun _ => ?_) (fun _ => ?_)
   | with_reducible refine Quiet.stay ?_
+  | with_reducible refine Quiet.announce ?_ _ _
   | with_reducible refine Quiet.next ?_
   | with_reducible refine Quiet.soon ?_ _
   | with_reducible refine Quiet.lose ?_ _
@@ -104,7 +108,7 @@ macro "quieter" : tactic => `(tactic| repeat' first
   | (with_reducible refine Quiet.hold ?_ _ _))
 
 theorem advance_quiet (s : Words) (i a b : UInt64) : Quiet s (advance s i a b) := by
-  unfold advance configured; dsimp only; quieter
+  unfold advance configured stored; dsimp only; quieter
 
 theorem heard_quiet (s : Words) (i a : UInt64) : Quiet s (heard s i a) := by
   unfold heard; dsimp only; quieter
@@ -147,9 +151,11 @@ theorem news_told (s : Words) (kind ticket moved granted : UInt64) :
   generalize (if kind = 2 then get s At.asked else ticket % 256) = key
   split
   · split
-    · exact .inl (answered_quiet ..)
+    · exact .inl (Quiet.ite (fun _ => Quiet.rfl) fun _ => answered_quiet ..)
     · split
       · exact .inl Quiet.rfl
+      split
+      · exact .inl (by unfold praised; quieter)
       · unfold reported
         split
         · exact .inl Quiet.rfl
@@ -157,6 +163,8 @@ theorem news_told (s : Words) (kind ticket moved granted : UInt64) :
           · exact .inl (Quiet.rfl.fail _)
           · split
             · dsimp only; exact .inl (by quieter)
+            split
+            · exact .inl Quiet.rfl
             · exact .inr (report_id ..)
   · exact .inl Quiet.rfl
 
@@ -186,6 +194,8 @@ def Release (i : UInt64) (s t : Words) : Prop :=
 
 theorem bury_told (s : Words) {i : UInt64} (d : dying s i = true) : Quiet s (bury s i) ∨ Release i s (bury s i) := by
   unfold bury
+  split
+  · exact .inl (by quieter)
   split
   · right
     dsimp only

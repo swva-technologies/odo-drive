@@ -233,6 +233,7 @@ theorem bury_good (r : Rules perPort limit s) {q : UInt64} (hq : q = s 2) (hl : 
   have mq := Nat.mod_eq_of_lt lt
   have g := Good.rfl (B := fun _ => False) (V := fun _ => True) r
   unfold bury
+  refine Good.ite (fun _ => Good.of_mild r (Mild.rfl.announce mq _) lt) fun _ => ?_
   refine Good.ite (fun _ => ?_) fun _ => ?_
   · refine Good.stay (Good.of_mild r ((Mild.rfl.tell lt q _ _).give ?_ mq) lt)
     split <;> decide
@@ -338,6 +339,7 @@ theorem visit_good (r : Rules perPort limit s) {q : UInt64} (hq : q.toNat < 32) 
     refine Good.ite (fun _ => ?_) fun _ => g'.pass p'
     exact Good.stay (g'.mild (Mild.rfl.perform rfl hq (by rw [show soon s _ (128 + 24 * q.toNat) = Id s q.toNat from m.id hq]; exact h0)) hq fun _ => trivial)
   refine Good.ite (fun _ => ?_) fun _ => g.pass p
+  refine Good.ite (fun _ => Good.of_mild r (Mild.rfl.announce mq _) hq) fun _ => ?_
   refine Good.ite (fun _ => Good.stay (Good.of_mild r (Mild.rfl.listen mq _) hq)) fun _ => ?_
   refine Good.ite (fun _ => Good.stay (Good.of_mild r (Mild.rfl.listen mq _) hq)) fun _ => ?_
   exact Good.ite (fun _ => nurse_good r hq p h0) fun _ => g.pass p

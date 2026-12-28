@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: MIT
-import OdoDrive.Usb.Configuration.Refinement
+import OdoDrive.Usb.Pipes.Refinement
 import OdoDrive.Usb.Devices.Impl
 import OdoDrive.Usb.Devices.Spec
 import OdoDrive.Usb.Report.Refinement
@@ -168,7 +168,19 @@ theorem at41 {c : UInt64} (h : Same a (OdoDrive.Usb.Devices.put s 41 c) n) : c =
 
 /-! ## Answers -/
 
-theorem configured_does (m : M) (i moved : UInt64) : Same (configured m i moved) (OdoDrive.Usb.Devices.configured m.words i moved) (m.rounds + 256) := by
+theorem stored_does (m : M) (i moved : UInt64) : Same (stored m i moved) (OdoDrive.Usb.Devices.stored m.words i moved) (m.rounds + 256) := by
+  unfold stored OdoDrive.Usb.Devices.stored
+  dsimp only
+  have h : Same (readPipes m moved) (OdoDrive.Usb.Devices.put (OdoDrive.Usb.Devices.put m.words 37
+      (OdoDrive.Usb.readPipes (OdoDrive.Usb.Devices.sent m.words moved)).out) 38 (OdoDrive.Usb.readPipes (OdoDrive.Usb.Devices.sent m.words moved)).into)
+      (m.rounds + 256) := readPipes_does m moved
+  generalize readPipes m moved = m1 at h
+  generalize OdoDrive.Usb.Devices.put (OdoDrive.Usb.Devices.put m.words _ _) _ _ = s1 at h ⊢
+  obtain ⟨rfl, r⟩ := h
+  have h : Same m1 m1.words (m.rounds + 256) := ⟨rfl, r⟩
+  exact Same.ite Iff.rfl (fun _ => h.leave ..) fun _ => ((h.give ..).give ..).goes ..
+
+theorem configured_does (m : M) (i moved : UInt64) : Same (configured m i moved) (OdoDrive.Usb.Devices.configured m.words i moved) (m.rounds + 512) := by
   unfold configured OdoDrive.Usb.Devices.configured
   dsimp only
   have h : Same (readConfiguration m moved) _ _ := readConfiguration_does m moved
@@ -182,16 +194,17 @@ theorem configured_does (m : M) (i moved : UInt64) : Same (configured m i moved)
   rw [w]
   generalize m.words 896 = w
   obtain ⟨rfl, r⟩ := h'
-  have h : Same m1 m1.words (m.rounds + 256) := ⟨rfl, r⟩
+  have h : Same m1 m1.words (m.rounds + 512) := ⟨rfl, by omega⟩
   refine Same.ite Iff.rfl (fun _ => h.fail ..) fun _ => ?_
   have g := h.give i 15 (w / 1099511627776 % 256) (by decide)
-  refine Same.ite Iff.rfl (fun _ => Same.ite Iff.rfl (fun _ => g.leave ..) fun _ => ?_) fun _ => Same.ite Iff.rfl (fun _ => g.leave ..) fun _ => ?_
+  refine Same.ite Iff.rfl (fun _ => Same.ite Iff.rfl (fun _ => g.leave ..) fun _ => ?_) fun _ => Same.ite Iff.rfl (fun _ => (stored_does ..).more ?_) fun _ => ?_
   · exact (g.give ..).goes ..
+  · show m1.rounds + 256 ≤ _; omega
   · exact ((g.give ..).give ..).goes ..
 
 theorem advance_does (m : M) (i moved granted : UInt64) :
-    Same (advance m i moved granted) (OdoDrive.Usb.Devices.advance m.words i moved granted) (m.rounds + 256) := by
-  have h := (same_self m).more (Nat.le_add_right _ 256)
+    Same (advance m i moved granted) (OdoDrive.Usb.Devices.advance m.words i moved granted) (m.rounds + 512) := by
+  have h := (same_self m).more (Nat.le_add_right _ 512)
   unfold advance OdoDrive.Usb.Devices.advance
   refine Same.ite Iff.rfl (fun _ => ?_) fun _ => ?_
   · refine Same.ite Iff.rfl (fun _ => ?_) fun _ => h.goes ..
@@ -202,11 +215,13 @@ theorem advance_does (m : M) (i moved granted : UInt64) :
   refine Same.ite Iff.rfl (fun _ => ((h.give ..).hold ..).goes ..) fun _ => ?_
   refine Same.ite Iff.rfl (fun _ => h.goes ..) fun _ => ?_
   refine Same.ite Iff.rfl (fun _ => ?_) fun _ => ?_
-  · exact Same.ite Iff.rfl (fun _ => h.fail ..) fun _ => ((h.give ..).give ..).goes ..
+  · refine Same.ite Iff.rfl (fun _ => ?_) fun _ => ?_
+    · exact Same.ite Iff.rfl (fun _ => h.fail ..) fun _ => Same.ite Iff.rfl (fun _ => h.leave ..) fun _ => h.goes ..
+    · exact Same.ite Iff.rfl (fun _ => h.fail ..) fun _ => ((h.give ..).give ..).goes ..
   refine Same.ite Iff.rfl (fun _ => h.goes ..) fun _ => ?_
   refine Same.ite Iff.rfl (fun _ => configured_does ..) fun _ => ?_
   refine Same.ite Iff.rfl (fun _ => h.goes ..) fun _ => ?_
-  refine Same.ite Iff.rfl (fun _ => h.goes ..) fun _ => ?_
+  refine Same.ite Iff.rfl (fun _ => Same.ite Iff.rfl (fun _ => h.ready ..) fun _ => h.goes ..) fun _ => ?_
   refine Same.ite Iff.rfl (fun _ => ?_) fun _ => ?_
   · exact Same.ite Iff.rfl (fun _ => h.leave ..) fun _ => (((h.give ..).give ..).give ..).goes ..
   refine Same.ite Iff.rfl (fun _ => h.goes ..) fun _ => ?_
@@ -254,7 +269,7 @@ theorem heard_does (m : M) (i moved : UInt64) : Same (heard m i moved) (OdoDrive
   exact Same.ite Iff.rfl (fun _ => (h.create ..).seen ..) fun _ => h.give ..
 
 theorem answered_does (m : M) (ok : Bool) (moved granted : UInt64) :
-    Same (answered m ok moved granted) (OdoDrive.Usb.Devices.answered m.words ok moved granted) (m.rounds + 256) := by
+    Same (answered m ok moved granted) (OdoDrive.Usb.Devices.answered m.words ok moved granted) (m.rounds + 512) := by
   unfold answered OdoDrive.Usb.Devices.answered
   dsimp only
   rw [show OdoDrive.Usb.Devices.target m.words = target m from rfl, show OdoDrive.Usb.Devices.get m.words OdoDrive.Usb.Devices.At.busy = word m 4 from rfl,
@@ -267,7 +282,7 @@ theorem answered_does (m : M) (ok : Bool) (moved granted : UInt64) :
   generalize restart (put m 4 0) = m1 at h ⊢
   generalize OdoDrive.Usb.Devices.restart _ = s1 at h ⊢
   obtain ⟨rfl, r⟩ := h
-  have h : Same m1 m1.words (m.rounds + 256) := ⟨rfl, by omega⟩
+  have h : Same m1 m1.words (m.rounds + 512) := ⟨rfl, by omega⟩
   refine Same.ite Iff.rfl (fun _ => h) fun _ => ?_
   refine Same.ite Iff.rfl (fun _ => (h.hold ..).give ..) fun _ => ?_
   refine Same.ite Iff.rfl (fun _ => ?_) fun _ => ?_
@@ -341,16 +356,18 @@ theorem reported_does (m : M) (h0 : m.words 32 = 0) (i lane : UInt64) (ok : Bool
   have h := (same_self m).more (Nat.le_add_right _ 28)
   unfold reported OdoDrive.Usb.Devices.reported
   refine Same.ite Iff.rfl (fun _ => h) fun _ => Same.ite Iff.rfl (fun _ => h.fail ..) fun _ => ?_
-  refine Same.ite Iff.rfl (fun _ => ?_) fun _ => report_does m h0 ..
+  refine Same.ite Iff.rfl (fun _ => ?_) fun _ => Same.ite Iff.rfl (fun _ => h) fun _ => report_does m h0 ..
   exact (((h.give ..).give ..).give ..).restart
 
 theorem news_does (m : M) (h0 : m.words 32 = 0) (kind ticket moved granted : UInt64) :
-    Same (news m kind ticket moved granted) (OdoDrive.Usb.Devices.news m.words kind ticket moved granted) (m.rounds + 256) := by
-  have h := (same_self m).more (Nat.le_add_right _ 256)
+    Same (news m kind ticket moved granted) (OdoDrive.Usb.Devices.news m.words kind ticket moved granted) (m.rounds + 512) := by
+  have h := (same_self m).more (Nat.le_add_right _ 512)
   unfold news OdoDrive.Usb.Devices.news
   refine Same.ite Iff.rfl (fun _ => ?_) fun _ => h
-  refine Same.ite Iff.rfl (fun _ => answered_does ..) fun _ => ?_
-  exact Same.ite Iff.rfl (fun _ => h) fun _ => (reported_does m h0 ..).more (by omega)
+  refine Same.ite Iff.rfl (fun _ => Same.ite Iff.rfl (fun _ => h) fun _ => answered_does ..) fun _ => ?_
+  refine Same.ite Iff.rfl (fun _ => h) fun _ => ?_
+  refine Same.ite Iff.rfl (fun _ => Same.ite Iff.rfl (fun _ => h) fun _ => h.give ..) fun _ => ?_
+  exact (reported_does m h0 ..).more (by omega)
 
 /-! ## Ports and the controller -/
 
@@ -381,9 +398,13 @@ theorem controller_does (m : M) (phase work : UInt64) :
 
 /-! ## Rounds -/
 
+theorem Same.announce (h : Same m s n) (i w : UInt64) : Same (announce m i w) (OdoDrive.Usb.Devices.announce s i w) n := by
+  obtain ⟨rfl, r⟩ := h; exact ⟨rfl, r⟩
+
 theorem bury_does (m : M) (h0 : m.words 32 = 0) (i : UInt64) : Same (bury m i) (OdoDrive.Usb.Devices.bury m.words i) (m.rounds + 28) := by
   have h := (same_self m).more (Nat.le_add_right _ 28)
   unfold bury OdoDrive.Usb.Devices.bury
+  refine Same.ite Iff.rfl (fun _ => h.announce ..) fun _ => ?_
   refine Same.ite Iff.rfl (fun _ => ?_) fun _ => ?_
   · dsimp only
     have s1 : OdoDrive.Usb.Devices.of m.words i OdoDrive.Usb.Devices.Of.held = of m i 18 := rfl
@@ -428,6 +449,7 @@ theorem visit_does (m : M) (i : UInt64) : Same (visit m i) (OdoDrive.Usb.Devices
       exact Same.ite Iff.rfl (fun _ => ((perform_does ..).more r).stay) fun _ => h.next
     exact go _ _ g _
   refine Same.ite Iff.rfl (fun _ => ?_) fun _ => h.next
+  refine Same.ite Iff.rfl (fun _ => h.announce ..) fun _ => ?_
   refine Same.ite Iff.rfl (fun _ => (h.listen ..).stay) fun _ => ?_
   refine Same.ite Iff.rfl (fun _ => (h.listen ..).stay) fun _ => ?_
   exact Same.ite Iff.rfl (fun _ => nurse_does ..) fun _ => h.next
@@ -484,17 +506,17 @@ theorem time_does (m : M) (h0 : m.words 32 = 0) (now : UInt64) :
 
 /-! ## One call -/
 
-theorem step_does (m : M) : Same (step m) (OdoDrive.Usb.Devices.step m.words) (m.rounds + 256) := by
+theorem step_does (m : M) : Same (step m) (OdoDrive.Usb.Devices.step m.words) (m.rounds + 512) := by
   unfold step OdoDrive.Usb.Devices.step
   dsimp only
-  have h : Same (put (put (put m 30 0) 32 0) 35 0) _ m.rounds := (((same_self m).put ..).put ..).put ..
-  have h32 : (put (put (put m 30 0) 32 0) 35 0).words 32 = 0 := rfl
-  have e : ∀ j, j ∈ [48, 49, 50, 51, 52] → (put (put (put m 30 0) 32 0) 35 0).words j = m.words j := fun j hj => by
+  have h : Same (put (put (put (put m 30 0) 32 0) 35 0) 42 0) _ m.rounds := ((((same_self m).put ..).put ..).put ..).put ..
+  have h32 : (put (put (put (put m 30 0) 32 0) 35 0) 42 0).words 32 = 0 := rfl
+  have e : ∀ j, j ∈ [48, 49, 50, 51, 52] → (put (put (put (put m 30 0) 32 0) 35 0) 42 0).words j = m.words j := fun j hj => by
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hj
     rcases hj with rfl | rfl | rfl | rfl | rfl <;> rfl
   rw [show word m 49 = m.words 49 from rfl, show word m 50 = m.words 50 from rfl]
-  generalize put (put (put m 30 0) 32 0) 35 0 = m1 at h h32 e ⊢
-  generalize OdoDrive.Usb.Devices.put (OdoDrive.Usb.Devices.put (OdoDrive.Usb.Devices.put m.words _ _) _ _) _ _ = s1 at h ⊢
+  generalize put (put (put (put m 30 0) 32 0) 35 0) 42 0 = m1 at h h32 e ⊢
+  generalize OdoDrive.Usb.Devices.put (OdoDrive.Usb.Devices.put (OdoDrive.Usb.Devices.put (OdoDrive.Usb.Devices.put m.words _ _) _ _) _ _) _ _ = s1 at h ⊢
   obtain ⟨rfl, r⟩ := h
   refine Same.ite Iff.rfl (fun _ => (time_does m1 h32 _).more (by omega)) fun _ => ?_
   refine Same.ite Iff.rfl (fun _ => ((port_does m1 _ _).more (by omega)).stay) fun _ => ?_
@@ -506,7 +528,7 @@ def devices : Core Unit Words Words where
   specification _ words := OdoDrive.Usb.Devices.step words
   running _ words := (step ⟨words, 0⟩).words
   rounds _ words := (step ⟨words, 0⟩).rounds
-  budget _ := 256
+  budget _ := 512
 
 /-- **The core answers what the specification says, in a limited number of rounds,** whatever the words hold. -/
 theorem devices_keeps : devices.Promise where
