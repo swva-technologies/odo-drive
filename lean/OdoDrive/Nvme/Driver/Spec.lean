@@ -530,7 +530,7 @@ def stateOf (words : Nat → UInt64) : State where
 def Shaped (words : Nat → UInt64) : Prop :=
   let n := fun i => (words i).toNat
   (n 8 ≤ 2 ^ 64 - 2 ^ 29 ∧ n 20 ≤ 2 ^ 64 - 2 ^ 29 ∧ n 14 < 16 ∧ n 15 ≤ 12 ∧ (1 ≤ n 16 ∧ n 16 ≤ 64) ∧ n 17 ≤ 65536) ∧
-  (n 31 ≤ 2 ^ 20 ∧ n 35 < n 16 ∧ n 36 ≤ 1 ∧ n 38 < n 16 ∧ n 39 ≤ 2 ^ 20 ∧ n 42 ≤ many)
+  (n 31 ≤ 2 ^ 20 ∧ (n 30 = asking → n 31 ≤ 7) ∧ n 35 < n 16 ∧ n 36 ≤ 1 ∧ n 38 < n 16 ∧ n 39 ≤ 2 ^ 20 ∧ n 42 ≤ many)
 
 instance (words : Nat → UInt64) : Decidable (Shaped words) := inferInstanceAs (Decidable (_ ∧ _))
 
