@@ -1,17 +1,17 @@
 <!-- SPDX-License-Identifier: MIT -->
 # For Odo
 
-What Odo needs to use these drivers. There are three: SD cards, USB keyboards and mice, and
-Ethernet.
+What Odo needs to use these drivers. There are four: SD cards, USB keyboards and mice, Ethernet, and
+NVMe disks.
 
 ## What to pin
 
-The commit on `main` that merges version 0.1.15. Lean 4.37.1, Rust 1.94.1, no dependencies. It holds the drivers for SD
-cards, USB and Ethernet.
+The commit on `main` that merges version 0.1.16. Lean 4.37.1, Rust 1.94.1, no dependencies. It holds the drivers for SD
+cards, USB, Ethernet and NVMe.
 
 | | |
 |---|---|
-| Crates | `odo-drive-core`, `odo-drive-sd`, `odo-drive-usb`, `odo-drive-net` |
+| Crates | `odo-drive-core`, `odo-drive-sd`, `odo-drive-usb`, `odo-drive-net`, `odo-drive-nvme` |
 | Lean library | `OdoDrive`. It imports only Lean core and `Std` |
 
 ## Theorems to import: SD card
@@ -56,8 +56,32 @@ All in the module `OdoDrive.Sdhci.Driver.Theorems.Promises`, unless another is n
 | `OdoDrive.Gem.judge_keeps` | `OdoDrive.Gem.Judge.Theorems` | only a controller and memory that the driver can serve are accepted |
 | `OdoDrive.Core.Gem.stepper_keeps`, `judger_keeps` | `OdoDrive.Gem.Driver.Refinement.Keeps`, `OdoDrive.Gem.Judge.Refinement` | the linked code answers what the specifications say, on any content of its memory, with bounded work |
 
+## Theorems to import: NVMe
+
+| Theorem | In the module | Says |
+|---|---|---|
+| `OdoDrive.Nvme.transferAddresses_in_driverRegion` | `OdoDrive.Nvme.Driver.Theorems.Kept` | **every address and length that the controller follows lies in the memory that the driver was given,** on every input |
+| `OdoDrive.Nvme.driver_keeps` | the same | all of `Driver.Promise`, as for the SD card |
+| `OdoDrive.Nvme.disk_keeps` | the same | all of `Nvme.Disk.Promise`: a request outside the disk or with a buffer of another size is refused, none is taken before the disk said that its blocks have the stated size, every command that the controller has is that of a request whose buffer is not back and asks for the same blocks, and while a request is open the driver asks to be called no later than at the end of its limit |
+| `OdoDrive.Nvme.questions_end` | `OdoDrive.Nvme.Driver.Theorems.Ends` | a call asks the controller at most 76 questions |
+| `OdoDrive.Nvme.judge_keeps` | `OdoDrive.Nvme.Judge.Theorems` | only a controller and memory that the driver can serve are accepted |
+| `OdoDrive.Core.Nvme.stepper_keeps`, `judger_keeps` | `OdoDrive.Nvme.Driver.Refinement.Keeps`, `OdoDrive.Nvme.Judge.Refinement` | the linked code answers what the specifications say, on any content of its memory, with bounded work |
+
 All of these use only `propext`, `Classical.choice` and `Quot.sound`. The list with their exact statements is
 `lean/OdoDriveAudit/Kept.lean`, and the words they use are defined in `lean/OdoDrive/Promises/Spec.lean`.
+
+## New in 0.1.16
+
+**A driver for NVMe disks** (decisions D71 to D79): the crate `odo-drive-nvme`, and the section `Nvme` in `Promises/Spec.lean` with
+`Hardware/Nvme/`. It is new beside the others. No statement about them changed, nor did their linked code or their Rust interface. A caller that wants no disk has
+nothing to do.
+
+What a caller has to know before it uses one:
+
+- **PCI is the caller's** (duty C15 of [`CALLER.md`](CALLER.md)): the bridge, the link, the addresses and the interrupt.
+- **A disk is its own controller.** On a board without an SMMU, whoever plugs in a disk can reach what the bridge lets through. See the
+  [threat model](THREAT_MODEL.md).
+- **One slow request ends all that are open.**
 
 ## New in 0.1.15
 
@@ -130,7 +154,7 @@ A proof that builds a `Hardware` or a `Driver.Promise` of its own has to fill th
 
 ## What Odo has to do
 
-[`CALLER.md`](CALLER.md), duties C1 to C14 and the section on each driver. In short: its own memory for the
+[`CALLER.md`](CALLER.md), duties C1 to C15 and the section on each driver. In short: its own memory for the
 device with true bus addresses, cache operations or uncached memory, interrupts, the time, a pause, and the switches of the SD card's slot.
 
 ## What works, and how it was tested
@@ -145,6 +169,8 @@ device with true bus addresses, cache operations or uncached memory, interrupts,
 | the same | Raspberry Pi 5, the two in RP1 | on the emulated board of `rpi5_machine`. **Not on a real one** |
 | Cadence GEM with up to 8 queues | Xilinx Versal, Xilinx ZynqMP | on QEMU's `xlnx-versal-virt` and `xlnx-zcu102`, version 8.2.2. Not on real ones |
 | the same | Raspberry Pi 5, the one in RP1 | on the emulated board of `rpi5_machine`, also with the program for a real board. **Not on a real one** |
+| NVM Express over PCI Express | none | on QEMU's `virt`, by the QEMU of `rpi5_machine`, with blocks of 512 bytes |
+| the same | Raspberry Pi 5, in its connector | on the emulated board of `rpi5_machine`, with blocks of 4,096 and of 512 bytes, also with the program for a real board. **Not on a real one, and with no real disk** |
 
 **Do not use a version before 0.1.9 for USB with a DWC3,** which is what the Raspberry Pi 5 has. It told the controller the address
 of a table in an order that a DWC3 does not follow. So it heard nothing there, and the controller could reach for memory that it
@@ -186,19 +212,29 @@ Beside that, 10,180 answers of the specifications were compared with the linked 
 with random queues, sizes and faults: some lied, forgot to send, stood still or lost their link. Every address was followed as a
 controller does it, and compared with what was lent.
 
+**NVMe.** Reads of 4 KiB to 1 MiB and writes of 4 KiB to 128 KiB, in buffers that begin at a page and beside one. Each write got a flush and was read again. Up to
+31 requests at once. The whole disk was compared from outside afterwards. Requests that must be refused. The controller was stopped 20 times while it
+read, and no buffer changed later. An idle driver was called 4 times in 2 seconds.
+
+**The disk is QEMU's in all of these.** The machines differ in the way to it, and in the size of its blocks and requests. So nothing here says that a disk of
+another maker works.
+
+Beside that, 9,580 answers of the specification were compared with the linked code, and 200 controllers met the whole driver, a quarter of them good. The
+others lied, stalled, forgot, failed or answered in another order. Every command was followed as a controller does it, and compared with what was lent.
+
 [`BOARD_TEST.md`](BOARD_TEST.md) holds the tests on a real board. [`ADDING_A_BOARD.md`](ADDING_A_BOARD.md) says how to
 serve another.
 
 ## Measurements
 
-In [the plan](../planning/PLAN.md), steps 3 to 7. They are instruction counts and say nothing about time.
+In [the plan](../planning/PLAN.md), steps 3 to 7 and 17. They are instruction counts and say nothing about time.
 
 ## What is trusted or not proved
 
 - **Assumptions A1 to A9** of the [threat model](THREAT_MODEL.md). The one to know: when the controller says that it is
   done, it is (A3).
 - **That the files say what the standard means:** `lean/OdoDrive/Hardware/Sdhci/Spec.lean`, the same for
-  `Xhci` and `Gem`, and the specifications.
+  `Xhci`, `Gem` and `Nvme`, and the specifications.
 - **That a real board works.** The facts about the Raspberry Pi 5 come from reading Linux, and the emulated board was
   built from the same source.
 - **That a device is found.** The promises allow a driver that hears nothing. The tests show the rest.
@@ -211,3 +247,5 @@ In [the plan](../planning/PLAN.md), steps 3 to 7. They are instruction counts an
   what a device sent out of the shared memory, each word once, and `board.rs` changes bits of a DWC3's global registers.
   The same files of `crates/odo-drive-net/src/` do for Ethernet what those for the SD card do, and none of them touches a
   device.
+  The same files of `crates/odo-drive-nvme/src/` do for NVMe what those for the SD card do. None of them touches a device, and its `board.rs` names no
+  register.

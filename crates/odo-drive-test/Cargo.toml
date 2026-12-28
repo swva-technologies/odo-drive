@@ -14,6 +14,7 @@ odo-drive-core = { path = "../odo-drive-core" }
 odo-drive-sd = { path = "../odo-drive-sd" }
 odo-drive-usb = { path = "../odo-drive-usb" }
 odo-drive-net = { path = "../odo-drive-net" }
+odo-drive-nvme = { path = "../odo-drive-nvme" }
 
 [features]
 # For a real Raspberry Pi 5 or 4: a plain image that talks through the serial port.
@@ -22,6 +23,8 @@ board = []
 usb = ["board"]
 # And for that of Ethernet.
 net = ["board"]
+# And for that of an NVMe disk.
+nvme = ["board"]
 
 [lints]
 workspace = true

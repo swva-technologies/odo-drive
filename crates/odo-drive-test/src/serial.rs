@@ -41,11 +41,11 @@ pub(super) fn print(byte: u8) {
     }
 }
 
-/// The name of the machine: with the chip's own SD card controller, or with USB or Ethernet in the chip beside it. A
-/// Raspberry Pi 4 has no such chip, so there only the first runs.
+/// The name of the machine: with the chip's own SD card controller, with USB or Ethernet in the chip beside it, or
+/// with a disk in its connector. On a Raspberry Pi 4 only the first runs.
 pub(super) fn machine(_: &mut [u8; 256]) -> &str {
     if pi4() {
-        if cfg!(any(feature = "usb", feature = "net")) {
+        if cfg!(any(feature = "usb", feature = "net", feature = "nvme")) {
             ""
         } else {
             "raspi4b"
@@ -54,6 +54,8 @@ pub(super) fn machine(_: &mut [u8; 256]) -> &str {
         "usb-rp1"
     } else if cfg!(feature = "net") {
         "net-rp1"
+    } else if cfg!(feature = "nvme") {
+        "nvme-pi5"
     } else {
         "raspi5b"
     }

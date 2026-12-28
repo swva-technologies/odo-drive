@@ -140,11 +140,6 @@ theorem free_none {c : Config} {x : Loan Work} (h : x.request.buffers = []) (t :
   have : s ∈ x.request.buffers := hs
   rw [h] at this; cases this
 
-/-- The controller has shown right now that it is done with these buffers. -/
-theorem free_now {c : Config} {x : Loan Work} {e : Event} {t : Trace} (h : x.trace <:+ t)
-    (d : ∀ s ∈ x.request.buffers, (hardware c.chip).Done e t s) : x.Free driver c (e :: t) :=
-  fun s hs => ⟨[], e, t, rfl, h, d s hs, nofun⟩
-
 /-! ## What a step gives -/
 
 /-- The step says what follows, and leaves the driver in order. `t` is the trace with what it was told. -/

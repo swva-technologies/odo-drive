@@ -71,7 +71,8 @@ extern "C" fn run(tree: *const u8) -> ! {
         measure(&mut out)?;
         crate::sd_measure::measure(&mut out, retired)?;
         crate::usb_measure::measure(&mut out, retired)?;
-        crate::net_measure::measure(&mut out, retired)
+        crate::net_measure::measure(&mut out, retired)?;
+        crate::nvme_measure::measure(&mut out, retired)
     });
     finish(result)
 }
@@ -95,6 +96,9 @@ fn machine(name: &str, tree: Option<&[u8]>, out: &mut Console) -> Result<bool, F
     let mut known = crate::net_machine::run(name, out);
     if known == Ok(false) {
         known = crate::usb_machine::run(name, out);
+    }
+    if known == Ok(false) {
+        known = crate::nvme_machine::run(name, out);
     }
     if known == Ok(false) {
         known = crate::sd_machine::run(name, tree, out);

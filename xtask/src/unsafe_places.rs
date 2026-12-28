@@ -30,6 +30,9 @@ const ALLOWED: &[(&str, Option<usize>)] = &[
     // The faces of the Ethernet driver's cores.
     ("odo-drive-net: calls.rs", Some(1)),
     ("crates/odo-drive-net/src/cores.rs", Some(2)),
+    // The faces of the NVMe driver's cores.
+    ("odo-drive-nvme: calls.rs", Some(1)),
+    ("crates/odo-drive-nvme/src/cores.rs", Some(2)),
     // The test program, which is never part of a product.
     ("odo-drive-test: calls.rs", Some(1)),
     ("crates/odo-drive-test/src/lists.rs", Some(1)),
@@ -40,7 +43,10 @@ const ALLOWED: &[(&str, Option<usize>)] = &[
     ("crates/odo-drive-test/src/usb_machine.rs", None),
     ("crates/odo-drive-test/src/net_machine.rs", None),
     ("crates/odo-drive-test/src/net_measure.rs", Some(4)),
-    ("crates/odo-drive-test/src/constant.rs", Some(4)),
+    ("crates/odo-drive-test/src/nvme_machine.rs", None),
+    ("crates/odo-drive-test/src/pcie1.rs", None),
+    ("crates/odo-drive-test/src/nvme_measure.rs", Some(6)),
+    ("crates/odo-drive-test/src/constant.rs", Some(6)),
     ("crates/odo-drive-test/src/bare_metal.rs", None),
     ("crates/odo-drive-test/src/semihosting.rs", None),
     ("crates/odo-drive-test/src/serial.rs", None),
@@ -51,7 +57,7 @@ const ALLOWED: &[(&str, Option<usize>)] = &[
 const BUILDS: [&str; 3] = [
     "--workspace --all-targets",
     "-p odo-drive-test --features usb --target aarch64-unknown-none-softfloat",
-    "-p odo-drive-core -p odo-drive-sd -p odo-drive-usb -p odo-drive-net -p odo-drive-test --target aarch64-unknown-none-softfloat",
+    "-p odo-drive-core -p odo-drive-sd -p odo-drive-usb -p odo-drive-net -p odo-drive-nvme -p odo-drive-test --target aarch64-unknown-none-softfloat",
 ];
 
 /// Runs the check on the tree at `root`.

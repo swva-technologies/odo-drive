@@ -74,6 +74,11 @@ example : Gem.Config.Valid ⟨memory, true, 2, 8, true, 2, true, 1, 1, 5, [⟨0x
   ⟨memory_valid, by decide, by simp [memory], by decide, by decide, by decide, by decide,
     ⟨_, rfl, by decide, by decide, by decide, by decide, fun n h => by cases h; decide⟩, by decide⟩
 
+-- An NVMe disk with blocks of 512 bytes and 16 pages of buffers.
+example : Nvme.Config.Valid ⟨memory, ⟨64, 0, 9⟩, 32, 16, 1000, 1000⟩ :=
+  ⟨memory_valid, by decide, by decide, by decide, by decide, by decide,
+    ⟨_, rfl, by decide, by decide, by decide, by decide⟩, by simp [memory], fun n h => by cases h; decide⟩
+
 -- A GEM's descriptors may not share cache lines that need care.
 example (c : Gem.Config) (h : c.memory.rings = .lines 64) : ¬ c.Valid := fun v => by
   have := (v.marks 64 h).1
@@ -421,6 +426,41 @@ example : ¬ (Xhci.hardware .standard).Confined grant
     subst ht
     exact .inl ⟨32, ⟨.inl rfl, by simp⟩, rfl⟩
   exact absurd (h _ ⟨_, .moves (.begins begins) moves, touches⟩) (by decide)
+
+/-- An NVMe controller that is started before it is told where its queues are. -/
+example : ¬ (Nvme.hardware ⟨64, 0, 9⟩).Confined grant [.write Nvme.control 0x460001] := fun h =>
+  absurd (h ⟨0, 64⟩ ⟨.queue 0 0 1, .begins ⟨0x460001, 0, 0, 0, 0, 0, by simp [Trace.Register], by decide, by simp [Trace.Register, Nvme.adminSizes, Nvme.control],
+    by simp [Trace.Register, Nvme.adminQueueLow, Nvme.control], by simp [Trace.Register, Nvme.adminQueueHigh, Nvme.control],
+    by simp [Trace.Register, Nvme.adminDoneLow, Nvme.control], by simp [Trace.Register, Nvme.adminDoneHigh, Nvme.control], .inr (.inl rfl)⟩,
+    .inl rfl⟩) (by decide)
+
+/-- An NVMe controller that is told to write what it is to page 0, which is not the driver's. -/
+def asking : Trace :=
+  [ .write 0x1000 1, .write Nvme.control 0x460001, .store 4096 [6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0] 0, .write Nvme.adminDoneHigh 0,
+    .write Nvme.adminDoneLow 8192, .write Nvme.adminQueueHigh 0, .write Nvme.adminQueueLow 4096, .write Nvme.adminSizes 0xf000f ]
+
+example : ¬ (Nvme.hardware ⟨64, 0, 9⟩).Confined grant asking := fun h => by
+  generalize ht : asking = t at h
+  have begins : (Nvme.hardware ⟨64, 0, 9⟩).Begins t (.queue 0 4096 16) := by
+    subst ht
+    exact ⟨0x460001, 0xf000f, 4096, 0, 8192, 0, by simp [asking, Trace.Register, Nvme.control], by decide,
+      by simp [asking, Trace.Register, Nvme.adminSizes, Nvme.adminQueueLow, Nvme.adminQueueHigh, Nvme.adminDoneLow, Nvme.adminDoneHigh, Nvme.control],
+      by simp [asking, Trace.Register, Nvme.adminQueueLow, Nvme.adminQueueHigh, Nvme.adminDoneLow, Nvme.adminDoneHigh, Nvme.control],
+      by simp [asking, Trace.Register, Nvme.adminQueueHigh, Nvme.adminDoneLow, Nvme.adminDoneHigh, Nvme.control],
+      by simp [asking, Trace.Register, Nvme.adminDoneLow, Nvme.adminDoneHigh, Nvme.control],
+      by simp [asking, Trace.Register, Nvme.adminDoneHigh, Nvme.control], .inr (.inl rfl)⟩
+  have handed : (Nvme.hardware ⟨64, 0, 9⟩).Moves t (.queue 0 4096 16) (.command 0 4096) := by
+    subst ht
+    exact ⟨rfl, 1, _, 0, 0, rfl, by simp [asking, Trace.Register, Nvme.stops, Nvme.Chip.tail, Nvme.control, Nvme.adminSizes, Nvme.adminQueueLow,
+      Nvme.adminQueueHigh, Nvme.adminDoneLow, Nvme.adminDoneHigh], by unfold Nvme.Handed; decide, rfl⟩
+  have command : (Nvme.hardware ⟨64, 0, 9⟩).Moves t (.command 0 4096) (.page 0) := by
+    subst ht
+    refine ⟨fun k => ([6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0] : List Nat).getD k 0, fun k hk => ?_, by decide, by decide⟩
+    have : 4096 + 4 * k - 4096 = 4 * k := by omega
+    simp only [asking, Trace.Word, this]
+    rw [ite_eq_left (by simp; omega), show 4 * k / 4 = k by omega]
+    simp [List.getElem?_eq_getElem, hk]
+  exact absurd (h _ ⟨_, .moves (.moves (.begins begins) handed) command, .inl rfl⟩) (by decide)
 
 /-- A ring of commands stands still after code 24, and not after code 25: that one only says that a command was stopped. -/
 example : Xhci.Stopped [.load 0 [0, 0, 24 * 2 ^ 24, 33 * 1024 + 1] 3, .store 0 [0, 0, 0, 0] 3] :=

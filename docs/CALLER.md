@@ -22,6 +22,7 @@ theorems hold only if the duties are kept.
 | C12 | If an xHCI controller is a `Chip` that `keeps` upper halves, such as the uPD72020x: make sure that nobody, firmware included, gave it an address of 4 GiB or above since it last had no power |
 | C13 | Say truthfully which chip a controller is: `Chip` for USB, `reach` in the `Board` for an SD card. Look in [`SOURCES.md`](SOURCES.md). The controller does not say it |
 | C14 | Give the registers of an SD card's controller a way to pause: `Registers::with_pause`. It returns after at least as many microseconds as it is told, by a clock that runs whatever the device does. On Arm, put a `dsb` before looking at the clock |
+| C15 | For a controller on PCI, such as NVMe: bring up the bridge and the link, give the controller's registers an address, and let it reach the memory (bits 1 and 2 of the Command register of its PCI configuration). Send its interrupt to where the driver is called: the pin, or one message for all queues. If it is a message, its address is the caller's, and no theorem covers it |
 
 ## The SD card driver
 
@@ -114,6 +115,33 @@ theorems hold only if the duties are kept.
 when no buffer was left. Linux does that for them. Boards whose clock for sending has to be changed for each speed work only
 at the speed for which the clock is set.
 
+## The NVMe driver
+
+`odo_drive_nvme::Driver` is the whole interface. All times are in microseconds, from a clock of the caller's.
+
+1. Find the controller on PCI and get it ready (duty C15). It is quiet after its power came or after a reset of its function. If firmware used it, write 0
+   to bit 0 of Controller Configuration at `0x14`, and wait until bit 0 of Controller Status at `0x1c` is clear.
+2. Make a `Device` of `odo-drive-core`: the registers with the layout `Nvme`, as many as `registers_length` says for the word at 4, memory
+   for rings of `rings_length` bytes, and one range for buffers. Both begin at a multiple of 4,096. Neither lies in the last 512 MiB of all
+   64 bits of addresses. If they need care for the cache, its lines divide 256 bytes. It has no board registers.
+3. `Driver::new` reads two registers and says whether the controller can be served, or why not. It takes a `Board`, which is `PLAIN` for all that are not in
+   [`SOURCES.md`](SOURCES.md), and the `Settings`: the size of a block, how many entries the queue has, and how long a request may take. Its
+   `Memory` of 640 words is the caller's, and no device may reach it.
+4. Call `poll` at once, then at every interrupt and at the time that `wake` names. `blocks` says when the disk is ready, and how many blocks it has. `most`
+   says how many bytes a request can move: 1 MiB, or less if the controller says so.
+5. If `unfit` answers, the disk has blocks of another size, or keeps other bytes beside them. Begin again at 3 with the size that it names, or
+   leave the disk alone.
+6. `submit` hands over a request. Its buffer lies in the memory for buffers, begins at a multiple of 512, is as long as the blocks and shares nothing with one that is
+   out. If the cache needs care, it is made of whole lines. `Finished` says how it ended, and `Returned` gives the buffer back.
+
+- **Up to one request less than the queue has entries** can be open, in no order. A caller that needs one waits for the end of the first.
+- **A flush** covers what was written by requests that were over when it was handed over (decision D76).
+- **After a failure of the controller,** or when a request takes too long, all requests fail. The driver starts the controller again by itself, and
+  the disk may be another one then: look at `blocks`. A single request that the disk refuses fails alone.
+- **What a failed write left on the disk** is not known.
+- **The interrupt** can come once more than needed. The driver lowers it by telling the controller how far it read the queue, and uses no register to mask it.
+- **Not the driver's:** PCI, the power of the disk, partitions, who may read or write which block, and a normal shutdown.
+
 ## Caches
 
 Descriptors ("rings") and data buffers are separate, because they need different care on a machine whose
@@ -122,7 +150,7 @@ devices do not snoop the caches:
 | Memory | Uncached works | Cached, with clean and invalidate, works |
 |---|---|---|
 | Data buffers, all drivers | yes | yes, in whole cache lines |
-| Rings of SDHCI and xHCI | yes | yes. The driver's words and the device's never share a line |
+| Rings of SDHCI, xHCI and NVMe | yes | yes. The driver's words and the device's never share a line |
 | Rings of the GEM | yes | **no**, with lines of 64 bytes |
 
 The caller implements `Cache` of `odo-drive-core` for the kind of memory it gives: clean, and refresh, which
@@ -132,8 +160,8 @@ A GEM descriptor has 8 or 16 bytes, and the driver and the device both write it.
 line. When the driver cleans the line to hand over one, it writes back its old copy of the others, and
 can undo the device's mark that a frame came in. `Gem.Config.Valid` refuses such a configuration.
 
-**For Odo's need X18 this means:** cleaning and invalidating the cache would be enough for the SD card and
-USB. Ethernet needs uncached memory for its rings.
+**For Odo's need X18 this means:** cleaning and invalidating the cache would be enough for the SD card, USB
+and NVMe. Ethernet needs uncached memory for its rings.
 
 This follows from the layout of the descriptors. It was not seen on a board.
 
@@ -168,6 +196,10 @@ sheet. None of it was checked on a board.
   clock runs and follows the speed. It also has a mask for interrupts, which is 0 then. Linux does not use that block, so
   the driver does not either. If no interrupt comes, look at that mask. How many queues this GEM has, how far it reads ahead and whether it takes long addresses, the driver reads
   itself, and refuses what it cannot serve.
+
+- **NVMe.** The disk is in the PCI Express connector, which the device tree calls `pcie1`. Its registers in the bridge are at `0x1000110000`. Bus address
+  `0x10_0000_0000` leads to the RAM at 0, as with RP1, so take 40 bits for the addresses. The bridge's first interrupt line is 219 of the devices (251
+  counted from 0). The firmware leaves this connector off unless it starts from it. `crates/odo-drive-test/src/pcie1.rs` turns it on, from what Linux does.
 
 ## What is assumed of a Raspberry Pi 4
 

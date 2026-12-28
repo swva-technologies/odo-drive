@@ -11,6 +11,6 @@ SECTIONS
   .data : { *(.data .data.*) }
   .bss : { *(.bss .bss.*) }
   ASSERT(SIZEOF(.bss) == 0, "the program has memory that somebody would have to clear")
-  .stack (NOLOAD) : ALIGN(16) { . += 0x200000; stack_top = .; }
+  .stack (NOLOAD) : ALIGN(16) { . += 0x400000; stack_top = .; }
   /DISCARD/ : { *(.eh_frame*) *(.comment) }
 }

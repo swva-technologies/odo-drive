@@ -68,11 +68,11 @@ theorem goes_acts {l : List Action} (g : Good c s' (added l ++ t) time loans) : 
 /-- **Everything ends, and the controller has to stop.** -/
 theorem Good.fails (z : c.Sizes) (g : Good c s t time loans) (hp : s.phase ≠ halting) : Goes c t time n loans (fail c s) := by
   have hf : decide (s.phase = halting) = false := by simpa using hp
-  have over := says_over (c := c) (t := t) (time := time) (n := n) (fun k => (s.slots k).ticket) (keys c s s.receiving s.sending) loans
+  have over := says_over (d := driver) (c := c) (t := t) (time := time) (n := n) (fun k => (s.slots k).ticket) (keys c s s.receiving s.sending) loans
     (g.nodup z) fun k hk => by
       obtain ⟨y, h1, h2, h3⟩ := g.open_ k ((g.mem_keys z k).mp hk)
       exact ⟨y, h1, h2.trans hf, h3.ticket⟩
-  refine ⟨n, ended (keys c s s.receiving s.sending) loans, ?_, id, ?_⟩
+  refine ⟨n, Loans.ended (keys c s s.receiving s.sending) loans, ?_, id, ?_⟩
   · show Says c t time n loans ((tickets c s s.receiving s.sending).map _) _ _
     rw [tickets_keys, List.map_map]; exact over
   · have k : Keeps c Nowhere t (added [.write control talks, .write (disable 0) 0xffff_ffff, .read control] ++ t) := by
@@ -91,12 +91,12 @@ theorem Good.fails (z : c.Sizes) (g : Good c s t time loans) (hp : s.phase ≠ h
         have h := (e.open_ key).mp h
         obtain ⟨y, h1, h2, h3⟩ := g.open_ key h
         refine ⟨{ y with over := true }, ?_, rfl, ?_⟩
-        · simp only [ended, (g.mem_keys z key).mpr h, ite_true, h1, Option.map_some]
+        · simp only [Loans.ended, (g.mem_keys z key).mpr h, ite_true, h1, Option.map_some]
         · have h4 := h3.keeps e k id
           exact ⟨h4.ticket, h4.before, h4.share, h4.young, h4.asked⟩
       shut := fun key h => by
         have h : ¬ Open c s key := fun x => h ((e.open_ key).mpr x)
-        simp only [ended, mt (g.mem_keys z key).mp h, ite_false]; exact g.shut key h
+        simp only [Loans.ended, mt (g.mem_keys z key).mp h, ite_false]; exact g.shut key h
       differ := g.differ
       dues := g.dues }
 
@@ -132,11 +132,11 @@ theorem Good.halts (z : c.Sizes) (g : Good c s t time loans) (v : Nat) :
     split
     · exact (g'.calm (s' := { s with rest := later s.now 1000 }) (by constructor <;> rfl) (by rfl) (by constructor <;> rfl)).quiets
     · next hb =>
-      have back := says_back (c := c) (t := .read transmitStatus v :: t) (time := time) (n := n) (fun k => (s.slots k).ticket)
+      have back := says_back (d := driver) (c := c) (t := .read transmitStatus v :: t) (time := time) (n := n) (fun k => (s.slots k).ticket)
         (keys c s s.receiving s.sending) loans (g.nodup z) fun k hk => by
           obtain ⟨y, h1', h2, h3⟩ := g.open_ k ((g.mem_keys z k).mp hk)
           refine ⟨y, h1', by rw [h2]; simpa using hp, h3.ticket, free_now h3.before fun b _ => .inr (g.stands hp h1 hb)⟩
-      refine ⟨n, cleared (keys c s s.receiving s.sending) loans, ?_, id, ?_⟩
+      refine ⟨n, Loans.cleared (keys c s s.receiving s.sending) loans, ?_, id, ?_⟩
       · show Says c _ time n loans ((tickets c s s.receiving s.sending).map _) _ _
         rw [tickets_keys, List.map_map]; exact back
       · have fine : ∀ a ∈ Action.write configuration (c.setup 0) :: (if c.hasPins then [Action.write userPins c.pins] else []) ++ [.read status],
@@ -156,8 +156,8 @@ theorem Good.halts (z : c.Sizes) (g : Good c s t time loans) (v : Nat) :
           open_ := fun key h => absurd h (shut key)
           shut := fun key _ => by
             by_cases hk : Open c s key
-            · simp only [cleared, (g.mem_keys z key).mpr hk, ite_true]
-            · simp only [cleared, mt (g.mem_keys z key).mp hk, ite_false]; exact g.shut key hk
+            · simp only [Loans.cleared, (g.mem_keys z key).mpr hk, ite_true]
+            · simp only [Loans.cleared, mt (g.mem_keys z key).mp hk, ite_false]; exact g.shut key hk
           differ := fun k _ h => absurd h (shut k)
           dues := fun _ j _ h => absurd h (Nat.not_lt_zero j) }
   · exact g'.quiets

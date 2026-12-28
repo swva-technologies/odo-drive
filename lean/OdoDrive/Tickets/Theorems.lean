@@ -449,4 +449,60 @@ theorem says_closed {c : d.Config} {t : Trace} {time n : Nat} {l : Loans d.Reque
   refine .returns (x := { x with over := true }) key (Loans.set_self ..) rfl h2 ?_
   rw [Loans.set_set]; exact .nil
 
+/-! ## Many requests at once -/
+
+/-- The loans when the requests at these places are over. -/
+def Loans.ended {R : Type} (ks : List Nat) (loans : Loans R) : Loans R :=
+  fun k => if k ∈ ks then (loans k).map (fun y => { y with over := true }) else loans k
+
+/-- The loans when the buffers of the requests at these places are back. -/
+def Loans.cleared {R : Type} (ks : List Nat) (loans : Loans R) : Loans R := fun k => if k ∈ ks then none else loans k
+
+/-- Every request in a list is over. -/
+theorem says_over {c : d.Config} {t : Trace} {time n : Nat} (f : Nat → Nat) : ∀ (ks : List Nat) (loans : Loans d.Request), ks.Nodup →
+    (∀ k ∈ ks, ∃ y, loans k = some y ∧ y.over = false ∧ f k = y.ticket) →
+    Says d c t time n loans (ks.map fun k => .finished (f k) none) n (loans.ended ks)
+  | [], loans, _, _ => by unfold Loans.ended; simp only [List.not_mem_nil, ite_false, List.map_nil]; exact .nil
+  | k :: ks, loans, nd, h => by
+    obtain ⟨y, h1, h2, h3⟩ := h k (.head _)
+    obtain ⟨nk, nd⟩ := List.nodup_cons.mp nd
+    rw [List.map_cons, h3]
+    refine .ends k y none h1 h2 nofun ?_
+    have r := says_over (c := c) (t := t) (time := time) (n := n) f ks (loans.set k (some { y with over := true })) nd fun j hj => by
+      obtain ⟨x, hx⟩ := h j (.tail _ hj)
+      exact ⟨x, by rw [Loans.set_other _ _ (show j ≠ k from fun e => nk (e ▸ hj))]; exact hx⟩
+    refine Eq.mp ?_ r
+    congr 1
+    funext j
+    unfold Loans.ended
+    by_cases e : j = k
+    · subst e; simp [nk, Loans.set_self, h1]
+    · simp only [List.mem_cons, e, false_or, Loans.set_other _ _ e]
+
+/-- The buffers of every request in a list come back. -/
+theorem says_back {c : d.Config} {t : Trace} {time n : Nat} (f : Nat → Nat) : ∀ (ks : List Nat) (loans : Loans d.Request), ks.Nodup →
+    (∀ k ∈ ks, ∃ y, loans k = some y ∧ y.over = true ∧ f k = y.ticket ∧ y.Free d c t) →
+    Says d c t time n loans (ks.map fun k => .returned (f k)) n (loans.cleared ks)
+  | [], loans, _, _ => by unfold Loans.cleared; simp only [List.not_mem_nil, ite_false, List.map_nil]; exact .nil
+  | k :: ks, loans, nd, h => by
+    obtain ⟨y, h1, h2, h3, h4⟩ := h k (.head _)
+    obtain ⟨nk, nd⟩ := List.nodup_cons.mp nd
+    rw [List.map_cons, h3]
+    refine .returns k y h1 h2 h4 ?_
+    have r := says_back (c := c) (t := t) (time := time) (n := n) f ks (loans.set k none) nd fun j hj => by
+      obtain ⟨x, hx⟩ := h j (.tail _ hj)
+      exact ⟨x, by rw [Loans.set_other _ _ (show j ≠ k from fun e => nk (e ▸ hj))]; exact hx⟩
+    refine Eq.mp ?_ r
+    congr 1
+    funext j
+    unfold Loans.cleared
+    by_cases e : j = k
+    · subst e; simp [Loans.set_self]
+    · simp only [List.mem_cons, e, false_or, Loans.set_other _ _ e]
+
+/-- The controller has shown right now that it is done with these buffers. -/
+theorem free_now {c : d.Config} {x : Loan d.Request} {e : Event} {t : Trace} (h : x.trace <:+ t)
+    (done : ∀ s ∈ d.buffers x.request, (d.hardware c).Done e t s) : x.Free d c (e :: t) :=
+  fun s hs => ⟨[], e, t, rfl, h, done s hs, nofun⟩
+
 end OdoDrive

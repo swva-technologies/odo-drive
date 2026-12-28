@@ -177,7 +177,7 @@ fn whole(out: &mut impl Write, retired: fn() -> u64) -> Result<(), Failure> {
     }];
     let mut memory = [0; ROOM];
     // SAFETY: as above.
-    let machine = unsafe { constant(start, &one, [Sdhci; 2], &ANSWERS) }.ok_or(no)?;
+    let machine = unsafe { constant(start, &one, [Sdhci; 2], &ANSWERS, 1536) }.ok_or(no)?;
     let before = retired();
     let mut driver =
         Driver::new(&mut memory, machine, &PLAIN, 40, 1_000_000, Slot::Fixed).map_err(|_| no)?;
@@ -207,7 +207,7 @@ fn whole(out: &mut impl Write, retired: fn() -> u64) -> Result<(), Failure> {
     let good = submitted != Submitted::Refused && matches!(heard.finished, Some((_, Ok(4096))));
     ensure(good, no.0, 2)?;
     // SAFETY: as above, and the driver is not used any more.
-    let mut machine = unsafe { constant(start, &other, [Sdhci; 2], &ANSWERS) }.ok_or(no)?;
+    let mut machine = unsafe { constant(start, &other, [Sdhci; 2], &ANSWERS, 1536) }.ok_or(no)?;
     let before = retired();
     let done = accesses(black_box(&mut machine));
     let bare = retired() - before;

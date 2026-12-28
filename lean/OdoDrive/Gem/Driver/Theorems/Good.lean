@@ -190,62 +190,6 @@ theorem open_empty {s' : State} (h : s'.receiving = 0 ∧ s'.sending = 0)
     (hr : s'.receive < c.receives) (hs : s'.send < c.sends) (key : Nat) : ¬ Open c s' key := by
   unfold Open Waits; omega
 
-/-! ## All requests at once -/
-
-/-- The loans when these requests are over. -/
-def ended (ks : List Nat) (loans : Loans Job) : Loans Job :=
-  fun k => if k ∈ ks then (loans k).map (fun y => { y with over := true }) else loans k
-
-/-- The loans when the buffers of these requests are back. -/
-def cleared (ks : List Nat) (loans : Loans Job) : Loans Job := fun k => if k ∈ ks then none else loans k
-
-/-- Every request in a list is over. -/
-theorem says_over (f : Nat → Nat) : ∀ (ks : List Nat) (loans : Loans Job), ks.Nodup →
-    (∀ k ∈ ks, ∃ y, loans k = some y ∧ y.over = false ∧ f k = y.ticket) →
-    Says c t time n loans (ks.map fun k => .finished (f k) none) n (ended ks loans)
-  | [], loans, _, _ => by unfold ended; simp only [List.not_mem_nil, ite_false, List.map_nil]; exact .nil
-  | k :: ks, loans, nd, h => by
-    obtain ⟨y, h1, h2, h3⟩ := h k (.head _)
-    obtain ⟨nk, nd⟩ := List.nodup_cons.mp nd
-    rw [List.map_cons, h3]
-    refine .ends (d := driver) k y none h1 h2 nofun ?_
-    have r := says_over f ks (loans.set k (some { y with over := true })) nd fun j hj => by
-      obtain ⟨x, hx⟩ := h j (.tail _ hj)
-      exact ⟨x, by rw [Loans.set_other _ _ (show j ≠ k from fun e => nk (e ▸ hj))]; exact hx⟩
-    refine Eq.mp ?_ r
-    congr 1
-    funext j
-    unfold ended
-    by_cases e : j = k
-    · subst e; simp [nk, Loans.set_self, h1]
-    · simp only [List.mem_cons, e, false_or, Loans.set_other _ _ e]
-
-/-- The buffers of every request in a list come back. -/
-theorem says_back (f : Nat → Nat) : ∀ (ks : List Nat) (loans : Loans Job), ks.Nodup →
-    (∀ k ∈ ks, ∃ y, loans k = some y ∧ y.over = true ∧ f k = y.ticket ∧ y.Free driver c t) →
-    Says c t time n loans (ks.map fun k => .returned (f k)) n (cleared ks loans)
-  | [], loans, _, _ => by unfold cleared; simp only [List.not_mem_nil, ite_false, List.map_nil]; exact .nil
-  | k :: ks, loans, nd, h => by
-    obtain ⟨y, h1, h2, h3, h4⟩ := h k (.head _)
-    obtain ⟨nk, nd⟩ := List.nodup_cons.mp nd
-    rw [List.map_cons, h3]
-    refine .returns (d := driver) k y h1 h2 h4 ?_
-    have r := says_back f ks (loans.set k none) nd fun j hj => by
-      obtain ⟨x, hx⟩ := h j (.tail _ hj)
-      exact ⟨x, by rw [Loans.set_other _ _ (show j ≠ k from fun e => nk (e ▸ hj))]; exact hx⟩
-    refine Eq.mp ?_ r
-    congr 1
-    funext j
-    unfold cleared
-    by_cases e : j = k
-    · subst e; simp [Loans.set_self]
-    · simp only [List.mem_cons, e, false_or, Loans.set_other _ _ e]
-
-/-- The controller has shown right now that it is done with these buffers. -/
-theorem free_now {x : Loan Job} {e : Event} {t : Trace} (h : x.trace <:+ t)
-    (d : ∀ s ∈ driver.buffers x.request, hardware.Done e t s) : x.Free driver c (e :: t) :=
-  fun s hs => ⟨[], e, t, rfl, h, d s hs, nofun⟩
-
 /-! ## What does not disturb -/
 
 /-- The parts of the state that say which requests are open. -/

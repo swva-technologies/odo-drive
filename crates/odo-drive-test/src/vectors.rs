@@ -49,6 +49,11 @@ impl Vectors {
         Self::new(include_str!(concat!(env!("OUT_DIR"), "/gem.vectors")))
     }
 
+    /// The vectors of the NVMe driver.
+    pub(crate) fn nvme() -> Self {
+        Self::new(include_str!(concat!(env!("OUT_DIR"), "/nvme.vectors")))
+    }
+
     fn new(text: &'static str) -> Self {
         Self {
             numbers: text.split_ascii_whitespace(),

@@ -2,6 +2,7 @@
 import OdoDrive.Hardware.Sdhci.Spec
 import OdoDrive.Hardware.Xhci.Spec
 import OdoDrive.Hardware.Gem.Spec
+import OdoDrive.Hardware.Nvme.Spec
 
 /-!
 # What odo-drive promises
@@ -1078,5 +1079,140 @@ structure Port.Promise (port : Port) : Prop where
       k ∉ h.finished → port.wake h.state ≤ n + most
 
 end Gem
+
+/-! ## 7. NVMe disk, on a controller that follows NVM Express -/
+
+namespace Nvme
+
+/-- What the driver has to know of a controller and its disk. -/
+structure Config where
+  /-- Its memory. -/
+  memory : Memory
+  /-- What is known of the controller, and the size of a block of the disk. -/
+  chip : Chip
+  /-- How many entries the queues have that the driver uses for requests. -/
+  depth : Nat
+  /-- How many pages of 4 KiB the buffers have. -/
+  pages : Nat
+  /-- How long the controller may take to get ready. -/
+  patience : Nat
+  /-- How long a request may take. -/
+  limit : Nat
+
+/-- How many pages there are for lists of pages. Each has the addresses of 512 pages, the last 256 of them the first ones of
+the next. -/
+def Config.tables (c : Config) : Nat := (c.pages + 255) / 256
+
+/-- The configurations that the driver accepts. -/
+structure Config.Valid (c : Config) : Prop where
+  /-- The memory is as every device's has to be. -/
+  memory : c.memory.Valid
+  /-- The controller can use every address in the memory. -/
+  reach : c.memory.addressBits ≤ c.chip.reach
+  /-- The distance of the doorbells is one that the register can say. -/
+  stride : c.chip.stride < 16
+  /-- A block has from 512 to 4096 bytes. -/
+  shift : 9 ≤ c.chip.shift ∧ c.chip.shift ≤ 12
+  /-- The queues have 16, 32, 48 or 64 entries. -/
+  depth : c.depth % 16 = 0 ∧ 16 ≤ c.depth ∧ c.depth ≤ 64
+  /-- Everything that the controller follows fits, and begins with a page: six pages, and the lists. -/
+  room : 4096 * (6 + c.tables) ≤ c.memory.grant.rings.length ∧ c.memory.grant.rings.start % 4096 = 0
+  /-- The buffers are one range that begins with a page, and has so many. The end of the addresses is left free. -/
+  buffers : ∃ data, c.memory.grant.buffers = [data] ∧ data.start % 4096 = 0 ∧ (1 ≤ c.pages ∧ c.pages ≤ 65536) ∧
+    4096 * c.pages ≤ data.length ∧ data.start ≤ 2 ^ 64 - 2 ^ 29
+  /-- If the cache needs care, its lines divide 256 bytes. -/
+  lines : (∀ n, c.memory.rings = .lines n → 256 % n = 0) ∧ ∀ n, c.memory.buffers = .lines n → 256 % n = 0
+
+/-- What the controller has to say of itself: its queues can be so long, it takes NVM commands and pages of 4 KiB, and its
+doorbells are where the driver thinks. -/
+def Config.Agrees (c : Config) (registers : Nat → Nat) : Prop :=
+  c.depth ≤ bits (registers capabilitiesLow) 0 16 + 1 ∧ bit (registers capabilitiesHigh) 5 ∧
+    bits (registers capabilitiesHigh) 16 4 = 0 ∧ c.chip.stride = bits (registers capabilitiesHigh) 0 4
+
+/-- The registers that `Config.Agrees` reads. -/
+def capabilities : List Nat := [capabilitiesLow, capabilitiesHigh]
+
+/-- What the caller can ask of a disk. -/
+inductive Job where
+  /-- Read blocks into this buffer. -/
+  | read (first count : Nat) (buffer : Span)
+  /-- Write blocks from this buffer. -/
+  | write (first count : Nat) (buffer : Span)
+  /-- Everything that was written before is to outlast a loss of power. This is about writes that were over when the flush
+  was taken. -/
+  | flush
+  deriving DecidableEq
+
+/-- The buffers of a job. -/
+def Job.buffers : Job → List Span
+  | .read _ _ b | .write _ _ b => [b]
+  | .flush => []
+
+/-- The disk said so: its first namespace has blocks of this size, and keeps no other bytes with them. The driver asked it
+to write what it is to a page, and read there which of the formats is in use (bits 16 to 19 of word 6), and then that
+format (from byte 128 on, 4 bytes each: bits 0 to 15 count the other bytes, bits 16 to 23 are the size). -/
+def Formatted (c : Config) (t : Trace) : Prop :=
+  ∃ page words format, (hardware c.chip).Follows t (.page page) ∧ .load page words 0 ∈ t ∧
+    .load (page + 128 + 4 * bits (words.getD 6 0) 16 4) [format] 0 ∈ t ∧
+    bits format 0 16 = 0 ∧ bits format 16 8 = c.chip.shift
+
+/-- This command, as the driver wrote it, is this job's. Flush is 0, Write 1 and Read 2. The first block is in words 10
+and 11, and one less than their number in word 12. -/
+def Asks (w : Nat → Nat) : Job → Prop
+  | .read first count _ => kind w = 2 ∧ OdoDrive.wide (w 10) (w 11) = first ∧ bits (w 12) 0 16 + 1 = count
+  | .write first count _ => kind w = 1 ∧ OdoDrive.wide (w 10) (w 11) = first ∧ bits (w 12) 0 16 + 1 = count
+  | .flush => kind w = 0
+
+/-- The NVMe driver. -/
+structure Disk where
+  /-- What it remembers. -/
+  State : Type
+  /-- How it starts. -/
+  start : Config → State
+  /-- One call. -/
+  step : Config → State → Input Job → State × List Action × List (News Job)
+  /-- How many blocks the disk has, if it is ready. -/
+  ready : State → Option Nat
+  /-- When the caller has to call again, if no interrupt comes before. -/
+  wake : State → Nat
+
+/-- As one of the drivers of section 3. -/
+abbrev Disk.driver (disk : Disk) : Driver where
+  hardware c := hardware c.chip
+  Config := Config
+  Valid := Config.Valid
+  capabilities := capabilities
+  Agrees := Config.Agrees
+  memory := Config.memory
+  Request := Job
+  buffers := Job.buffers
+  limit c _ := some c.limit
+  State := disk.State
+  start := disk.start
+  step := disk.step
+
+/-- What the NVMe driver promises beside `Driver.Promise`. -/
+structure Disk.Promise (disk : Disk) : Prop where
+  /-- A request outside the disk is refused, and so is one whose buffer has another size. -/
+  outside_refused : ∀ (c : Config) (h : History disk.driver) (job : Job) (k : Nat), c.Valid →
+    disk.driver.Happens c h → .accepted k job ∈ (disk.step c h.state (.submit job)).2.2 →
+      match job with
+      | .read first count buffer | .write first count buffer =>
+        ∃ n, disk.ready h.state = some n ∧ 1 ≤ count ∧ first + count ≤ n ∧ buffer.length = count * 2 ^ c.chip.shift
+      | .flush => True
+  /-- A request is taken only after the disk said that its blocks have the size that the caller stated. The controller goes
+  by the size that the disk has, so with another one it would come past the end of a buffer. -/
+  format_checked : ∀ (c : Config) (h : History disk.driver) (job : Job) k t n, c.Valid → disk.driver.Happens c h →
+    h.Accepted k job t n → Formatted c t
+  /-- Whatever command the controller may have, other than those of the start, is that of a request that was taken and whose
+  buffer is not back. It asks for the same, of the same blocks. -/
+  commands_inside : ∀ (c : Config) (h : History disk.driver), c.Valid → disk.driver.Happens c h →
+    ∀ queue a, queue ≠ 0 → (hardware c.chip).At h.trace (.command queue a) →
+      ∃ w k job t n, Sent h.trace a w ∧ h.Accepted k job t n ∧ k ∉ h.returned ∧ Asks w job
+  /-- While a request is open, the driver asks to be called no later than at the end of its limit. -/
+  wakes_in_time : ∀ (c : Config) (h : History disk.driver) k job t n, c.Valid → disk.driver.Happens c h →
+    h.Accepted k job t n → k ∉ h.finished → disk.wake h.state ≤ n + c.limit
+
+end Nvme
 
 end OdoDrive

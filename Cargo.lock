@@ -4,39 +4,47 @@ version = 4
 
 [[package]]
 name = "odo-drive-core"
-version = "0.1.15"
+version = "0.1.16"
 
 [[package]]
 name = "odo-drive-net"
-version = "0.1.15"
+version = "0.1.16"
+dependencies = [
+ "odo-drive-core",
+]
+
+[[package]]
+name = "odo-drive-nvme"
+version = "0.1.16"
 dependencies = [
  "odo-drive-core",
 ]
 
 [[package]]
 name = "odo-drive-sd"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "odo-drive-core",
 ]
 
 [[package]]
 name = "odo-drive-test"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "odo-drive-core",
  "odo-drive-net",
+ "odo-drive-nvme",
  "odo-drive-sd",
  "odo-drive-usb",
 ]
 
 [[package]]
 name = "odo-drive-usb"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "odo-drive-core",
 ]
 
 [[package]]
 name = "xtask"
-version = "0.1.15"
+version = "0.1.16"
