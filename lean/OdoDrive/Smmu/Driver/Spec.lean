@@ -1,0 +1,395 @@
+-- SPDX-License-Identifier: MIT
+import OdoDrive.Grant.Spec
+
+/-!
+# The driver of an SMMU
+
+What the driver does, as one function: `step` takes a state and what the driver is told, and gives the next
+state, the actions and the news. The compiled core answers the same (`Refinement`), and the promises of
+`OdoDrive.Promises` hold for it (`Theorems`).
+
+**The memory for rings** begins with the table of streams. Each device has a first table of its own, and eight pages for four tables of level 2 and
+four of level 3. The last page has the orders.
+
+**A device's tables are a function of its two ranges.** An address leads to itself, or nowhere. A descriptor is a block or a page if all that it is for lies in
+one range. It leads to a smaller table if an end of a range lies there, and there are four ends. So four tables of each kind are always enough, whatever the
+ranges are, and large ranges use large blocks.
+
+**The orders are written once.** They are those of a flush, and every flush is the same four. So nothing that the SMMU may be reading is ever
+written, but for the word that says whether an entry is valid.
+
+**An entry becomes valid in two steps.** The SMMU may read its words at different times. So the driver writes all of it while it is not valid, has
+the SMMU forget what it read, and only then sets the bit.
+
+**One thing at a time.** Memory is lent, or a device cut off, while nothing else goes on. If the SMMU does not answer in time, all requests fail, it is told to
+stop, and only when it has shown that does the memory come back. Then the driver starts it again.
+-/
+
+namespace OdoDrive.Smmu
+
+/-! ## Places -/
+
+/-- The first address that devices can be given. -/
+def Config.data (c : Config) : Span := match c.memory.grant.buffers with
+  | b :: _ => b
+  | [] => ⟨0, 0⟩
+
+/-- The table of streams. -/
+def Config.table (c : Config) : Nat := c.memory.grant.rings.start
+/-- The entry of a stream. -/
+def Config.entry (c : Config) (stream : Nat) : Nat := c.table + 64 * stream
+/-- The first table of a device. -/
+def Config.root (c : Config) (key : Nat) : Nat := c.table + 64 * 2 ^ c.depth + 4096 * (c.roots * key)
+/-- Its other tables. -/
+def Config.below (c : Config) (key : Nat) : Nat := c.table + 64 * 2 ^ c.depth + 4096 * (c.roots * c.devices) + 4096 * (8 * key)
+/-- The orders. -/
+def Config.orders (c : Config) : Nat := c.below c.devices
+
+/-- The low half of a number. -/
+def low (a : Nat) : Nat := a % 2 ^ 32
+/-- The high half. -/
+def high (a : Nat) : Nat := a / 2 ^ 32
+
+/-! ## The state -/
+
+/-- A place for a device. -/
+structure Slot where
+  /-- One more than the ticket of the request that has it. -/
+  mark : Nat
+  /-- The device's stream. -/
+  stream : Nat
+  /-- 0 while the SMMU knows nothing of it, 1 while that changes, 2 when the device has its memory. -/
+  link : Nat
+  /-- Where its rings are. -/
+  start : Nat
+  /-- How long they are. -/
+  length : Nat
+  /-- Where its buffers are. -/
+  data : Nat
+  /-- How long they are. -/
+  size : Nat
+  deriving DecidableEq
+
+/-- None. -/
+def Slot.empty : Slot := ⟨0, 0, 0, 0, 0, 0, 0⟩
+
+/-- The driver fills the table of streams and the queue of orders. -/
+abbrev filling : Nat := 0
+/-- The SMMU was told to take orders. -/
+abbrev starting : Nat := 1
+/-- It forgets what it knew. -/
+abbrev clearing : Nat := 2
+/-- It was told to translate. -/
+abbrev enabling : Nat := 3
+/-- Requests can be made. -/
+abbrev running : Nat := 4
+/-- The driver writes the tables of a device. -/
+abbrev drawing : Nat := 5
+/-- The entry is written, but is not valid. The SMMU forgets what it read before. -/
+abbrev settling : Nat := 6
+/-- The entry is valid. -/
+abbrev opening : Nat := 7
+/-- The entry is not valid any more. -/
+abbrev cutting : Nat := 8
+/-- The SMMU was told to stop. The driver waits until it has. -/
+abbrev halting : Nat := 9
+
+/-- What the driver remembers. -/
+structure State where
+  /-- One of the phases above. -/
+  phase : Nat
+  /-- How far the phase is. -/
+  step : Nat
+  /-- The latest time it was told. -/
+  now : Nat
+  /-- When it has something to do again. -/
+  rest : Nat
+  /-- When what the phase waits for has to be over. -/
+  due : Nat
+  /-- How far orders were given: 0 or 4. -/
+  bell : Nat
+  /-- The place of the device that the phase is about. -/
+  key : Nat
+  /-- How many tickets were given out. -/
+  serial : Nat
+  /-- How many had been given out when all memory was free. -/
+  since : Nat
+  /-- The places. The one after the last device's is for the request to cut a device off. -/
+  slots : Nat → Slot
+
+/-- The driver at the start. -/
+def start (_ : Config) : State where
+  phase := filling
+  step := 0
+  now := 0
+  rest := 0
+  due := 0
+  bell := 0
+  key := 0
+  serial := 0
+  since := 0
+  slots := fun _ => .empty
+
+/-- What a call gives. -/
+abbrev Answer : Type := State × List Action × List (News Job)
+
+/-- Something else at this place. -/
+def State.put (s : State) (key : Nat) (x : Slot) : State :=
+  { s with slots := fun k => if k = key then x else s.slots k }
+
+/-- The device at this place has got to another step of what `Slot.link` counts. -/
+def State.relink (s : State) (key link : Nat) : State := s.put key { s.slots key with link }
+
+/-- Whether a request has this place, or had it when the SMMU was told to stop. -/
+def State.Taken (s : State) (key : Nat) : Prop := s.since < (s.slots key).mark
+
+instance (s : State) (key : Nat) : Decidable (s.Taken key) := inferInstanceAs (Decidable (_ < _))
+
+/-- A time so late that it never comes. -/
+abbrev never : Nat := 2 ^ 64 - 1
+
+/-- So long after a time, but not after `never`. -/
+def later (time wait : Nat) : Nat := min (time + wait) never
+
+/-- When the caller has to call again. -/
+def wake (s : State) : Nat := if s.phase = running then never else min s.rest s.due
+
+/-! ## The tables of a device -/
+
+/-- One end of a range: the first and the last byte of the rings, and of the buffers. -/
+def Slot.edge (x : Slot) (n : Nat) : Nat :=
+  if n = 0 then x.start else if n = 1 then x.start + x.length - 1 else if n = 2 then x.data else x.data + x.size - 1
+
+/-- All of `n` bytes from `p` on lie in one of the ranges. -/
+def Slot.Covers (x : Slot) (p n : Nat) : Prop :=
+  x.start ≤ p ∧ p + n ≤ x.start + x.length ∨ x.data ≤ p ∧ p + n ≤ x.data + x.size
+
+instance (x : Slot) (p n : Nat) : Decidable (x.Covers p n) := inferInstanceAs (Decidable (_ ∨ _))
+
+/-- The first end that lies in the `n` bytes from `p` on, or 4. `p` is a multiple of `n`. -/
+def Slot.hit (x : Slot) (p n : Nat) : Nat :=
+  if x.edge 0 / n = p / n then 0 else if x.edge 1 / n = p / n then 1 else if x.edge 2 / n = p / n then 2
+  else if x.edge 3 / n = p / n then 3 else 4
+
+/-- The descriptor of a device's table of this level for what begins at `p`. A page has bit 1 and a block has not. The other bits
+allow reading and writing, and say that this is normal memory, which the caches may hold. -/
+def Config.descriptor (c : Config) (key : Nat) (x : Slot) (level p : Nat) : Nat :=
+  if x.Covers p (span level) then p + (if level = 3 then 0x7ff else 0x7fd)
+  else if level < 3 ∧ x.hit p (span level) < 4 then c.below key + 4096 * (4 * (level - 1) + x.hit p (span level)) + 3
+  else 0
+
+/-- Eight descriptors, as they are written at once. -/
+def Config.eight (c : Config) (key : Nat) (x : Slot) (level p : Nat) : List Nat :=
+  let a := c.descriptor key x level p
+  let b := c.descriptor key x level (p + span level)
+  let d := c.descriptor key x level (p + 2 * span level)
+  let e := c.descriptor key x level (p + 3 * span level)
+  let f := c.descriptor key x level (p + 4 * span level)
+  let g := c.descriptor key x level (p + 5 * span level)
+  let h := c.descriptor key x level (p + 6 * span level)
+  let i := c.descriptor key x level (p + 7 * span level)
+  [low a, high a, low b, high b, low d, high d, low e, high e, low f, high f, low g, high g, low h, high h, low i, high i]
+
+/-- Where the table with this number begins to translate: four of level 2, each around one end, and four of level 3. -/
+def Slot.first (x : Slot) (n : Nat) : Nat := if n < 4 then x.edge n / 2 ^ 30 * 2 ^ 30 else x.edge (n - 4) / 2 ^ 21 * 2 ^ 21
+
+/-- The level of the table with this number. -/
+def levelOf (n : Nat) : Nat := if n < 4 then 2 else 3
+
+/-- How many pieces the tables of a device are written in. -/
+def Config.pieces (c : Config) : Nat := 64 * c.roots + 512
+
+/-- One piece of a device's tables. The first table comes first. -/
+def Config.piece (c : Config) (key : Nat) (x : Slot) (n : Nat) : Action :=
+  if n < 64 * c.roots then .store (c.root key + 64 * n) (c.eight key x 1 (2 ^ 33 * n)) 0
+  else
+    let m := n - 64 * c.roots
+    .store (c.below key + 64 * m) (c.eight key x (levelOf (m / 64)) (x.first (m / 64) + 8 * span (levelOf (m / 64)) * (m % 64))) 0
+
+/-- How an entry says how many bits addresses have, up to 48. -/
+def Chip.code (chip : Chip) : Nat :=
+  if chip.reach = 32 then 0 else if chip.reach = 36 then 1 else if chip.reach = 40 then 2 else if chip.reach = 42 then 3
+  else if chip.reach = 44 then 4 else 5
+
+/-- Word 5 of an entry: how many bits a device's addresses have, that the first table is one of level 1, how the tables are read, how many bits
+the addresses have to which they lead, and that the tables are those for 64 bits. -/
+def Config.kind (c : Config) : Nat :=
+  (64 - c.memory.addressBits) + 0x40 + (if c.cached then 0x3500 else 0) + 2 ^ 16 * c.chip.code + 2 ^ 19
+
+/-- The entry of a device. Bit 0 of `first` says whether it is valid. Its addresses are kept under a name that no other device has. -/
+def Config.words (c : Config) (key first : Nat) : List Nat :=
+  [first, 0, 0, 0, key + 1, c.kind, low (c.root key), high (c.root key), 0, 0, 0, 0, 0, 0, 0, 0]
+
+/-- The first word of an entry for stage 2 alone. -/
+abbrev valid : Nat := 0xd
+/-- The same, but not valid. -/
+abbrev void : Nat := 0xc
+
+/-! ## Small steps -/
+
+/-- Nothing to do. -/
+def quiet (s : State) : Answer := (s, [], [])
+
+/-- The places of the requests with a higher mark than this. -/
+def Config.keys (c : Config) (s : State) (since : Nat) : List Nat :=
+  (List.range (c.devices + 1)).filter fun key => since < (s.slots key).mark
+
+/-- Their tickets. -/
+def tickets (c : Config) (s : State) (since : Nat) : List Nat := (c.keys s since).map fun key => (s.slots key).mark - 1
+
+/-- The SMMU has to stop. Every request ends, and the memory stays lent until it has. -/
+def fail (c : Config) (s : State) : Answer :=
+  ({ s with phase := halting, rest := later s.now 1000, due := never }, [.write control 0, .read controlDone],
+    (tickets c s s.since).map fun k => .finished k none)
+
+/-- What the driver writes to the register that says what runs, before anything is translated: the queue, and the check of addresses that devices say they
+have translated. -/
+def Config.queue (c : Config) : Nat := if c.chip.ats then 0x18 else 8
+
+/-- After these stores, the SMMU has to forget what it read. -/
+def flushed (c : Config) (s : State) (phase : Nat) (stores : List Action) (news : List (News Job)) : Answer :=
+  ({ s with phase, bell := 4 - s.bell, rest := later s.now 10, due := later s.now c.limit },
+    stores ++ [.write ordersEnd (4 - s.bell)], news)
+
+/-- Sixteen words of nothing. -/
+def zeros : List Nat := [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+/-- The registers before the SMMU takes orders, and the word that lets it. -/
+def begin_ (c : Config) (s : State) : Answer :=
+  ({ s with phase := starting, bell := 0, rest := later s.now 10, due := later s.now c.limit },
+    [.write attributes (if c.cached then 0xd75 else 0), .write options 4, .write streamsLow (low c.table), .write streamsHigh (high c.table),
+      .write streamsSize c.depth, .write ordersLow (low c.orders + 2), .write ordersHigh (high c.orders), .write ordersEnd 0, .write ordersDone 0,
+      .write control c.queue], [])
+
+/-! ## Requests -/
+
+/-- So many requests may be made. At a million each second they last for a thousand years, and every ticket has
+room in 64 bits. -/
+abbrev many : Nat := 2 ^ 55
+
+/-- Two ranges share something. No sum is made, so none can overflow. -/
+def Meets (a la b lb : Nat) : Prop := if a ≤ b then b - a < la else a - b < lb
+
+instance (a la b lb : Nat) : Decidable (Meets a la b lb) := by unfold Meets; infer_instance
+
+/-- A range that can be lent: whole pages, at least one, that lie in the memory for devices. -/
+def Config.Lendable (c : Config) (b : Span) : Prop :=
+  b.start % 4096 = 0 ∧ b.length % 4096 = 0 ∧ 1 ≤ b.length ∧ c.data.start ≤ b.start ∧ b.length ≤ c.data.length ∧
+    b.start - c.data.start ≤ c.data.length - b.length
+
+instance (c : Config) (b : Span) : Decidable (c.Lendable b) := by unfold Config.Lendable; infer_instance
+
+/-- A device has a part of one of these ranges, or it has this stream. -/
+def Slot.Clashes (x : Slot) (stream : Nat) (rings data : Span) : Prop :=
+  x.stream = stream ∨ Meets x.start x.length rings.start rings.length ∨ Meets x.data x.size rings.start rings.length ∨
+    Meets x.start x.length data.start data.length ∨ Meets x.data x.size data.start data.length
+
+instance (x : Slot) (stream : Nat) (rings data : Span) : Decidable (x.Clashes stream rings data) := by unfold Slot.Clashes; infer_instance
+
+/-- The first free one of the first `n` places, or else `found`. -/
+def State.free (s : State) : (n found : Nat) → Nat
+  | 0, found => found
+  | n + 1, found => s.free n (if s.Taken n then found else n)
+
+/-- The place of the device with this stream among the first `n`, or else `found`. -/
+def State.find (s : State) (stream : Nat) : (n found : Nat) → Nat
+  | 0, found => found
+  | n + 1, found => s.find stream n (if s.Taken n ∧ (s.slots n).stream = stream then n else found)
+
+/-- The caller wants to lend memory to a device. -/
+def lend (c : Config) (s : State) (stream : Nat) (rings data : Span) : Answer :=
+  let key := s.free c.devices c.devices
+  if s.phase = running ∧ s.serial < many ∧ stream < 2 ^ c.depth ∧ c.Lendable rings ∧ c.Lendable data ∧
+      ¬ Meets rings.start rings.length data.start data.length ∧ key < c.devices ∧
+      ∀ k, k < c.devices → s.Taken k → ¬ (s.slots k).Clashes stream rings data then
+    ({ s.put key ⟨s.serial + 1, stream, 0, rings.start, rings.length, data.start, data.length⟩ with
+        phase := drawing, step := 0, rest := s.now, due := never, key, serial := s.serial + 1 }, [],
+      [.accepted s.serial (.lend stream rings data)])
+  else (s, [], [.refused (.lend stream rings data)])
+
+/-- The caller wants a device cut off. -/
+def cut (c : Config) (s : State) (stream : Nat) : Answer :=
+  let key := s.find stream c.devices c.devices
+  if s.phase = running ∧ s.serial < many ∧ key < c.devices ∧ (s.slots key).link = 2 then
+    flushed c { ({ s.put c.devices { Slot.empty with mark := s.serial + 1, stream } with serial := s.serial + 1 }).relink key 1 with key } cutting
+      [.store (c.entry stream) [void] 0] [.accepted s.serial (.cut stream)]
+  else (s, [], [.refused (.cut stream)])
+
+/-- The caller wants something. -/
+def submit (c : Config) (s : State) : Job → Answer
+  | .lend stream rings data => lend c s stream rings data
+  | .cut stream => cut c s stream
+
+/-! ## What the SMMU says -/
+
+/-- The SMMU has carried out a flush. -/
+def forgot (c : Config) (s : State) : Answer :=
+  let x := s.slots s.key
+  if s.phase = clearing then
+    ({ s with phase := enabling, rest := later s.now 10, due := later s.now c.limit }, [.write control (c.queue + 1)], [])
+  else if s.phase = settling then
+    flushed c (s.relink s.key 1) opening [.store (c.entry x.stream) [valid] 0] []
+  else if s.phase = opening then ({ s.relink s.key 2 with phase := running, rest := never, due := never }, [], [])
+  else if s.phase = cutting then
+    let y := s.slots c.devices
+    ({ (s.put s.key { x with mark := 0 }).put c.devices { y with mark := 0 } with phase := running, rest := never, due := never }, [],
+      [.finished (x.mark - 1) (some 0), .returned (x.mark - 1), .finished (y.mark - 1) (some 0), .returned (y.mark - 1)])
+  else quiet s
+
+/-- A register was read. Two are ever asked for: how far orders were carried out, and what runs. -/
+def heard (c : Config) (s : State) (register v : Nat) : Answer :=
+  if register = ordersDone then
+    if v = s.bell then forgot c s else quiet s
+  else if register = controlDone then
+    if s.phase = starting then if bits v 0 5 = c.queue then flushed c s clearing [] [] else quiet s
+    else if s.phase = enabling then
+      if bits v 0 5 = c.queue + 1 then ({ s with phase := running, rest := never, due := never }, [], []) else quiet s
+    else if s.phase = halting then
+      if bits v 0 5 = 0 then
+        ({ s with phase := filling, step := 0, rest := s.now, since := s.serial }, [], (tickets c s s.since).map .returned)
+      else quiet s
+    else quiet s
+  else quiet s
+
+/-! ## Time -/
+
+/-- What there is to do at this time. -/
+def passed (c : Config) (s : State) : Answer :=
+  if s.phase = running then quiet s
+  else if s.phase = filling then
+    if s.step < 2 ^ c.depth then ({ s with step := s.step + 1, rest := s.now, due := never }, [.store (c.entry s.step) zeros 0], [])
+    else if s.step = 2 ^ c.depth then ({ s with step := s.step + 1, rest := s.now, due := never }, [.store c.orders flush 0], [])
+    else begin_ c s
+  else if s.phase = drawing then
+    let x := s.slots s.key
+    if s.step < c.pieces then ({ s with step := s.step + 1, rest := s.now, due := never }, [c.piece s.key x s.step], [])
+    else flushed c s settling [.store (c.entry x.stream) (c.words s.key void) 0] []
+  else if s.phase = halting then ({ s with rest := later s.now 1000 }, [.read controlDone], [])
+  else if s.due ≤ s.now then fail c s
+  else ({ s with rest := later s.now 10 }, [.read (if s.phase = starting ∨ s.phase = enabling then controlDone else ordersDone)], [])
+
+/-- It is now this late. -/
+def tick (c : Config) (s : State) (now : Nat) : Answer := passed c { s with now := max now s.now }
+
+/-- One call. The driver never reads what it wrote to memory. -/
+def step (c : Config) (s : State) (i : Input Job) : Answer :=
+  match i with
+  | .submit q => submit c s q
+  | .register r v => heard c s r v
+  | .words _ _ _ => quiet s
+  | .time now => tick c s now
+
+/-- Whether the device with this stream has its memory. -/
+def opened (c : Config) (s : State) (stream : Nat) : Bool :=
+  let key := s.find stream c.devices c.devices
+  decide (s.phase ≠ halting ∧ key < c.devices ∧ (s.slots key).link = 2)
+
+/-- The driver. -/
+abbrev guard : Guard where
+  State := State
+  start := start
+  step := step
+  opened := opened
+  wake := wake
+
+end OdoDrive.Smmu

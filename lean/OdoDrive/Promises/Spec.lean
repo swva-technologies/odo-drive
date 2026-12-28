@@ -4,6 +4,7 @@ import OdoDrive.Hardware.Xhci.Spec
 import OdoDrive.Hardware.Gem.Spec
 import OdoDrive.Hardware.Nvme.Spec
 import OdoDrive.Hardware.Bridge.Spec
+import OdoDrive.Hardware.Smmu.Spec
 
 /-!
 # What odo-drive promises
@@ -1253,5 +1254,130 @@ structure Promise (plan : (above : Nat) → (rings data : Span) → Bool × List
       ¬ Reaches (after registers (plan above rings data).2) bus main
 
 end Bridge
+
+/-! ## 9. What the devices behind an SMMU reach
+
+An SMMU confines devices as a bridge does, but each device by itself, and on boards of many makers. Its driver is one of section 3, and
+the main theorem is about more here than elsewhere: what an SMMU may touch is its own tables, and all that the devices behind it reach.
+The tables lie in the memory for rings, which shares nothing with the memory for devices. So no device can change them.
+
+A request lends memory to a device. It is over when the device was cut off, and only then does the memory come back.
+-/
+
+namespace Smmu
+
+/-- What the driver has to know of an SMMU. -/
+structure Config where
+  /-- Its memory: that for the tables, and all of the memory that devices can be given. -/
+  memory : Memory
+  /-- What is known of the SMMU. -/
+  chip : Chip
+  /-- The table of streams is for those below `2 ^ depth`. All others are refused. -/
+  depth : Nat
+  /-- How many devices can have memory at a time. -/
+  devices : Nat
+  /-- Whether the SMMU reads its tables with the caches. -/
+  cached : Bool
+  /-- How long the SMMU may take for one thing. -/
+  limit : Nat
+
+/-- How many pages the first table of a device has. -/
+def Config.roots (c : Config) : Nat := 2 ^ (c.memory.addressBits - 39)
+
+/-- The configurations that the driver accepts. -/
+structure Config.Valid (c : Config) : Prop where
+  /-- The memory is as every device's has to be. -/
+  memory : c.memory.Valid
+  /-- Three levels of tables are enough, and the SMMU can use every address in the memory. -/
+  bits : c.memory.addressBits ≤ 43 ∧ c.memory.addressBits ≤ c.chip.reach
+  /-- How many bits its addresses have is one of the numbers that an entry can say. -/
+  reach : c.chip.reach ∈ [32, 36, 40, 42, 44, 48]
+  /-- The table of streams is whole pages. -/
+  depth : 6 ≤ c.depth ∧ c.depth ≤ 20
+  /-- There are places for some devices. -/
+  devices : 1 ≤ c.devices ∧ c.devices ≤ 16
+  /-- The tables fit: that of streams, for each device its first table and eight others, and a page for the orders. -/
+  room : 64 * 2 ^ c.depth + 4096 * ((c.roots + 8) * c.devices + 1) ≤ c.memory.grant.rings.length
+  /-- They begin at a multiple of their size. -/
+  aligned : c.memory.grant.rings.start % (64 * 2 ^ c.depth) = 0 ∧ (c.memory.grant.rings.start + 64 * 2 ^ c.depth) % (4096 * c.roots) = 0
+  /-- The memory for devices is one range. -/
+  buffers : ∃ data, c.memory.grant.buffers = [data]
+
+/-- What the SMMU has to say of itself. It has stage 2, tables for 64 bits and pages of 4 KiB, little-endian, and does not hold requests that
+fail. Its streams and its queue can be so large, and its tables have no fixed place. If its devices can ask for translations, the driver knows.
+**And it is shut:** it translates nothing and has no queue, it refuses every request meanwhile, and it sends no interrupts. -/
+def Config.Agrees (c : Config) (registers : Nat → Nat) : Prop :=
+  (bit (registers abilities) 0 ∧ bit (registers abilities) 3 ∧ bits (registers abilities) 21 2 ≠ 3 ∧ bits (registers abilities) 24 2 ≠ 2 ∧
+    (bit (registers abilities) 10 → c.chip.ats) ∧ (c.cached → bit (registers abilities) 4)) ∧
+  (c.depth ≤ bits (registers sizes) 0 6 ∧ 2 ≤ bits (registers sizes) 21 5 ∧ bits (registers sizes) 29 2 = 0) ∧
+  (bit (registers addresses) 4 ∧ c.chip.reach ≤ [32, 36, 40, 42, 44, 48].getD (bits (registers addresses) 0 3) 48) ∧
+  registers control = 0 ∧ registers controlDone = 0 ∧ bits (registers bypass) 20 12 = 1 ∧ registers interrupts = 0 ∧ registers interruptsDone = 0
+
+/-- The registers that `Config.Agrees` reads. -/
+def capabilities : List Nat := [abilities, sizes, addresses, control, controlDone, bypass, interrupts, interruptsDone]
+
+/-- What the caller can ask of an SMMU. -/
+inductive Job where
+  /-- Let the device with this stream reach these two ranges, until it is cut off. They are the rings and the buffers of its driver. -/
+  | lend (stream : Nat) (rings data : Span)
+  /-- Cut the device with this stream off. -/
+  | cut (stream : Nat)
+  deriving DecidableEq
+
+/-- The buffers of a job. -/
+def Job.buffers : Job → List Span
+  | .lend _ rings data => [rings, data]
+  | .cut _ => []
+
+/-- The driver of an SMMU. -/
+structure Guard where
+  /-- What it remembers. -/
+  State : Type
+  /-- How it starts. -/
+  start : Config → State
+  /-- One call. -/
+  step : Config → State → Input Job → State × List Action × List (News Job)
+  /-- Whether the device with this stream has its memory, so that it can be used. -/
+  opened : Config → State → (stream : Nat) → Bool
+  /-- When the caller has to call again, if no interrupt comes before. -/
+  wake : State → Nat
+
+/-- As one of the drivers of section 3. A device may keep its memory for as long as the caller likes. -/
+abbrev Guard.driver (guard : Guard) : Driver where
+  hardware c := hardware c.chip
+  Config := Config
+  Valid := Config.Valid
+  capabilities := capabilities
+  Agrees := Config.Agrees
+  memory := Config.memory
+  Request := Job
+  buffers := Job.buffers
+  limit c job := match job with
+    | .lend _ _ _ => none
+    | .cut _ => some c.limit
+  State := guard.State
+  start := guard.start
+  step := guard.step
+
+/-- What the driver of an SMMU promises beside `Driver.Promise`. -/
+structure Guard.Promise (guard : Guard) : Prop where
+  /-- **Each device reaches its own memory and nothing else.** Whatever a device does, an address that leads anywhere leads to itself, and that lies
+  in memory that was lent to this device and is not back yet. -/
+  own : ∀ (c : Config) (h : History guard.driver) stream from_ to, c.Valid → guard.driver.Happens c h →
+    Reaches c.chip h.trace stream from_ to →
+      to = from_ ∧ ∃ k rings data t n, h.Accepted k (.lend stream rings data) t n ∧ k ∉ h.returned ∧ (rings.Holds to ∨ data.Holds to)
+  /-- When the driver says that a device has its memory, the device reaches all of it. -/
+  whole : ∀ (c : Config) (h : History guard.driver) stream, c.Valid → guard.driver.Happens c h → guard.opened c h.state stream = true →
+    ∃ k rings data t n, h.Accepted k (.lend stream rings data) t n ∧ k ∉ h.returned ∧
+      ∀ a, rings.Holds a ∨ data.Holds a → Reaches c.chip h.trace stream a a
+  /-- Once a device was cut off, it reaches nothing. -/
+  cut_off : ∀ (c : Config) (h : History guard.driver) i stream k moved t n, c.Valid → guard.driver.Happens c h →
+    h.Accepted k (.cut stream) t n → .finished k (some moved) ∈ (guard.step c h.state i).2.2 →
+      ∀ from_ to, ¬ Reaches c.chip (h.next c i).trace stream from_ to
+  /-- While a device is to be cut off, the driver asks to be called no later than at the end of the limit. -/
+  wakes_in_time : ∀ (c : Config) (h : History guard.driver) k stream t n, c.Valid → guard.driver.Happens c h →
+    h.Accepted k (.cut stream) t n → k ∉ h.finished → guard.wake h.state ≤ n + c.limit
+
+end Smmu
 
 end OdoDrive
