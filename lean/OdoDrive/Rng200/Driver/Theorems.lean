@@ -377,7 +377,7 @@ theorem word_good {h : Plain.History source.driver} (g : Good h) {v : Nat} (a : 
       have l : (health h.trace).words.getLast? ≠ some v := by
         cases x : h.state.held with
         | none => rw [k.first x]; nofun
-        | some w => 
+        | some w =>
           rw [w1, show h.state.held.toList = [w] by rw [x]; rfl]
           intro y; simp at y; exact d (by rw [x, y])
       refine ⟨k.on, fun _ => hw, k.varied.more l, ⟨others ++ gone, ?_, ?_⟩, by rw [t7, t8, t9]; intro x; exact k1 (by rw [s8]; exact x), by rw [t7]; nofun⟩

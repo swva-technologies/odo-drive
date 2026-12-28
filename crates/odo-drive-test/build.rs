@@ -34,6 +34,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     make_vectors(&here, "NvmeVectors", "nvme.vectors")?;
     make_vectors(&here, "BridgeVectors", "bridge.vectors")?;
     make_vectors(&here, "SmmuVectors", "smmu.vectors")?;
+    make_vectors(&here, "Pl011Vectors", "pl011.vectors")?;
+    make_vectors(&here, "Rng200Vectors", "rng200.vectors")?;
     if std::env::var("CARGO_CFG_TARGET_OS")? == "none" {
         let script = if std::env::var_os("CARGO_FEATURE_BOARD").is_some() {
             "board.ld"

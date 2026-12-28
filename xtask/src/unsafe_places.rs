@@ -39,6 +39,11 @@ const ALLOWED: &[(&str, Option<usize>)] = &[
     // The faces of the cores for an SMMU.
     ("odo-drive-smmu: calls.rs", Some(1)),
     ("crates/odo-drive-smmu/src/cores.rs", Some(4)),
+    // The faces of the cores for a serial port, and that of the core for random numbers.
+    ("odo-drive-serial: calls.rs", Some(1)),
+    ("crates/odo-drive-serial/src/cores.rs", Some(2)),
+    ("odo-drive-random: calls.rs", Some(1)),
+    ("crates/odo-drive-random/src/cores.rs", Some(1)),
     // The test program, which is never part of a product.
     ("odo-drive-test: calls.rs", Some(1)),
     ("crates/odo-drive-test/src/lists.rs", Some(1)),
@@ -52,6 +57,8 @@ const ALLOWED: &[(&str, Option<usize>)] = &[
     ("crates/odo-drive-test/src/nvme_machine.rs", None),
     ("crates/odo-drive-test/src/pcie1.rs", None),
     ("crates/odo-drive-test/src/smmu_machine.rs", None),
+    ("crates/odo-drive-test/src/pl011_machine.rs", None),
+    ("crates/odo-drive-test/src/rng200_machine.rs", None),
     ("crates/odo-drive-test/src/nvme_measure.rs", Some(6)),
     ("crates/odo-drive-test/src/constant.rs", Some(6)),
     ("crates/odo-drive-test/src/bare_metal.rs", None),
@@ -64,7 +71,7 @@ const ALLOWED: &[(&str, Option<usize>)] = &[
 const BUILDS: [&str; 3] = [
     "--workspace --all-targets",
     "-p odo-drive-test --features usb --target aarch64-unknown-none-softfloat",
-    "-p odo-drive-core -p odo-drive-sd -p odo-drive-usb -p odo-drive-net -p odo-drive-nvme -p odo-drive-bridge -p odo-drive-smmu -p odo-drive-test --target aarch64-unknown-none-softfloat",
+    "-p odo-drive-core -p odo-drive-sd -p odo-drive-usb -p odo-drive-net -p odo-drive-nvme -p odo-drive-bridge -p odo-drive-smmu -p odo-drive-serial -p odo-drive-random -p odo-drive-test --target aarch64-unknown-none-softfloat",
 ];
 
 /// Runs the check on the tree at `root`.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Runs the drivers on emulated machines. That for SD cards runs on three, each with a card of its own. This takes the card
 //! out while it runs, and compares it with what had to come of it. `user.rs` does the same for USB, `network.rs` for
-//! Ethernet, and `disks.rs` for NVMe. It also makes what the tests on a real board need, and runs the one for the SD card on the emulated boards first.
+//! Ethernet, `disks.rs` for NVMe, and `ports.rs` for serial ports and random numbers. It also makes what the tests on a real board need, and runs the one for the SD card on the emulated boards first.
 //!
 //! One is the `xlnx-versal-virt` of QEMU. The others are a Raspberry Pi 5 and the slot of a Raspberry Pi 4, which only the
 //! QEMU of `swva-technologies/rpi5_machine` has. `cargo xtask emulator` builds that from one pinned commit. Only its card can
@@ -305,6 +305,7 @@ pub(crate) fn both(root: &Path) -> bool {
     let good = crate::usb_disks::all(&program, &work) && good;
     let good = crate::network::all(&program, &net, &work) && good;
     let good = crate::disks::all(&program, &nvme, &high, &work) && good;
+    let good = crate::ports::all(&program, &work) && good;
     let _ = fs::remove_dir_all(&work);
     good
 }

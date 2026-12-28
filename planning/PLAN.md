@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Plan
 
-The order of work for version 0.1.20 and after. Steps run in order, and each starts when the one before is
+The order of work for version 0.1.21 and after. Steps run in order, and each starts when the one before is
 merged. The numbers are the order.
 
 **Status: step 19 and its correction (decision D91) are merged, and step 20 is under review. The maintainer paused steps 12 to 16 on 28 December 2026: other kinds of

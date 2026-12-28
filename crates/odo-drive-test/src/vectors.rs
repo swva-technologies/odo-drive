@@ -69,6 +69,16 @@ impl Vectors {
         Self::new(include_str!(concat!(env!("OUT_DIR"), "/smmu.vectors")))
     }
 
+    /// The vectors of the driver of a serial port.
+    pub(crate) fn pl011() -> Self {
+        Self::new(include_str!(concat!(env!("OUT_DIR"), "/pl011.vectors")))
+    }
+
+    /// The vectors of the driver of a random number generator.
+    pub(crate) fn rng200() -> Self {
+        Self::new(include_str!(concat!(env!("OUT_DIR"), "/rng200.vectors")))
+    }
+
     fn new(text: &'static str) -> Self {
         Self {
             numbers: text.split_ascii_whitespace(),

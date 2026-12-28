@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: MIT
 import OdoDrive.Promises.Spec
+import OdoDrive.Pl011.Judge.Spec
 import OdoDrive.Usb.Disk.Spec
 
 /-!
@@ -670,5 +671,32 @@ example (v : Nat) : ¬ Smmu.Flushes (.read Smmu.ordersDone v) [.store 4096 [12] 
 /-- An SMMU that is off and lets every request pass is not taken. -/
 example (c : Smmu.Config) (registers : Nat → Nat) (h : registers Smmu.bypass = 0) : ¬ c.Agrees registers := fun a =>
   absurd a.2.2.2.2.2.1 (by rw [h]; decide)
+
+/-! ## What serial ports and the chip for random numbers say -/
+
+-- Every byte that is written takes a place, and only the port says that there is room again.
+#guard Pl011.space 32 [] = 0
+#guard Pl011.space 32 [.read Pl011.flags 0x90] = 32
+#guard Pl011.space 32 [.write Pl011.data 65, .write Pl011.data 65, .read Pl011.flags 0x90] = 30
+#guard Pl011.space 32 [.read Pl011.flags 0x10, .write Pl011.data 65, .read Pl011.flags 0x90] = 31
+-- That the queue is down to an eighth counts only if that is the level at which the port says so.
+#guard Pl011.space 32 [.read Pl011.happened 0x20, .write Pl011.levels 0x10] = 28
+#guard Pl011.space 32 [.read Pl011.happened 0x20, .write Pl011.levels 0x12] = 0
+#guard Pl011.space 32 [.write Pl011.shape 0x70, .read Pl011.flags 0x90] = 0
+-- A character as it was sent, one whose end was wrong, a break, and one after which others were lost.
+#guard [0x41, 0x141, 0x500, 0x841].map Pl011.heard =
+  [⟨0x41, .good, false⟩, ⟨0x41, .damaged, false⟩, ⟨0, .break_, false⟩, ⟨0x41, .good, true⟩]
+-- The four registers of a port by its revision, r1p5 and r1p4, and one of another maker.
+#guard (Pl011.identityOf 0x11 0x10 0x34 0, Pl011.depthOf 0x341011, Pl011.depthOf 0x241011) = (0x341011, 32, 16)
+#guard decide (Pl011.IsPl011 0x341011) && !decide (Pl011.IsPl011 0x180011) && !decide (Pl011.IsPl011 0xffffffff)
+-- The debug port of a Raspberry Pi 5 at 115200 bits a second divides its clock by exactly 5.
+#guard ((Pl011.judge ⟨9216000, 115200, some 0x341011⟩ fun _ => 5).toOption.map fun c => (c.depth, c.whole, c.fraction)) = some (32, 5, 0)
+
+-- Words count as tested only since the chip was last switched on, only once its source is past its begin, and never after it failed.
+#guard (Rng200.health [.read Rng200.data 7, .read Rng200.made 17, .write Rng200.control 1]).words = [7]
+#guard (Rng200.health [.read Rng200.data 7, .read Rng200.made 16, .write Rng200.control 1]).words = []
+#guard (Rng200.health [.read Rng200.data 7, .read Rng200.made 17]).words = []
+#guard (Rng200.health [.read Rng200.status 0x20, .read Rng200.data 7, .read Rng200.made 17, .write Rng200.control 1]).on = false
+#guard (Rng200.health [.write Rng200.control 1, .read Rng200.data 7, .read Rng200.made 17, .write Rng200.control 1]).words = []
 
 end OdoDriveAudit
