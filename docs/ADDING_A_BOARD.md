@@ -43,7 +43,8 @@ For the Ethernet driver it is a `Board` of `odo-drive-net`, which is data too:
 | `pins` | what goes into the register for the pins to the link chip |
 | `fixes` | up to 4 registers of the link chip: what is written first, which bits are then kept, and which are set |
 
-A device on PCI Express has to be confined by the board: with an SMMU, or with the windows of the bridge above it. `odo-drive-bridge` does that for the BCM2712. Another bridge with
+A device on PCI Express has to be confined by the board: with an SMMU, or with the windows of the bridge above it. `odo-drive-smmu` serves every SMMU of version 3 that has the second stage and pages of 4 KiB. It has no board part: the caller knows
+where its registers are and which stream a device has. `odo-drive-bridge` does the windows of the BCM2712. Another bridge with
 windows needs its own file in `Hardware/`, and a step of the plan.
 
 For the NVMe driver there is one number: the `reach` in its `Board`. It is 64 with `PLAIN`, and 48 with `NITRO`. All else that differs between
@@ -99,6 +100,14 @@ All run the same program, byte for byte, with the same driver in it: `cargo xtas
 | Lines of code for it | 0 | 0 |
 | Lines of proof for it | 0 | 0 |
 | In the test program | its address and its interrupt | the same, and 150 lines that turn on the connector |
+| Run | yes, emulated | yes, emulated |
+
+| SMMU | QEMU's `virt` | QEMU's `sbsa-ref` |
+|---|---|---|
+| Main memory | from 1 GiB on, addresses of 32 bits | from 1 TiB on, addresses of 41 bits |
+| Board part | none | none |
+| Lines of proof for it | 0 | 0 |
+| In the test program | its address, and the stream of the disk | the same |
 | Run | yes, emulated | yes, emulated |
 
 On a real Versal board, high speed may need delays that its platform controller sets. That was not looked at.

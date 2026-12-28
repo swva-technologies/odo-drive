@@ -2,7 +2,7 @@
 # odo-drive
 
 Proved device drivers for [Odo](https://github.com/swva-technologies/odo), a virtual machine monitor
-for the seLe4n microkernel. Version `0.1.17`, MIT license.
+for the seLe4n microkernel. Version `0.1.18`, MIT license.
 
 **Status: the drivers for SD cards, for USB hubs, keyboards and mice, for Ethernet and for NVMe disks are proved, and each runs on
 two emulated machines or more, one of them a Raspberry Pi 5. That for SD cards also runs on an emulated Raspberry Pi 4. None has run
@@ -15,9 +15,10 @@ on a real board.**
 | Ethernet | the Cadence GEM family | Raspberry Pi 5, the one in RP1 |
 | NVMe disks | those that follow the NVM Express standard over PCI Express | none: any PCI Express connector, such as the Raspberry Pi 5's |
 | Windows of a PCI Express bridge: a device behind it reaches its own memory and nothing else | the bridge of the BCM2712 | Raspberry Pi 5 |
+| SMMU: each device behind it reaches its own memory and nothing else | those that follow Arm's SMMU of version 3 | none: any board that has one. The Raspberry Pi 5 has none for its PCI Express |
 
 These devices read and write main memory by themselves, and some boards have nothing that confines them.
-An NVMe disk is its own controller, so for that a bridge has to confine it, too.
+An NVMe disk is its own controller, so for that a bridge or an SMMU has to confine it, too.
 So every driver owes one theorem: every address and length it gives its device lies inside the memory it
 was given for that device, whatever the device, the cable, the card or the network says.
 
@@ -34,6 +35,7 @@ was given for that device, whatever the device, the cable, the card or the netwo
 | [`lean/OdoDrive/Gem/`](lean/OdoDrive/Gem/), [`Ethernet/`](lean/OdoDrive/Ethernet/) | the same for Ethernet: the driver of the controller and its judge, and which frames count |
 | [`lean/OdoDrive/Nvme/`](lean/OdoDrive/Nvme/) | the same for NVMe: the driver of the controller and its judge |
 | [`lean/OdoDrive/Bridge/`](lean/OdoDrive/Bridge/) | which windows a bridge opens for one device |
+| [`lean/OdoDrive/Smmu/`](lean/OdoDrive/Smmu/) | an SMMU: its driver, its judge, and how one is shut that firmware left open |
 | [`lean/OdoDriveAudit/`](lean/OdoDriveAudit/) | the audits, the promises that are kept, and checks of the definitions |
 | [`crates/odo-drive-core/`](crates/odo-drive-core/) | registers, shared memory, barriers, and the loop that carries out a core's actions |
 | [`crates/odo-drive-sd/`](crates/odo-drive-sd/) | the SD card driver: its registers, its board parts, and the loop around its core |
@@ -41,6 +43,7 @@ was given for that device, whatever the device, the cable, the card or the netwo
 | [`crates/odo-drive-net/`](crates/odo-drive-net/) | the same for Ethernet |
 | [`crates/odo-drive-nvme/`](crates/odo-drive-nvme/) | the same for NVMe |
 | [`crates/odo-drive-bridge/`](crates/odo-drive-bridge/) | opens and shuts the windows of a bridge |
+| [`crates/odo-drive-smmu/`](crates/odo-drive-smmu/) | lends memory to the devices behind an SMMU, and cuts them off |
 | [`crates/odo-drive-test/`](crates/odo-drive-test/) | the test program, for the host, for QEMU and for a real board |
 | [`planning/PLAN.md`](planning/PLAN.md) | the order of work, and the machines for tests |
 | [`planning/RASPBERRY_PI.md`](planning/RASPBERRY_PI.md) | what each Raspberry Pi has, and the steps to serve all of them |

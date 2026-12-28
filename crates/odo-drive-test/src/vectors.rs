@@ -59,6 +59,11 @@ impl Vectors {
         Self::new(include_str!(concat!(env!("OUT_DIR"), "/bridge.vectors")))
     }
 
+    /// The vectors of the driver of an SMMU.
+    pub(crate) fn smmu() -> Self {
+        Self::new(include_str!(concat!(env!("OUT_DIR"), "/smmu.vectors")))
+    }
+
     fn new(text: &'static str) -> Self {
         Self {
             numbers: text.split_ascii_whitespace(),

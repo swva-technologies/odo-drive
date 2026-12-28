@@ -105,4 +105,28 @@ theorem bridge_windows : Bridge.Promise Bridge.plan := Bridge.plan_keeps
 /-- The code that says what to write for them. -/
 theorem bridge_planner : Core.Bridge.planner.Promise := Core.Bridge.planner_keeps
 
+/-- The driver of an SMMU, as every driver. -/
+theorem smmu_driver : Smmu.guard.driver.Promise := Smmu.driver_keeps
+
+/-- And its own promises: each device behind it reaches its own memory and nothing else. -/
+theorem smmu_guard : Smmu.guard.Promise := Smmu.guard_keeps
+
+/-- The judge of an SMMU, as a judge. -/
+theorem smmu_judge : Judge.Promise Smmu.Config.Valid Smmu.Config.memory Smmu.Config.Agrees Smmu.judge := Smmu.judge_keeps
+
+/-- The code of that judge. -/
+theorem smmu_judging : Core.Smmu.judger.Promise := Core.Smmu.judger_keeps
+
+/-- The code of the driver of an SMMU. -/
+theorem smmu_stepper : Core.Smmu.stepper.Promise := Core.Smmu.stepper_keeps
+
+/-- The code that says whether a device behind it has its memory. -/
+theorem smmu_viewer : Core.Smmu.viewer.Promise := Core.Smmu.viewer_keeps
+
+/-- How an SMMU is shut. -/
+theorem smmu_closing : Smmu.Closing.Promise Smmu.close := Smmu.close_keeps
+
+/-- The code that says it. -/
+theorem smmu_closer : Core.Smmu.Closing.closer.Promise := Core.Smmu.Closing.closer_keeps
+
 end OdoDriveAudit

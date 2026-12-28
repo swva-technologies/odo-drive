@@ -25,7 +25,7 @@ cargo xtask <command>
   test      the tests of the tools
   image     the test program on this machine and under QEMU, with its instruction counts
   machines  the drivers on emulated machines: an SD card, USB devices that a user types on, a network
-            and an NVMe disk
+            and an NVMe disk, also behind an SMMU
   board     make the programs and the card for the tests on a real board
   card      compare a card that was in that test, or a copy of it, with what has to be on it
   disk      the same for an NVMe disk
@@ -137,7 +137,7 @@ fn lint(root: &Path) -> bool {
     let everything = "--workspace --all-targets".to_owned();
     // The code that only the target has.
     let there = format!(
-        "-p odo-drive-core -p odo-drive-sd -p odo-drive-usb -p odo-drive-net -p odo-drive-nvme -p odo-drive-bridge -p odo-drive-test \
+        "-p odo-drive-core -p odo-drive-sd -p odo-drive-usb -p odo-drive-net -p odo-drive-nvme -p odo-drive-bridge -p odo-drive-smmu -p odo-drive-test \
                  --target {TARGET}"
     );
     let board = format!("-p odo-drive-test --features usb --target {TARGET}");

@@ -126,6 +126,8 @@ const ROOT_MODULE: &str = "lean/OdoDrive.lean";
 const USB_JUDGE: &str = "lean/OdoDrive/Xhci/Judge/Spec.lean";
 const NVME: &str = "lean/OdoDrive/Hardware/Nvme/Spec.lean";
 const NVME_JUDGE: &str = "lean/OdoDrive/Nvme/Judge/Spec.lean";
+const SMMU_DRIVER: &str = "crates/odo-drive-smmu/src/driver.rs";
+const SMMU: &str = "lean/OdoDrive/Smmu/Driver/Spec.lean";
 const GEM: &str = "lean/OdoDrive/Hardware/Gem/Spec.lean";
 
 const FAULTS: &[Fault] = &[
@@ -233,6 +235,38 @@ const FAULTS: &[Fault] = &[
         "def shut : List Action := (List.range (windows - 1)).map",
         Gate::Build,
         "Windows/Refinement.lean",
+    ),
+    replaced(
+        "an SMMU that lets no device say what it has translated",
+        "lean/OdoDrive/Hardware/Smmu/Spec.lean",
+        "∨ bit v 0 ∧ chip.ats ∧ ¬ bit v 4)",
+        "∨ bit v 0 ∧ chip.ats ∧ ¬ bit v 4 ∧ v = 1)",
+        Gate::Build,
+        "Examples.lean",
+    ),
+    replaced(
+        "an entry of an SMMU that is valid before the SMMU forgot what was there",
+        SMMU,
+        "(c.words s.key void)",
+        "(c.words s.key valid)",
+        Gate::Build,
+        "Smmu/Driver/Theorems",
+    ),
+    replaced(
+        "two devices whose addresses an SMMU keeps under one name",
+        SMMU,
+        "[first, 0, 0, 0, key + 1,",
+        "[first, 0, 0, 0, key / 2 + 1,",
+        Gate::Build,
+        "Smmu/Driver/Theorems",
+    ),
+    replaced(
+        "a judge that forgets whether an SMMU looks into the caches",
+        "lean/OdoDrive/Smmu/Judge/Spec.lean",
+        "  else if w.cached = true ∧ ¬ bit can 4 = true then .error .caches\n",
+        "",
+        Gate::Build,
+        "Smmu/Judge/Theorems.lean",
     ),
     replaced(
         "a register for an address that counts as known",
@@ -626,6 +660,46 @@ const FAULTS: &[Fault] = &[
         "over budget",
     ),
     replaced(
+        "an SMMU's core that differs from its specification",
+        SMMU,
+        "rest := later s.now 1000, due := never }, [.write control 0",
+        "rest := later s.now 1001, due := never }, [.write control 0",
+        Gate::Host,
+        "Refinement",
+    ),
+    replaced(
+        "an SMMU that counts as shut before it is",
+        "crates/odo-drive-smmu/src/closing.rs",
+        "Closing::Wait => return Ok(false)",
+        "Closing::Wait => return Ok(true)",
+        Gate::Host,
+        "it is not shut",
+    ),
+    replaced(
+        "an SMMU that was not asked whether it is off",
+        "crates/odo-drive-smmu/src/registers.rs",
+        "0x14, 0x20, 0x24, 0x44, 0x50, 0x54]",
+        "0x14, 0x20, 0x20, 0x44, 0x50, 0x54]",
+        Gate::Host,
+        "another verdict",
+    ),
+    replaced(
+        "an SMMU's request whose time runs before it is handed over",
+        SMMU_DRIVER,
+        "        if now > self.memory[word::NOW] {",
+        "        if now == 1 {",
+        Gate::Host,
+        "a good SMMU failed",
+    ),
+    replaced(
+        "the cores for an SMMU over their budget",
+        "crates/odo-drive-test/src/smmu_measure.rs",
+        "const BUDGET: u64 = 3;",
+        "const BUDGET: u64 = 1;",
+        Gate::Emulated,
+        "over budget",
+    ),
+    replaced(
         "a register of a network controller that is missing",
         "crates/odo-drive-net/src/registers.rs",
         "0x440..=0x458 | 0x480..=0x498 |",
@@ -710,10 +784,26 @@ const FAULTS: &[Fault] = &[
     replaced(
         "a disk that reaches more than its rings",
         NVME_MACHINE,
-        "let nothing = Buffer { length: 0, ..data };",
-        "let nothing = data;",
+        "                    length: 0,\n",
+        "",
         Gate::Machines,
-        "the disk wrote outside of its windows, after 1",
+        "the disk wrote to memory that is not its own",
+    ),
+    replaced(
+        "a disk that keeps its buffers behind an SMMU",
+        "crates/odo-drive-test/src/smmu_machine.rs",
+        "self.lend(0, rings, self.spare(0))?;",
+        "self.lend(0, rings, buffers)?;",
+        Gate::Machines,
+        "smmu-virt: the program failed",
+    ),
+    replaced(
+        "a register of an SMMU that is missing",
+        "crates/odo-drive-smmu/src/registers.rs",
+        "0x98 | 0x9c =>",
+        "0x98 =>",
+        Gate::Machines,
+        "smmu-sbsa: the program failed",
     ),
     replaced(
         "a program that expects more of the disk than was written",

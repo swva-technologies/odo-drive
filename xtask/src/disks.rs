@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: MIT
-//! Runs the NVMe driver on two emulated machines, each with a disk of its own, and compares the disk with what had to come of
+//! Runs the NVMe driver on two emulated machines, and behind the SMMU of two, each with a disk of its own, and compares the disk with what had to come of
 //! it.
 //!
 //! One is QEMU's `virt` with the disk on PCI. The other is the emulated Raspberry Pi 5 with the disk in its PCIe
 //! connector, where the program for a real board runs too, as it is. All are run by the QEMU that `cargo xtask emulator`
 //! builds: that of Ubuntu 24.04, 8.2.2, sometimes crashes when a disk is stopped at work. The disk is QEMU's model on all of them: once with blocks
 //! of 4096 bytes, and once with requests of up to 1 MiB.
+//!
+//! The SMMUs are those of `virt` and of `sbsa-ref`, whose main memory begins at 1 TiB, so the program for it is linked there. Both are QEMU's model of an
+//! SMMU of version 3, which can do both stages of translation or one of them. Here it is told to have the second.
 
 use std::fs;
 use std::path::Path;
@@ -27,8 +30,10 @@ const TOGETHER: (u64, u64) = (0x20_0000, 15);
 
 /// The run of the program for a real board.
 const BOARD: &str = "nvme-pi5-as-on-a-board";
+/// The machine whose main memory begins at 1 TiB.
+const HIGH: &str = "smmu-sbsa";
 /// The names of the machines for the program, what QEMU gets for them, and for the disk.
-const MACHINES: [(&str, &str, &str); 3] = [
+const MACHINES: [(&str, &str, &str); 5] = [
     (
         "nvme-virt",
         "-machine virt,highmem=off -cpu cortex-a76 -m 128M",
@@ -40,6 +45,16 @@ const MACHINES: [(&str, &str, &str); 3] = [
         "bus=pcie1.0,logical_block_size=4096,physical_block_size=4096",
     ),
     (BOARD, PI, "bus=pcie1.0"),
+    (
+        "smmu-virt",
+        "-machine virt,highmem=off,iommu=smmuv3 -global arm-smmuv3.stage=2 -cpu cortex-a76 -m 128M",
+        "addr=1,mdts=8",
+    ),
+    (
+        HIGH,
+        "-machine sbsa-ref -global arm-smmuv3.stage=2 -m 1G",
+        "addr=3,logical_block_size=4096,physical_block_size=4096",
+    ),
 ];
 
 /// A part of the disk after the program ran.
@@ -79,7 +94,7 @@ fn run(name: &str, machine: &str, disk: &str, program: &Path, work: &Path) -> Re
     command.arg(format!("nvme,drive=disk,serial=1,{disk}"));
     command.args(["-d", "guest_errors", "-D"]).arg(&log);
     let board = name == BOARD;
-    if board || machine != PI {
+    if board || machine.starts_with("-machine virt") {
         command.arg("-kernel").arg(program);
     } else {
         command.arg("-device");
@@ -96,11 +111,15 @@ fn run(name: &str, machine: &str, disk: &str, program: &Path, work: &Path) -> Re
         .map_or(Ok(()), Err)
 }
 
-/// Runs the program on all machines at once, and `kernel`, which is the one for a real board.
-pub(crate) fn all(program: &Path, kernel: &Path, work: &Path) -> bool {
+/// Runs the program on all machines at once. `kernel` is the one for a real board, and `high` the one for memory that begins at 1 TiB.
+pub(crate) fn all(program: &Path, kernel: &Path, high: &Path, work: &Path) -> bool {
     std::thread::scope(|scope| {
         let runs = MACHINES.map(|(name, machine, disk)| {
-            let program = if name == BOARD { kernel } else { program };
+            let program = match name {
+                BOARD => kernel,
+                HIGH => high,
+                _ => program,
+            };
             scope.spawn(move || {
                 let result = run(name, machine, disk, program, work);
                 match &result {
@@ -110,7 +129,7 @@ pub(crate) fn all(program: &Path, kernel: &Path, work: &Path) -> bool {
                 result.is_ok()
             })
         });
-        runs.map(|run| run.join().unwrap_or(false)) == [true; 3]
+        runs.map(|run| run.join().unwrap_or(false)) == [true; 5]
     })
 }
 

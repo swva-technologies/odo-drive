@@ -154,12 +154,16 @@ pub(crate) const WINDOW: usize = 0x1000_0000;
 /// On QEMU's `virt` the controller is a PCI device, the first behind the bridge. It gets a place for its
 /// registers, and may use memory.
 pub(crate) fn plug_in() {
-    /// The configuration of the devices, without high memory, and that of device 1.
-    const CONFIGURATION: usize = 0x3f00_0000 + (1 << 15);
-    for (offset, value) in [(0x10, WINDOW as u32), (0x14, 0), (0x04, 0x6)] {
+    // The configuration of the devices, without high memory, and that of device 1.
+    plug_in_at(0x3f00_0000 + (1 << 15), WINDOW as u32);
+}
+
+/// The same for a device whose configuration is there. Its registers go to `window`.
+pub(crate) fn plug_in_at(configuration: usize, window: u32) {
+    for (offset, value) in [(0x10, window), (0x14, 0), (0x04, 0x6)] {
         // SAFETY: this is the configuration space of that device, and nothing else uses it.
         unsafe {
-            address(CONFIGURATION + offset)
+            address(configuration + offset)
                 .cast::<u32>()
                 .write_volatile(value);
         }
