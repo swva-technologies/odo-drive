@@ -444,8 +444,9 @@ def step (m : M) : M :=
 /-- Whether the device with the stream in word 65 has its memory. Word 60 gets 1 or 0. -/
 @[export odo_drive_smmu_opened]
 def opened (m : M) : M :=
+  let stream := m.get 65 (by decide)
   if h : m.get 16 (by decide) ≤ 16 then
-    find (m.set 56 1 (by decide)) (m.get 65 (by decide)) (UInt64.le_iff_toNat_le.mp h) fun found m =>
+    find (m.set 56 1 (by decide)) stream (UInt64.le_iff_toNat_le.mp h) fun found m =>
       let yes := m.get 30 (by decide) ≠ 9 && (found < m.get 16 (by decide) && of m found 2 (by decide) = 2)
       m.set 60 (if yes then 1 else 0) (by decide)
   else m.set 60 0 (by decide)

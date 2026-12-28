@@ -1378,6 +1378,32 @@ structure Guard.Promise (guard : Guard) : Prop where
   wakes_in_time : ∀ (c : Config) (h : History guard.driver) k stream t n, c.Valid → guard.driver.Happens c h →
     h.Accepted k (.cut stream) t n → k ∉ h.finished → guard.wake h.state ≤ n + c.limit
 
+/-- What has to happen next before an SMMU is shut. -/
+inductive Closing where
+  /-- A value has to be written to a register. -/
+  | write (register value : Nat)
+  /-- The SMMU has not done yet what it was told. -/
+  | wait
+  /-- It is shut. -/
+  | done
+  deriving DecidableEq
+
+/-- The registers that say whether an SMMU is shut. -/
+def closing : List Nat := [bypass, control, controlDone, interrupts, interruptsDone]
+
+/-- What the function promises that shuts an SMMU which firmware may have left open. It is given what the registers of `closing` hold, says what to do, and is asked
+again. -/
+structure Closing.Promise (next : (Nat → Nat) → Closing) : Prop where
+  /-- It says that the SMMU is shut when `Config.Agrees` asks no more. -/
+  shut : ∀ registers, next registers = .done ↔ registers control = 0 ∧ registers controlDone = 0 ∧ bits (registers bypass) 20 12 = 1 ∧
+    registers interrupts = 0 ∧ registers interruptsDone = 0
+  /-- **No device gets free on the way:** the SMMU is told to stop only when it has taken in that it has to refuse every request then. -/
+  guarded : ∀ registers value, next registers = .write control value → value = 0 ∧ bits (registers bypass) 20 12 = 1
+  /-- Nothing else is written, and nothing that is there already. While a change to the register `bypass` has not taken effect, it is left alone. -/
+  only : ∀ registers register value, next registers = .write register value →
+    register = control ∧ registers control ≠ 0 ∨ register = interrupts ∧ value = 0 ∧ registers interrupts ≠ 0 ∨
+      register = bypass ∧ value = 2 ^ 31 + 2 ^ 20 ∧ ¬ bit (registers bypass) 31 ∧ bits (registers bypass) 20 12 ≠ 1
+
 end Smmu
 
 end OdoDrive
