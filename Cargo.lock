@@ -33,6 +33,7 @@ version = "0.1.15"
 dependencies = [
  "odo-drive-core",
  "odo-drive-net",
+ "odo-drive-nvme",
  "odo-drive-sd",
  "odo-drive-usb",
 ]
