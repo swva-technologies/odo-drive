@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: MIT
 import OdoDrive.Promises.Spec
+import OdoDrive.Usb.Disk.Spec
 
 /-!
 # Checks of the definitions that the promises use
@@ -47,6 +48,59 @@ def keyboard : List UInt8 :=
 #guard Usb.motion [0, 128, 0] = some (-128, 0)
 #guard Usb.motion [1, 0, 0] = none
 #guard Usb.motion [0, 1] = none
+
+/-- A command for a disk, as the standard for bulk-only transport lays it out: `USBC`, the number 7, the length, the direction, the first unit. -/
+def wrapped (length way : UInt8) (code : List UInt8) : List UInt8 :=
+  [0x55, 0x53, 0x42, 0x43, 7, 0, 0, 0, 0, length, 0, 0, way, 0, UInt8.ofNat code.length] ++ code ++ List.replicate (16 - code.length) 0
+
+-- Read one block from 0x01020304 on, write two, and read from beyond 2 TiB.
+#guard Storage.commandOf (wrapped 2 128 [0x28, 0, 1, 2, 3, 4, 0, 0, 1, 0]) = some ⟨7, 512, true, .read 0x01020304 1⟩
+#guard Storage.commandOf (wrapped 4 0 [0x2a, 0, 0, 0, 0, 9, 0, 0, 2, 0]) = some ⟨7, 1024, false, .write 9 2⟩
+#guard Storage.commandOf (wrapped 2 128 [0x88, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0]) = some ⟨7, 512, true, .read 4294967296 1⟩
+-- Erasing (FORMAT UNIT) is nothing that the driver may send, and neither is a write that asks for more than a write.
+#guard (Storage.commandOf (wrapped 0 0 [0x04, 0, 0, 0, 0, 0])).map (·.task) = some .other
+#guard (Storage.commandOf (wrapped 4 0 [0x2a, 8, 0, 0, 0, 9, 0, 0, 2, 0])).map (·.task) = some .other
+-- For another unit it is no command here, and neither with another signature.
+#guard Storage.commandOf ((wrapped 2 128 [0x28, 0, 0, 0, 0, 0, 0, 0, 1, 0]).set 13 1) = none
+#guard Storage.commandOf ((wrapped 2 128 [0x28, 0, 0, 0, 0, 0, 0, 0, 1, 0]).set 3 0x44) = none
+#guard Storage.replyOf [0x55, 0x53, 0x42, 0x53, 7, 0, 0, 0, 0, 2, 0, 0, 1] = some ⟨7, 512, 1⟩
+#guard Storage.replyOf [0x55, 0x53, 0x42, 0x43, 7, 0, 0, 0, 0, 0, 0, 0, 0] = none
+
+/-- What a disk of 2048 blocks answers to a transfer, if each command with this number fails. -/
+def answers (fails : Nat) (command : Option Storage.Command) (over : Nat) (t : Usb.Transfer) : Usb.Told :=
+  let sent := match command with
+    | none => []
+    | some c =>
+      if over = 1 ∧ c.length ≠ 0 then if c.task = Storage.Task.size then [0, 0, 7, 255, 0, 0, 2, 0] else []
+      else [0x55, 0x53, 0x42, 0x53, UInt8.ofNat c.tag, 0, 0, 0, 0, 0, 0, 0, if c.tag = fails then 1 else 0]
+  .ended t.out (some (UInt64.ofNat t.length)) fun i => sent.getD i 0
+
+/-- A life of the driver with such a disk: each transfer is answered at once, and the caller asks for one thing when the disk is ready. It is what the
+caller heard. -/
+def life (fails : Nat) (errand : Usb.Errand) : Nat → Usb.Disk.Words → Usb.Past → List Usb.Told → List Usb.Tiding
+  | 0, _, _, _ => []
+  | _, _, _, [] => []
+  | n + 1, s, p, told :: more =>
+    let (s, says) := Usb.Disk.store.step s told
+    -- Without this, each word would be worked out again whenever it is read.
+    let kept := (Array.range 80).map s
+    let s := fun j => kept.getD j 0
+    let p := (p.hear told).say told says
+    let next := match says.transfer with
+      | some t => [answers fails p.command p.over t]
+      | none => match says.tiding with
+        | some (.ready ..) => [.wants errand]
+        | some .taken => [.time 0]
+        | _ => if says.took ∨ p.command ≠ none ∨ more = [] ∧ p.good then [.time 0] else []
+    says.tiding.toList ++ life fails errand n s p (next ++ more)
+
+-- The promises are not empty: a disk that keeps the rules gets ready, and what the caller asks for is done.
+#guard life 0 (.read 2047 1) 40 (Usb.Disk.store.start 1000) {} [.plug 5 1] = [.ready 512 2048, .taken, .done]
+#guard life 0 (.write 0 128) 40 (Usb.Disk.store.start 1000) {} [.plug 5 1] = [.ready 512 2048, .taken, .done]
+#guard life 0 .flush 40 (Usb.Disk.store.start 1000) {} [.plug 5 1] = [.ready 512 2048, .taken, .done]
+-- One block too far is refused, and a command that the disk calls failed is never done.
+#guard life 0 (.read 2047 2) 40 (Usb.Disk.store.start 1000) {} [.plug 5 1] = [.ready 512 2048, .refused]
+#guard life 4 (.read 2047 1) 40 (Usb.Disk.store.start 1000) {} [.plug 5 1] = [.ready 512 2048, .taken, .failed]
 
 /-! ## Configurations that are accepted
 

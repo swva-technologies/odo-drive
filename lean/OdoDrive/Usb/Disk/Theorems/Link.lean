@@ -33,8 +33,10 @@ structure Working (limit : UInt64) (s : Words) (p : Past) : Prop where
   /-- How far it is. -/
   part : s 5 = 1 ∧ p.over = 0 ∨ s 5 = 2 ∧ s 10 ≠ 0 ∧ p.over = 1 ∨
     s 5 = 3 ∧ (s 10 = 0 ∧ p.over = 1 ∨ s 10 ≠ 0 ∧ p.over = 2 ∧ s 18 = packed p.bytes 0 ∧ s 19 = packed p.bytes 1)
+  /-- What is still to be handed over. -/
+  held : s 20 ≠ 0 → s 5 ≠ 1 ∧ s 65 = s 2 ∧ s 66 = (if Outward s then 1 else 2) ∧ s 69 = if s 5 = 2 then s 10 else 13
 
-/-- The words and what came to pass say the same. Only the words before 24 matter. -/
+/-- The words and what came to pass say the same. Only the words before 24 and those from 64 on matter. -/
 structure Link (limit : UInt64) (s : Words) (p : Past) : Prop where
   /-- The limit. -/
   bound : s 22 = limit
@@ -61,7 +63,7 @@ structure Link (limit : UInt64) (s : Words) (p : Past) : Prop where
   /-- When the caller can wait for something. -/
   job : s 15 ≠ 0 → s 14 ≠ 0 ∧ s 3 ≠ 0 ∧ s 3 ≠ 4 ∧ (s 3 = 1 → s 4 = 6 ∨ s 4 = 3 ∧ s 9 = 6) ∧ (s 15 = 1 ∨ s 15 = 2 ∨ s 15 = 3)
   /-- The commands. -/
-  command : s 3 = 1 → (s 4 = 0 ∨ s 4 = 1 ∨ s 4 = 2 ∨ s 4 = 3 ∨ s 4 = 4 ∨ s 4 = 5 ∨ s 4 = 6) ∧ (s 4 = 6 → s 15 ≠ 0) ∧ (s 4 = 0 → s 5 = 0)
+  command : s 3 = 1 → (s 4 = 0 ∨ s 4 = 1 ∨ s 4 = 2 ∨ s 4 = 3 ∨ s 4 = 4 ∨ s 4 = 5 ∨ s 4 = 6) ∧ (s 4 = 6 → s 15 ≠ 0) ∧ (s 4 = 0 → s 5 = 0) ∧ (s 4 = 3 → s 9 = 6 → s 15 ≠ 0)
   /-- Nothing is left of the last disk before there is a new one. -/
   empty : s 3 = 0 → s 5 = 0 ∧ s 15 = 0 ∧ s 14 = 0
   /-- With a disk that is left alone nothing happens. -/
@@ -72,12 +74,12 @@ structure Link (limit : UInt64) (s : Words) (p : Past) : Prop where
   work : s 3 = 1 → s 5 ≠ 0 → Working limit s p
 
 /-- The words that matter. -/
-def kept (s : Words) : Words := fun j => if j < 24 then s j else 0
+def kept (s : Words) : Words := fun j => if j < 24 ∨ 64 ≤ j then s j else 0
 
-theorem Working.keeps (h : Working limit s p) : Working limit (kept s) p := ⟨h.1, h.2, h.3, h.4, h.5, h.6⟩
-theorem Working.kept (h : Working limit (kept s) p) : Working limit s p := ⟨h.1, h.2, h.3, h.4, h.5, h.6⟩
+theorem Working.keeps (h : Working limit s p) : Working limit (kept s) p := ⟨h.1, h.2, h.3, h.4, h.5, h.6, h.7⟩
+theorem Working.kept (h : Working limit (kept s) p) : Working limit s p := ⟨h.1, h.2, h.3, h.4, h.5, h.6, h.7⟩
 
-theorem Link.same (h : Link limit s p) (e : ∀ j, j < 24 → t j = s j) : Link limit t p := by
+theorem Link.same (h : Link limit s p) (e : ∀ j, j < 24 ∨ 64 ≤ j → t j = s j) : Link limit t p := by
   have c : Link limit (kept s) p :=
     ⟨h.1, h.2, h.3, h.4, h.5, h.6, h.7, h.8, h.9, h.10, h.11, h.12, h.13, h.14, h.15, h.16, fun a b => (h.17 a b).keeps⟩
   have e : kept s = kept t := by
@@ -89,7 +91,7 @@ theorem Link.same (h : Link limit s p) (e : ∀ j, j < 24 → t j = s j) : Link 
 
 theorem Link.answered (h : Link limit s p) (a : Option Answered) : Link limit s { p with answered := a } :=
   ⟨h.1, h.2, h.3, h.4, h.5, h.6, h.7, h.8, h.9, h.10, h.11, h.12, h.13, h.14, h.15, h.16, fun a b =>
-    ⟨(h.17 a b).1, (h.17 a b).2, (h.17 a b).3, (h.17 a b).4, (h.17 a b).5, (h.17 a b).6⟩⟩
+    ⟨(h.17 a b).1, (h.17 a b).2, (h.17 a b).3, (h.17 a b).4, (h.17 a b).5, (h.17 a b).6, (h.17 a b).7⟩⟩
 
 /-! ## What is said in one call -/
 
@@ -127,7 +129,7 @@ structure Goes (limit : UInt64) (q : Past) (what : Told) (t : Words) : Prop wher
   /-- What the caller hears. -/
   tiding : ∀ x, (says t).tiding = some x → Right q what x
   /-- A disk is taken only by `plug`. -/
-  took : (says t).took = true → q.disk = none ∧ q.opened = none ∧ q.errand = none ∧ q.size = none
+  took : (says t).took = true → (∃ id slot, what = .plug id slot) ∧ q.disk = none ∧ q.opened = none ∧ q.errand = none ∧ q.size = none
 
 /-- Nothing was said yet. -/
 def Clear (s : Words) : Prop := s 24 = 0 ∧ s 27 = 0 ∧ s 28 = 0 ∧ s 30 = 0
