@@ -345,7 +345,7 @@ def lifeOfDisk (calls odd : Nat) : Dice (List (List Nat)) := do
       if ← rarely (3 * odd) then return [(40, ← below 6), (41, ← below 9), (42, ← below 9), (43, ← below 9)]
       else if n 3 = 0 then return [(40, 1), (41, number), (42, 1 + (← below 32))]
       else if ← rarely (if n 3 = 1 then 100 else 3) then return [(40, 2), (41, n 1)]
-      else if n 5 ≠ 0 then transferOfDisk all odd
+      else if n 5 ≠ 0 ∧ (n 20 = 0 ∨ (← rarely 20)) then transferOfDisk all odd
       else if n 14 = 1 ∧ n 4 = 0 ∧ n 3 = 1 then
         let job ← oneOf [1, 1, 2, 2, 3, 0]
         let count ← oneOf [1, 8, 16, 65536 / max 1 (n 12), 65536 / max 1 (n 12) + 1, 0]
@@ -366,7 +366,7 @@ def lifeOfDisk (calls odd : Nat) : Dice (List (List Nat)) := do
 def anyDisk : Dice (List Nat) := do
   let mut m : Sparse := [(0, 1000), (1, 7), (2, 1 + (← below 3)), (3, ← oneOf [0, 1, 1, 1, 1, 2, 3, 4]), (4, ← below 7), (5, ← below 4), (6, ← oneOf [900, 2000]),
     (7, ← oneOf [900, 2000]), (8, ← oneOf [5, 2 ^ 32 - 1]), (9, ← oneOf [2, 4, 5, 6]), (10, ← oneOf [0, 8, 512]), (11, ← oneOf [0, 8, 12, 512]), (12, ← oneOf [512, 4096]),
-    (13, ← oneOf [100, 2 ^ 40]), (14, ← below 2), (15, ← below 4), (16, ← oneOf [50, 2 ^ 32, 2 ^ 39]), (17, ← oneOf [1, 8]), (22, ← oneOf [100, 2 ^ 64 - 1]), (23, 0x8000000)]
+    (13, ← oneOf [100, 2 ^ 40]), (14, ← below 2), (15, ← below 4), (16, ← oneOf [50, 2 ^ 32, 2 ^ 39]), (17, ← oneOf [1, 8]), (20, ← oneOf [0, 0, 0, 1]), (22, ← oneOf [100, 2 ^ 64 - 1]), (23, 0x8000000)]
   for _ in List.range (← below 4) do
     m := m ++ [(← below 56, ← match ← below 3 with
       | 0 => full
@@ -388,7 +388,7 @@ def main (arguments : List String) : IO Unit := do
     let lives ← (List.range 60).mapM fun _ => life 250
     return lives.flatten ++ (← (List.range 3000).mapM fun _ => anything)
   let disk : Dice (List (List Nat)) := do
-    let lives ← (List.range 60).mapM fun i => lifeOfDisk 150 ([10, 40, 1000, 1000].getD (i % 4) 10)
+    let lives ← (List.range 80).mapM fun i => lifeOfDisk 180 ([10, 40, 1000, 1000].getD (i % 4) 10)
     return lives.flatten ++ (← (List.range 3000).mapM fun _ => anyDisk)
   for line in ((if arguments = ["disk"] then disk else devices).run 2028).1 do
     IO.println (" ".intercalate (line.map toString))

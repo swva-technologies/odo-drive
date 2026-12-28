@@ -68,6 +68,8 @@ abbrev job : UInt64 := 15
 abbrev first : UInt64 := 16
 /-- How many blocks. -/
 abbrev count : UInt64 := 17
+/-- Whether the open transfer is still to be handed over. -/
+abbrev held : UInt64 := 20
 /-- How long a command may take. -/
 abbrev limit : UInt64 := 22
 /-- Where the buffers begin. -/
@@ -144,11 +146,11 @@ def closing (s : Words) (c : UInt64) : UInt64 :=
   else 0
 
 /-- A transfer for the xHCI driver: which of the two endpoints (1 takes data, 2 sends it), and how much. A small one has its place among the
-small buffers of the slot, and a larger one has the large buffer, as in `OdoDrive.Xhci.Config.place`. -/
+small buffers of the slot, and a larger one has the large buffer, as in `OdoDrive.Xhci.Config.place`. It is handed over with the next time. -/
 def order (s : Words) (lane length : UInt64) : Words :=
   let slot := get s At.slot
   let place := if length ≤ 256 then get s At.data + 1024 * slot + 256 + 256 * lane else get s At.data + 65536 * slot
-  put (put (put (put (put (put s 64 7) 65 slot) 66 lane) 68 place) 69 length) At.some 1
+  put (put (put (put (put (put s 64 7) 65 slot) 66 lane) 68 place) 69 length) At.held 1
 
 /-- The command that comes next begins. -/
 def start (s : Words) : Words :=
@@ -163,7 +165,12 @@ def start (s : Words) : Words :=
   let s := put (put (put (put s At.tag tag) At.want want) At.moved 0) At.due due
   let s := put (put (put (put s 32 (0x43425355 + 4294967296 * tag))
     33 (want + way + 281474976710656 * (open_ / 256) + 72057594037927936 * (open_ % 256))) 34 middle) 35 closing
-  put (put (order s 1 31) At.wrapped 1) At.part 1
+  put (order s 1 31) At.part 1
+
+/-- The open transfer goes to the xHCI driver. -/
+def hand (s : Words) : Words :=
+  let wrapped := if get s At.part = 1 then 1 else 0
+  put (put (put s At.held 0) At.some 1) At.wrapped wrapped
 
 /-! ## Endings -/
 
@@ -261,12 +268,14 @@ def bury (s : Words) : Words :=
 def time (s : Words) (now : UInt64) : Words :=
   let now := if now < get s At.now then get s At.now else now
   let s := put s At.now now
-  if get s At.stage = 2 ∨ get s At.stage = 3 then bury s
+  if get s At.stage = 2 ∨ get s At.stage = 3 then
+    -- What was not handed over must not go to the next device in this slot.
+    bury (if get s At.held ≠ 0 then put (put s At.held 0) At.part 0 else s)
   else if get s At.stage ≠ 1 then s
-  else if get s At.part ≠ 0 then if get s At.due ≤ now then give s else s
+  else if get s At.part ≠ 0 then if get s At.due ≤ now then give s else if get s At.held ≠ 0 then hand s else s
   else if get s At.command = 0 then s
   else if get s At.command = 2 ∧ get s At.ready ≠ 0 then put (put (put s At.news 4) At.ready 0) At.again 1
-  else if get s At.rest ≤ now then start s
+  else if get s At.rest ≤ now then hand (start s)
   else s
 
 /-- There is a disk to be used. It is taken if there is none. -/
@@ -282,7 +291,7 @@ def gone (s : Words) (id : UInt64) : Words :=
 /-- The xHCI driver has news of a transfer, as in `OdoDrive.Usb.Devices.news`. While a buffer is not free, it is not over. -/
 def news (s : Words) (kind key moved : UInt64) : Words :=
   let lane := if get s At.part = 1 ∨ get s At.part = 2 ∧ Out s (get s At.command) then 1 else 2
-  if get s At.part = 0 ∨ key ≠ 4 * get s At.slot + lane ∨ ¬ (kind = 2 ∨ kind = 4 ∨ kind = 5 ∨ kind = 6) then s
+  if get s At.part = 0 ∨ get s At.held ≠ 0 ∨ key ≠ 4 * get s At.slot + lane ∨ ¬ (kind = 2 ∨ kind = 4 ∨ kind = 5 ∨ kind = 6) then s
   else ended s (kind = 6) moved
 
 /-- The caller wants something: 1 to read, 2 to write and 3 to flush. At most 64 KiB can move at once. -/
@@ -296,6 +305,7 @@ def submit (s : Words) (job first count : UInt64) : Words :=
 /-- When there is something to do again, if nothing is heard before. -/
 def waits (s : Words) : UInt64 :=
   if get s At.stage ≠ 1 then never
+  else if get s At.held ≠ 0 then get s At.now
   else if get s At.part ≠ 0 then get s At.due
   else if get s At.command ≠ 0 then get s At.rest
   else never

@@ -287,12 +287,12 @@ const WRITTEN: [(u64, u64); 5] = [
 const TOGETHER: (u64, u64) = (0x20_0000, 15);
 
 /// What the disk holds at the start: each word its own number.
-fn fresh(at: u64) -> impl Fn(usize) -> u64 {
+pub(crate) fn fresh(at: u64) -> impl Fn(usize) -> u64 {
     move |i| at / 8 + i as u64
 }
 
 /// What this program writes.
-fn written(at: u64) -> impl Fn(usize) -> u64 {
+pub(crate) fn written(at: u64) -> impl Fn(usize) -> u64 {
     move |i| !(at / 8 + i as u64)
 }
 
@@ -606,10 +606,10 @@ fn kept_out<M: Machine>(
 }
 
 /// Reaches the buffers while they are not lent.
-struct Lender {
-    start: NonNull<u8>,
+pub(crate) struct Lender {
+    pub(crate) start: NonNull<u8>,
     /// How far the device's addresses are above those here.
-    above: u64,
+    pub(crate) above: u64,
 }
 
 impl Lender {
@@ -630,14 +630,14 @@ impl Lender {
     }
 
     /// Fills it.
-    fn fill(&self, buffer: Buffer, word: impl Fn(usize) -> u64) {
+    pub(crate) fn fill(&self, buffer: Buffer, word: impl Fn(usize) -> u64) {
         // SAFETY: every buffer comes from `buffer` and lies in the memory that `on` made. The device does not have
         // it now, because each request before that had it was over.
         self.words(buffer, |i, at| unsafe { at.write_volatile(word(i)) });
     }
 
     /// Whether it holds this.
-    fn holds(&self, buffer: Buffer, word: impl Fn(usize) -> u64) -> bool {
+    pub(crate) fn holds(&self, buffer: Buffer, word: impl Fn(usize) -> u64) -> bool {
         let mut same = true;
         self.words(buffer, |i, at| {
             // SAFETY: as in `fill`.

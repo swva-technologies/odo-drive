@@ -7,6 +7,7 @@ mod faults;
 mod machines;
 mod network;
 mod unsafe_places;
+mod usb_disks;
 mod user;
 
 use std::path::{Path, PathBuf};

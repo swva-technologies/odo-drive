@@ -113,6 +113,13 @@ pub mod dwc3 {
             devices: 16,
         };
 
+        /// The same with the port for USB 3, which a caller needs who has a place for disks: a disk of USB 3 uses that port, and none for USB 2.
+        /// All ports are named, so it does not matter which of them that is.
+        pub const BOARD_WITH_DISKS: Board<'static> = Board {
+            ports: &[1, 2, 3],
+            devices: 10,
+        };
+
         /// The global registers.
         pub const BITS: &[Bits] = &[
             // Neither link sleeps while the controller is set up.

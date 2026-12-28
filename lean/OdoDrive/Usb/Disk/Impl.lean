@@ -67,7 +67,7 @@ small buffers of the slot, and a larger one has the large buffer, as in `OdoDriv
 def order (m : M) (lane length : UInt64) : M :=
   let slot := word m 2
   let place := if length ≤ 256 then word m 23 + 1024 * slot + 256 + 256 * lane else word m 23 + 65536 * slot
-  put (put (put (put (put (put m 64 7) 65 slot) 66 lane) 68 place) 69 length) 30 1
+  put (put (put (put (put (put m 64 7) 65 slot) 66 lane) 68 place) 69 length) 20 1
 
 /-- The command that comes next begins. -/
 def start (m : M) : M :=
@@ -82,7 +82,12 @@ def start (m : M) : M :=
   let m := put (put (put (put m 8 tag) 10 want) 11 0) 7 due
   let m := put (put (put (put m 32 (0x43425355 + 4294967296 * tag))
     33 (want + way + 281474976710656 * (open_ / 256) + 72057594037927936 * (open_ % 256))) 34 middle) 35 closing
-  put (put (order m 1 31) 31 1) 5 1
+  put (order m 1 31) 5 1
+
+/-- The open transfer goes to the xHCI driver. -/
+@[inline] def hand (m : M) : M :=
+  let wrapped := if word m 5 = 1 then 1 else 0
+  put (put (put m 20 0) 30 1) 31 wrapped
 
 /-! ## Endings -/
 
@@ -180,12 +185,14 @@ def bury (m : M) : M :=
 def time (m : M) (now : UInt64) : M :=
   let now := if now < word m 0 then word m 0 else now
   let m := put m 0 now
-  if word m 3 = 2 ∨ word m 3 = 3 then bury m
+  if word m 3 = 2 ∨ word m 3 = 3 then
+    -- What was not handed over must not go to the next device in this slot.
+    bury (if word m 20 ≠ 0 then put (put m 20 0) 5 0 else m)
   else if word m 3 ≠ 1 then m
-  else if word m 5 ≠ 0 then if word m 7 ≤ now then give m else m
+  else if word m 5 ≠ 0 then if word m 7 ≤ now then give m else if word m 20 ≠ 0 then hand m else m
   else if word m 4 = 0 then m
   else if word m 4 = 2 ∧ word m 14 ≠ 0 then put (put (put m 24 4) 14 0) 26 1
-  else if word m 6 ≤ now then start m
+  else if word m 6 ≤ now then hand (start m)
   else m
 
 /-- There is a disk to be used. It is taken if there is none. -/
@@ -201,7 +208,7 @@ def gone (m : M) (id : UInt64) : M :=
 /-- The xHCI driver has news of a transfer, as in `OdoDrive.Usb.Devices.news`. While a buffer is not free, it is not over. -/
 def news (m : M) (kind key moved : UInt64) : M :=
   let lane := if word m 5 = 1 ∨ word m 5 = 2 ∧ out m (word m 4) then 1 else 2
-  if word m 5 = 0 ∨ key ≠ 4 * word m 2 + lane ∨ ¬ (kind = 2 ∨ kind = 4 ∨ kind = 5 ∨ kind = 6) then m
+  if word m 5 = 0 ∨ word m 20 ≠ 0 ∨ key ≠ 4 * word m 2 + lane ∨ ¬ (kind = 2 ∨ kind = 4 ∨ kind = 5 ∨ kind = 6) then m
   else ended m (kind = 6) moved
 
 /-- The caller wants something: 1 to read, 2 to write and 3 to flush. At most 64 KiB can move at once. -/
@@ -215,6 +222,7 @@ def submit (m : M) (job first count : UInt64) : M :=
 /-- When there is something to do again, if nothing is heard before. -/
 @[inline] def waits (m : M) : UInt64 :=
   if word m 3 ≠ 1 then never
+  else if word m 20 ≠ 0 then word m 0
   else if word m 5 ≠ 0 then word m 7
   else if word m 4 ≠ 0 then word m 6
   else never

@@ -302,6 +302,7 @@ pub(crate) fn both(root: &Path) -> bool {
     });
     // After those, because here a user waits for answers.
     let good = crate::user::all(&program, &work) && good;
+    let good = crate::usb_disks::all(&program, &work) && good;
     let good = crate::network::all(&program, &net, &work) && good;
     let good = crate::disks::all(&program, &nvme, &high, &work) && good;
     let _ = fs::remove_dir_all(&work);

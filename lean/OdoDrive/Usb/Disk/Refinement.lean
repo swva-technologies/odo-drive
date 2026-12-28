@@ -60,8 +60,11 @@ theorem Same.start (h : Same m s n) : Same (start m) (OdoDrive.Usb.Disk.start s)
   unfold start OdoDrive.Usb.Disk.start
   dsimp only
   rw [e1, e2, e3, ite_iff (out_iff m _)]
-  refine Same.put (Same.put (Same.order ?_ ..) ..) ..
+  refine Same.put (Same.order ?_ ..) ..
   exact ⟨rfl, r⟩
+
+theorem Same.hand (h : Same m s n) : Same (hand m) (OdoDrive.Usb.Disk.hand s) n := by
+  obtain ⟨rfl, r⟩ := h; exact ⟨rfl, r⟩
 
 theorem Same.sized (h : Same m s n) (l z : UInt64) : Same (sized m l z) (OdoDrive.Usb.Disk.sized s l z) n := by
   unfold Disk.sized OdoDrive.Usb.Disk.sized
@@ -127,10 +130,10 @@ theorem Same.time (h : Same m s n) (t : UInt64) : Same (time m t) (OdoDrive.Usb.
   generalize OdoDrive.Usb.Disk.put s _ t = s1 at h ⊢
   obtain ⟨rfl, r⟩ := h
   have h : Same m1 m1.words n := ⟨rfl, r⟩
-  refine Same.ite Iff.rfl (fun _ => h.bury) fun _ => Same.ite Iff.rfl (fun _ => h) fun _ => ?_
-  refine Same.ite Iff.rfl (fun _ => Same.ite Iff.rfl (fun _ => h.give) fun _ => h) fun _ => ?_
+  refine Same.ite Iff.rfl (fun _ => (Same.ite Iff.rfl (fun _ => (h.put ..).put ..) fun _ => h).bury) fun _ => Same.ite Iff.rfl (fun _ => h) fun _ => ?_
+  refine Same.ite Iff.rfl (fun _ => Same.ite Iff.rfl (fun _ => h.give) fun _ => Same.ite Iff.rfl (fun _ => h.hand) fun _ => h) fun _ => ?_
   refine Same.ite Iff.rfl (fun _ => h) fun _ => Same.ite Iff.rfl (fun _ => ((h.put ..).put ..).put ..) fun _ => ?_
-  exact Same.ite Iff.rfl (fun _ => h.start) fun _ => h
+  exact Same.ite Iff.rfl (fun _ => h.start.hand) fun _ => h
 
 theorem Same.plug (h : Same m s n) (i l : UInt64) : Same (plug m i l) (OdoDrive.Usb.Disk.plug s i l) n := by
   obtain ⟨rfl, r⟩ := h

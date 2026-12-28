@@ -58,6 +58,8 @@ mod smmu_machine;
 mod smmu_measure;
 mod tree;
 mod usb;
+#[cfg(target_os = "none")]
+mod usb_disk_machine;
 mod usb_hostile;
 #[cfg(target_os = "none")]
 mod usb_machine;

@@ -6,7 +6,7 @@
 //! the controller raises its interrupt or when the time comes that the driver named.
 //!
 //! `cargo xtask machines` plays the user: it reads what this program asks for, presses keys, moves the mouse,
-//! and takes devices out and puts them back.
+//! and takes devices out and puts them back. Where the name asks for disks, `usb_disk_machine.rs` says what happens.
 
 #![allow(unsafe_code)]
 
@@ -16,11 +16,13 @@ use core::ptr::NonNull;
 
 use odo_drive_core::{BoardRegisters, Device, Machine, Region};
 use odo_drive_usb::{
-    data_length, dwc3, registers, rings_length, Act, Board, Button, Chip, Driver, Event, Limits,
-    Memory,
+    data_length, dwc3, registers, rings_length, Act, Board, Button, Chip, Disk, Driver, Event,
+    Limits, Memory,
 };
 
+use crate::nvme_machine::Lender;
 use crate::sd_machine::{address, now, pending, raised, Counting, Lent};
+use crate::usb_disk_machine::{self, Disks};
 use crate::vectors::{ensure, Failure};
 
 /// The most devices on any of these machines.
@@ -116,7 +118,33 @@ pub(crate) fn run(name: &str, out: &mut impl Write) -> Result<bool, Failure> {
     } else {
         return Ok(false);
     };
-    on(&place, &board, out)?;
+    if name.contains("disks") {
+        // Fewer devices, because each has a buffer of 64 KiB.
+        let board = if name.contains("versal") {
+            // Those for USB 3 come after four for USB 2, and there are only two slots.
+            Board {
+                ports: &[5, 6],
+                devices: 1,
+            }
+        } else if name.contains("rp1") {
+            Board {
+                devices: 5,
+                ..dwc3::rp1::BOARD_WITH_DISKS
+            }
+        } else {
+            Board {
+                devices: 2,
+                ..board
+            }
+        };
+        let mut disks = Disks::default();
+        on(&place, &board, &mut disks.places, &mut disks.data, out)?;
+    } else {
+        let mut data = Lent([0; data_length(DEVICES) + 1024]);
+        let gap = data.0.as_ptr().align_offset(1024);
+        let data = &mut data.0[gap..][..data_length(DEVICES)];
+        on(&place, &board, &mut [], data, out)?;
+    }
     Ok(true)
 }
 
@@ -170,14 +198,23 @@ pub(crate) fn plug_in_at(configuration: usize, window: u32) {
     }
 }
 
-/// Everything on one machine.
-fn on(place: &Place, board: &Board<'_>, out: &mut impl Write) -> Result<(), Failure> {
+/// What reaches the shared memory of these machines.
+pub(crate) type Bytes<'a> = &'a core::cell::Cell<[usize; 2]>;
+
+/// Everything on one machine, with disks if there is a place for one. `data` begins where the driver needs it.
+fn on(
+    place: &Place,
+    board: &Board<'_>,
+    disks: &mut [Disk],
+    data: &mut [u8],
+    out: &mut impl Write,
+) -> Result<(), Failure> {
     let mut rings = Rings([0; rings_length(DEVICES, 0, PAGE)]);
-    let mut data = Lent([0; data_length(DEVICES) + 1024]);
     let mut memory = Memory::EMPTY;
+    let with_disks = !disks.is_empty();
     let rings_at = NonNull::from(&mut rings.0).cast::<u8>();
-    let data_at = NonNull::from(&mut data.0).cast::<u8>();
-    let gap = data_at.addr().get().next_multiple_of(1024) - data_at.addr().get();
+    let room = data.len();
+    let data_at = NonNull::from(data).cast::<u8>();
     let bytes = core::cell::Cell::new([0; 2]);
     // SAFETY: the registers are those of a controller of the kind that `Xhci` describes, which is quiet after
     // the machine's start. Both parts of the memory live as long as the device, are used by nothing else, and
@@ -194,13 +231,13 @@ fn on(place: &Place, board: &Board<'_>, out: &mut impl Write) -> Result<(), Fail
             board: BoardRegisters::none(),
             descriptors: region(rings_at, rings.0.len())?,
             rings: Counting(&bytes),
-            buffers: &[region(data_at.add(gap), data_length(DEVICES))?],
+            buffers: &[region(data_at, room)?],
             data: Counting(&bytes),
         }
     };
     let driver = Driver::new(
         &mut memory,
-        &mut [],
+        disks,
         device,
         Chip::STANDARD,
         board,
@@ -220,7 +257,14 @@ fn on(place: &Place, board: &Board<'_>, out: &mut impl Write) -> Result<(), Fail
         count: 0,
         late: (0, 0),
     };
-    script(&mut caller, out)
+    if !with_disks {
+        return script(&mut caller, out);
+    }
+    let lender = Lender {
+        start: data_at,
+        above: place.above,
+    };
+    usb_disk_machine::script(&mut caller, (&lender, &bytes), board, out)
 }
 
 /// The keys that the user presses, by the HID Usage Tables: A, B, 5 and the left Shift.
@@ -311,7 +355,7 @@ fn script<M: Machine>(caller: &mut Caller<'_, M>, out: &mut impl Write) -> Resul
 }
 
 /// Tells the user something.
-fn say(out: &mut impl Write, what: &str) {
+pub(crate) fn say(out: &mut impl Write, what: &str) {
     let _ = writeln!(out, "{what}");
 }
 
@@ -352,11 +396,11 @@ fn moved<M: Machine>(caller: &mut Caller<'_, M>, out: &mut impl Write) -> Result
 }
 
 /// The caller's loop.
-struct Caller<'a, M> {
-    driver: Driver<'a, M>,
+pub(crate) struct Caller<'a, M> {
+    pub(crate) driver: Driver<'a, M>,
     pending: Option<(usize, u32)>,
     patience: u64,
-    calls: usize,
+    pub(crate) calls: usize,
     /// What was heard and not looked at yet.
     heard: [Option<Event>; 16],
     count: usize,
@@ -402,7 +446,7 @@ impl<M: Machine> Caller<'_, M> {
     }
 
     /// The next act, if there is one before so much time is over.
-    fn event(&mut self, patience: u64) -> Result<Option<Event>, Failure> {
+    pub(crate) fn event(&mut self, patience: u64) -> Result<Option<Event>, Failure> {
         let since = now();
         loop {
             while self.count == 0 && now() - since < patience {
