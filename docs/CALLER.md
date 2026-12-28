@@ -24,6 +24,7 @@ theorems hold only if the duties are kept.
 | C14 | Give the registers of an SD card's controller a way to pause: `Registers::with_pause`. It returns after at least as many microseconds as it is told, by a clock that runs whatever the device does. On Arm, put a `dsb` before looking at the clock |
 | C15 | For a controller on PCI, such as NVMe: bring up the bridge and the link, give the controller's registers an address, and let it reach the memory (bits 1 and 2 of the Command register of its PCI configuration). Send its interrupt to where the driver is called: the pin, or one message for all queues. If it is a message, its address is the caller's, and no theorem covers it |
 | C16 | If the bridge above such a controller has windows, as the Raspberry Pi 5's has, use them: `odo_drive_bridge::Windows::shut` before the link comes up, `open` for exactly the driver's memory before `Driver::new`, and `close` when the driver is done, when its controller did not stop (C9), and before the memory is used for anything else. Nobody else writes these registers. Without this a hostile device reaches all that the bridge lets through |
+| C17 | If there is an SMMU of version 3 above a device, use it. Nobody else has its registers or the memory for its tables. Nothing behind it is at work when `odo_drive_smmu::shut` is called. Name each device by the number that the SMMU sees: the board's tables say how a PCI device's number becomes a stream. Have the port above each device check that number, and send requests between devices upwards (Access Control Services of PCI Express). Start a device's driver only when `opened` says so, and stop it before the device is cut off. Give the memory to nobody else before `Returned` |
 
 ## The SD card driver
 
@@ -159,7 +160,26 @@ at the speed for which the clock is set.
 - **Use the pin for the interrupt.** A message needs one more window, to a register of the processor's, and this opens none.
 - **One device for each bridge.** Two behind one switch share its windows.
 - **Give a disk nothing else in those pages.** Whatever lies in a range that is opened, the disk can read and change at any time.
-- **On a board with an SMMU,** use that in place of the windows, or beside them. There is no driver for one here yet: see the [plan](../planning/PLAN.md).
+- **On a board with an SMMU,** use that in place of the windows, or beside them: see "An SMMU".
+
+## An SMMU
+
+`odo_drive_smmu::Driver` is the whole interface, for a program that does nothing else (decision D84, duty C17). All times are in microseconds, from a clock of the caller's.
+
+1. Make a `Device` of `odo-drive-core`: the first 4 KiB of the SMMU's registers with the layout `Smmu`, and memory for its tables of `rings_length` bytes, which begins at a multiple of `rings_alignment`.
+2. Call `shut` until it says `true`. Now no device behind the SMMU reaches anything. Give up after a second.
+3. `Driver::new` says whether the SMMU can be served, or why not. It takes the one range out of which devices are lent memory, how many bits an address has there, and the `Settings`. Its `Memory` of 264 words is the
+   caller's, and no device may reach it.
+4. Call `poll` at once, then whenever the time is over that `wake` names. There is no interrupt. With nothing to do, that time never comes.
+5. When it is `ready`, `submit` a `Job::Lend` with a device's stream, the memory for its driver's rings and that for its buffers. When `opened` says so, that driver can start.
+6. To take the memory back, stop the device's driver, then `submit` a `Job::Cut`. The memory is the caller's again at `Event::Returned`, for the ticket of the lending.
+
+- **Whole pages.** Both ranges begin at a multiple of 4 KiB and have whole pages. Memory at multiples of 2 MiB or 1 GiB makes the SMMU look up less, and changes nothing else.
+- **One thing at a time.** While memory is lent or taken back, a second request is refused. Ask `ready`.
+- **Lending takes some hundred short calls,** 577 with the shortest first table, because the tables are written in small pieces.
+- **If an SMMU does not answer in time,** all requests fail, also those that lent memory. Stop the drivers of all devices. The memory comes back when the SMMU is off, and the driver then starts it again.
+- **The depth.** The table takes 64 bytes for each stream, so 16 bits take 4 MiB. Streams beyond it are refused by the SMMU.
+- **Use a device's pin for its interrupt.** A message would need a register's address, which is not memory that can be lent.
 
 ## Caches
 
@@ -170,6 +190,7 @@ devices do not snoop the caches:
 |---|---|---|
 | Data buffers, all drivers | yes | yes, in whole cache lines |
 | Rings of SDHCI, xHCI and NVMe | yes | yes. The driver's words and the device's never share a line |
+| Tables of an SMMU | yes | yes. The SMMU writes nothing there. With `cached: true` it looks into the caches itself, and nothing has to be cleaned |
 | Rings of the GEM | yes | **no**, with lines of 64 bytes |
 
 The caller implements `Cache` of `odo-drive-core` for the kind of memory it gives: clean, and refresh, which

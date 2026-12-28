@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Plan
 
-The order of work for version 0.1.17 and after. Steps run in order, and each starts when the one before is
+The order of work for version 0.1.18 and after. Steps run in order, and each starts when the one before is
 merged. The numbers are the order.
 
-**Status: step 17 is merged, and step 18 is under review. The maintainer paused steps 12 to 16 on 28 December 2026: other kinds of
+**Status: step 18 is merged, and step 19 is under review. The maintainer paused steps 12 to 16 on 28 December 2026: other kinds of
 controllers come before more hardware of the Raspberry Pi. All four drivers are proved, and each runs on at least two emulated
 machines, one of them the emulated Raspberry Pi 5. That for SD cards also runs on an emulated Raspberry Pi 4. None has run on a real board.**
 
@@ -27,8 +27,8 @@ machines, one of them the emulated Raspberry Pi 5. That for SD cards also runs o
 | 15 | USB on a DWC2, for the Pi 3 and older | paused |
 | 16 | The wired network of the Pi 2 and Pi 3, which is a USB device | paused |
 | 17 | NVMe disks | merged |
-| 18 | A disk behind the Raspberry Pi 5's bridge reaches its own memory and nothing else | in review |
-| 19 | The same with an SMMU, on boards that have one | next |
+| 18 | A disk behind the Raspberry Pi 5's bridge reaches its own memory and nothing else | merged |
+| 19 | The same with an SMMU, on boards that have one | in review |
 | 20 | Disks and sticks on USB, whose controller is not the disk's own | after 19 |
 
 ## The three layers
@@ -429,9 +429,10 @@ An NVMe disk is its own controller, so no driver can stop a hostile one. The mai
 | 18.3 | Its core and proof | 18.2 |
 | 18.4 | `odo-drive-bridge` | 18.3 |
 | 18.5 | Tests: a stand-in for the bridge, the emulated Raspberry Pi 5 with a disk that is sent outside, planted faults | 18.4 |
-| 19.1 | Who has the SMMU: the kernel, or a driver with its registers. seLe4n has no support for one today. The maintainer decides | |
+| 19.1 | Who has the SMMU: the kernel, or a driver with its registers. The maintainer decided for a small program of its own for now (decision D84) | |
 | 19.2 | What an SMMUv3 follows, and the promise that a device reaches its own memory only: with the general theorem, the tables are memory of the driver's as well | 19.1 |
-| 19.3 | The tables, the core, the crate, and the tests on `virt` with `iommu=smmuv3` | 19.2 |
+| 19.3 | The tables, the core, the crate `odo-drive-smmu`, and the tests on `virt` and `sbsa-ref` with a disk behind their SMMUs, a hostile stand-in, planted faults | 19.2 |
+| 19.4 | Not built: a queue for events, so that a refused request is reported (decision D89), more than 16 devices or 43 bits, and a program for a real board. Only if Odo asks for it | |
 | 20.1 | Transfers in bulk in the xHCI driver, with buffers of the caller's | |
 | 20.2 | The protocol of USB disks (bulk only, with the commands of SCSI) as a core that reads hostile bytes: size, reads, writes, flushes | 20.1 |
 | 20.3 | The crate, and the tests with `usb-storage` on two machines | 20.2 |
@@ -446,6 +447,31 @@ An NVMe disk is its own controller, so no driver can stop a hostile one. The mai
 This happens when a disk is started or cut off. **A request costs nothing more,** because the bridge does the rest. The specification and the hardware have 153 lines of Lean,
 the core 109, and the proofs 856.
 
+**What step 19 measured.** Instructions under QEMU, `cargo xtask image`, on 28 December 2026. They are no times.
+
+| Work of the core, with places for 1 device, and for 16 of which 15 are taken | Compiled from Lean | Written in Rust |
+|---|---|---|
+| Take memory for a device | 195 and 1,095 | 179 and 993 |
+| Write its tables, in 577 calls | 226,151 | 228,891 |
+| Cut it off | 185 and 380 | 255 and 585 |
+
+This happens when a device gets its memory or loses it. A request of a disk costs the processor nothing more. The SMMU looks up addresses for each, and only a real board can say what time that takes. The test fails if the core
+takes more than half as many again as the Rust version.
+
+| Size | |
+|---|---|
+| Machine code of the cores | 6,937 bytes with their constants |
+| The cores in Lean | 570 lines |
+| What they have to do, in Lean: the specifications and the hardware | 931 lines |
+| Proofs: that the specifications keep the promises, and that the cores are the specifications | 3,115 and 1,920 lines |
+| The driver in Rust | 554 lines |
+
+**What this says.**
+
+- **The general theorem carried over.** An SMMU follows addresses like any controller, and what its devices reach is one more thing that it touches. So the tables and the devices are confined by the same statement as a disk.
+- **What an SMMU keeps is the hard part.** Most of the proof is about words that it may have read before and still use. This is why an entry becomes valid in two steps.
+- **The second machine found a fault again,** this time QEMU's (decision D88).
+
 ## Machines for the tests
 
 Each driver has at least two. All exist, so nothing has to be left out of the brief.
@@ -456,6 +482,7 @@ Each driver has at least two. All exist, so nothing has to be left out of the br
 | USB | `virt` with `qemu-xhci` on PCI | `xlnx-versal-virt`, an xHCI inside a DWC3 as in RP1 | both, with this driver. Also on `raspi5b`, with each of the two controllers in its chip RP1 |
 | Ethernet | `xlnx-versal-virt`, GEM with two queues and long addresses | `xlnx-zcu102`, another revision of it, on Cortex-A53 | both, with this driver. Also on `raspi5b`, in its chip RP1 |
 | NVMe | `virt` with `nvme` on PCI, blocks of 512 bytes and requests of up to 1 MiB | `raspi5b` with `nvme` in its PCI Express connector, blocks of 4,096 bytes and requests of up to 512 KiB | both, with this driver, by the QEMU of `rpi5_machine`. That of Ubuntu 24.04, 8.2.2, crashes at times when a disk is stopped at work |
+| SMMU | `virt` with `iommu=smmuv3` and `nvme` behind it, the main memory at 1 GiB | `sbsa-ref` with `nvme`, the main memory at 1 TiB, so the first table is four pages | both, with this driver and that of the disk, by the QEMU of `rpi5_machine` with one line corrected |
 
 Cards on `virt` with `sdhci-pci` add a controller that has short addresses only.
 
@@ -513,4 +540,5 @@ in Odo's pull request #43, at commit `4531bc9`. They were not yet on its `main`.
 | Whether a GEM can still write a frame after it says that receiving is off | `docs/BOARD_TEST.md`. RP1's data sheet does not say it |
 | How many queues RP1's GEM has, and how far it reads ahead | `docs/BOARD_TEST.md` |
 | Whether the real bridge of a Raspberry Pi 5 keeps a disk out of memory that no window leads to, and how it answers the disk | `docs/BOARD_TEST.md` |
+| Whether a real SMMU keeps a disk to its memory. No board with one is at hand | a board with an SMMU of version 3 |
 | Whether a real NVMe disk works, and whether it writes late after it says that it stands still | `docs/BOARD_TEST.md` |

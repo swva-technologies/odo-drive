@@ -2,16 +2,16 @@
 # For Odo
 
 What Odo needs to use these drivers. There are four: SD cards, USB keyboards and mice, Ethernet, and
-NVMe disks. A fifth crate keeps a disk to its own memory.
+NVMe disks. Two more crates keep a disk to its own memory: one on a Raspberry Pi 5, one on a board with an SMMU.
 
 ## What to pin
 
-The commit on `main` that merges version 0.1.17. Lean 4.37.1, Rust 1.94.1, no dependencies. It holds the drivers for SD
+The commit on `main` that merges version 0.1.18. Lean 4.37.1, Rust 1.94.1, no dependencies. It holds the drivers for SD
 cards, USB, Ethernet and NVMe.
 
 | | |
 |---|---|
-| Crates | `odo-drive-core`, `odo-drive-sd`, `odo-drive-usb`, `odo-drive-net`, `odo-drive-nvme`, `odo-drive-bridge` |
+| Crates | `odo-drive-core`, `odo-drive-sd`, `odo-drive-usb`, `odo-drive-net`, `odo-drive-nvme`, `odo-drive-bridge`, `odo-drive-smmu` |
 | Lean library | `OdoDrive`. It imports only Lean core and `Std` |
 
 ## Theorems to import: SD card
@@ -74,8 +74,33 @@ All in the module `OdoDrive.Sdhci.Driver.Theorems.Promises`, unless another is n
 | `OdoDrive.Bridge.plan_keeps` | `OdoDrive.Bridge.Windows.Theorems` | all of `Bridge.Promise`: **a device behind the bridge reaches the memory of its driver and nothing else,** at every moment after the first ten writes and whatever the registers held before. With no memory, or with a range that is refused, it reaches nothing |
 | `OdoDrive.Core.Bridge.planner_keeps` | `OdoDrive.Bridge.Windows.Refinement` | the linked code answers what the specification says, on any content of its memory, with bounded work |
 
+## Theorems to import: an SMMU
+
+| Theorem | In the module | Says |
+|---|---|---|
+| `OdoDrive.Smmu.guard_keeps` | `OdoDrive.Smmu.Driver.Theorems.Kept` | all of `Smmu.Guard.Promise`: **each device behind the SMMU reaches the memory that was lent to it and nothing else,** at every moment. When the driver says that a device has its memory, it reaches all of it. Once it was cut off, it reaches nothing |
+| `OdoDrive.Smmu.transferAddresses_in_driverRegion` | the same | every address that the SMMU follows, and every one that a device behind it reaches, lies in the memory that the driver was given |
+| `OdoDrive.Smmu.driver_keeps` | the same | all of `Driver.Promise`, as for the SD card. Lending has no limit, cutting off has |
+| `OdoDrive.Smmu.close_keeps` | `OdoDrive.Smmu.Closing.Theorems` | an SMMU that firmware used is shut without a moment in which its devices are free |
+| `OdoDrive.Smmu.judge_keeps` | `OdoDrive.Smmu.Judge.Theorems` | only an SMMU and memory that the driver can serve are accepted |
+| `OdoDrive.Core.Smmu.stepper_keeps`, `viewer_keeps`, `judger_keeps` and `Closing.closer_keeps` | `OdoDrive.Smmu.Driver.Refinement.Keeps`, `OdoDrive.Smmu.Judge.Refinement`, `OdoDrive.Smmu.Closing.Refinement` | the linked code answers what the specifications say, on any content of its memory, with bounded work |
+
 All of these use only `propext`, `Classical.choice` and `Quot.sound`. The list with their exact statements is
 `lean/OdoDriveAudit/Kept.lean`, and the words they use are defined in `lean/OdoDrive/Promises/Spec.lean`.
+
+## New in 0.1.18
+
+**A device behind an Arm SMMU of version 3 can be kept to its own memory** (decisions D84 to D90): the crate `odo-drive-smmu`, and section 9 of `Promises/Spec.lean` with
+`Hardware/Smmu/`. No earlier statement changed, nor did the linked code of the other drivers. The Raspberry Pi 5 has no such SMMU for its PCI Express: use the windows there.
+
+What Odo has to do for it:
+
+- **A small program of its own** that has the SMMU's registers, the memory for its tables, and nothing else but the way in which it is asked. It knows which device has which stream.
+- **The order,** duty C17 of [`CALLER.md`](CALLER.md): shut the SMMU, start its driver, lend, wait for `opened`, start the disk's driver. At the end the other way round.
+- **Check the port above the device.** A PCI device names itself. If the port does not check that name, a hostile disk can use the memory of another device.
+- **When seLe4n takes over the SMMU,** the same core and theorems serve there: they know nothing of who calls them.
+
+This rests on assumption A11 of the [threat model](THREAT_MODEL.md).
 
 ## New in 0.1.17
 
@@ -177,7 +202,7 @@ A proof that builds a `Hardware` or a `Driver.Promise` of its own has to fill th
 
 ## What Odo has to do
 
-[`CALLER.md`](CALLER.md), duties C1 to C16 and the section on each driver. In short: its own memory for the
+[`CALLER.md`](CALLER.md), duties C1 to C17 and the section on each driver. In short: its own memory for the
 device with true bus addresses, cache operations or uncached memory, interrupts, the time, a pause, and the switches of the SD card's slot.
 
 ## What works, and how it was tested
@@ -194,6 +219,7 @@ device with true bus addresses, cache operations or uncached memory, interrupts,
 | the same | Raspberry Pi 5, the one in RP1 | on the emulated board of `rpi5_machine`, also with the program for a real board. **Not on a real one** |
 | NVM Express over PCI Express | none | on QEMU's `virt`, by the QEMU of `rpi5_machine`, with blocks of 512 bytes |
 | the same | Raspberry Pi 5, in its connector | on the emulated board of `rpi5_machine`, with blocks of 4,096 and of 512 bytes, also with the program for a real board. **Not on a real one, and with no real disk** |
+| Arm SMMU of version 3 | none | on QEMU's `virt`, with the main memory at 1 GiB, and on `sbsa-ref`, with it at 1 TiB, by the QEMU of `rpi5_machine`. Both have QEMU's model of an SMMU. **On no real one** |
 
 **Do not use a version before 0.1.9 for USB with a DWC3,** which is what the Raspberry Pi 5 has. It told the controller the address
 of a table in an order that a DWC3 does not follow. So it heard nothing there, and the controller could reach for memory that it
@@ -246,19 +272,24 @@ another maker works.
 Beside that, 9,580 answers of the specification were compared with the linked code, and 200 controllers met the whole driver, a quarter of them good. The
 others lied, stalled, forgot, failed or answered in another order. Every command was followed as a controller does it, and compared with what was lent.
 
+**The SMMU.** On both machines the NVMe disk ran the whole test behind it, as above. The SMMU was at work with other tables before that, and was shut first. Then the disk was sent to a buffer that was not lent, to
+one that belonged to another device, and worked on with nothing at all: not a byte changed there, and it worked again after. Beside that, 10,380 answers of the specification were compared with the
+linked code, and 40 SMMUs met the whole driver, with devices behind them that tried addresses all the time. For each word of its tables such an SMMU used what was there, or anything that it had been since the last flush. It lied, stalled and was slow.
+QEMU's own SMMU had a fault with addresses from 512 GiB on, which was corrected for this test (decision D88).
+
 [`BOARD_TEST.md`](BOARD_TEST.md) holds the tests on a real board. [`ADDING_A_BOARD.md`](ADDING_A_BOARD.md) says how to
 serve another.
 
 ## Measurements
 
-In [the plan](../planning/PLAN.md), steps 3 to 7, 17 and 18. They are instruction counts and say nothing about time.
+In [the plan](../planning/PLAN.md), steps 3 to 7 and 17 to 19. They are instruction counts and say nothing about time.
 
 ## What is trusted or not proved
 
-- **Assumptions A1 to A10** of the [threat model](THREAT_MODEL.md). The one to know: when the controller says that it is
+- **Assumptions A1 to A11** of the [threat model](THREAT_MODEL.md). The one to know: when the controller says that it is
   done, it is (A3).
 - **That the files say what the standard means:** `lean/OdoDrive/Hardware/Sdhci/Spec.lean`, the same for
-  `Xhci`, `Gem`, `Nvme` and `Bridge`, and the specifications.
+  `Xhci`, `Gem`, `Nvme`, `Bridge` and `Smmu`, and the specifications.
 - **That a real board works.** The facts about the Raspberry Pi 5 come from reading Linux, and the emulated board was
   built from the same source.
 - **That a device is found.** The promises allow a driver that hears nothing. The tests show the rest.
@@ -272,4 +303,5 @@ In [the plan](../planning/PLAN.md), steps 3 to 7, 17 and 18. They are instructio
   The same files of `crates/odo-drive-net/src/` do for Ethernet what those for the SD card do, and none of them touches a
   device.
   The same files of `crates/odo-drive-nvme/src/` do for NVMe what those for the SD card do. None of them touches a device, and its `board.rs` names no
-  register. In `crates/odo-drive-bridge/src/`, `registers.rs` says where the registers of the windows are and `cores.rs` calls the core.
+  register. In `crates/odo-drive-bridge/src/`, `registers.rs` says where the registers of the windows are and `cores.rs` calls the core. In `crates/odo-drive-smmu/src/`, these two files do the same, `driver.rs` hands answers from one side to the other, and `closing.rs` writes the few registers that shut an SMMU, as
+  its core says.

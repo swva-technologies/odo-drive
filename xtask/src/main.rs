@@ -25,7 +25,7 @@ cargo xtask <command>
   test      the tests of the tools
   image     the test program on this machine and under QEMU, with its instruction counts
   machines  the drivers on emulated machines: an SD card, USB devices that a user types on, a network
-            and an NVMe disk
+            and an NVMe disk, also behind an SMMU
   board     make the programs and the card for the tests on a real board
   card      compare a card that was in that test, or a copy of it, with what has to be on it
   disk      the same for an NVMe disk

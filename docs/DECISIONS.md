@@ -89,6 +89,13 @@ technical choice made while planning; the maintainer can change any of them. Num
 | D81 | A range is cut into exact windows. None is ever wider than the memory, and a range that ten windows cannot have is refused | Default |
 | D82 | All ten windows are shut before one is opened, also those that nobody used | Default |
 | D83 | The windows are a crate of their own, which needs no driver, and which no driver needs | Default |
+| D84 | An SMMU belongs to a small program of its own for now, not to the kernel and not to the disk's driver. The library knows neither, so the kernel can take over the same core later | Maintainer |
+| D85 | The SMMU gives devices the second stage of translation only, and an address leads to itself or nowhere | Default |
+| D86 | An entry becomes valid in two steps with a flush between, a flush always forgets everything, and its orders are written once | Default |
+| D87 | The driver takes only an SMMU that is shut. A proved function shuts one that firmware left at work | Default |
+| D88 | The tests behind an SMMU run on `virt` and on `sbsa-ref`, by the QEMU that is built from source, in which one line is corrected. The program for `sbsa-ref` is linked at 1 TiB | Default |
+| D89 | The driver has no queue for events and no interrupt. It is called by the clock while it has work, and never otherwise | Default |
+| D90 | At most 16 devices have memory at a time, at addresses of up to 43 bits, and the table is for up to 2^20 streams. All other streams are refused | Default |
 
 ## D7: a core that lists actions
 
@@ -377,3 +384,47 @@ family come out of a reset with one of the ten open. In the first ten writes onl
 size last, when the addresses are there. So it is never open with half of an address.
 
 A plan that is refused shuts everything, too. A caller that overlooks the answer has a disk that does not work, and not one that reaches everything.
+
+## D84: who holds the SMMU
+
+Whoever holds the registers of an SMMU decides what every device behind it reaches. If the disk's driver had them, then a fault in that program would free all devices, and
+two drivers could not share one SMMU. The kernel would be the best place in the end, because it hands out memory. seLe4n has nothing for it today, only a plan.
+
+So it is a program that does nothing else. It never reads what a device wrote, it has two requests, and its tables lie in memory that no device is ever lent. That last
+part is proved: the memory for the tables and the memory for devices share nothing.
+
+## D85: one stage, and addresses that lead to themselves
+
+An SMMU can translate twice. The first stage is meant for a program that has addresses of its own, the second for whoever confines it. Only confining is needed here.
+
+An address that leads to itself lets the drivers stay as they are: what they hand to a device is a bus address before and after. It also makes the
+promise short, `to = from_`. The tables are then a function of two ranges. A range has two ends, and a smaller table is needed only where an end
+lies inside of a block. So four tables of 2 MiB blocks and four of pages are enough for any two ranges, and no memory has to be handed out for tables.
+
+## D86: how an entry changes
+
+An SMMU may read the words of an entry at different times, and keep any of them until it is told to forget. If the driver wrote all of them at once, the SMMU could join the first
+word of the new entry with a table from the old one. So all is written while the entry is not valid, the SMMU forgets, and then one word makes it valid. To cut a device off
+takes that one word and a flush. Linux goes the same way when more than one part changes.
+
+A flush for one device alone would cost the others less. It needs other orders each time, so the queue would be written while the SMMU may read it. Memory is lent
+when a driver starts and taken back when it ends, which is seldom. So every flush is the same four orders, and they are never written again.
+
+## D87: an SMMU that firmware used
+
+Firmware may leave an SMMU at work, or off in such a way that every request passes. The driver's theorem begins with one that is shut. `shut` leads there, and what it
+promises is `guarded`: the SMMU is told to stop only after it has taken in that it has to refuse every request then. So no device gets free on the way.
+
+## D88: a fault of the emulator
+
+The first table of a device can be up to 16 pages side by side. QEMU's SMMU finds the right one of them and then clears just those bits of its address again, so
+from 512 GiB on it looks in the first page. Its main branch did the same on 28 December 2026. The memory of `virt` begins at 1 GiB, so nothing
+shows there. That of `sbsa-ref` begins at 1 TiB, and there no address led anywhere.
+
+The driver follows Arm's layout, as Linux does. So the emulator is corrected, in one line and when it is built, and not the driver. The line is in
+`xtask/src/machines.rs`, and the build fails if QEMU's source is not as expected there.
+
+## D89: no events
+
+An SMMU can write a report of each refused request into a queue. That would be useful to find a fault, but it is one more range that the SMMU writes to, and a device that
+is refused all the time would fill it and keep the program busy. A refused device gets an error or silence, and its own driver notices.

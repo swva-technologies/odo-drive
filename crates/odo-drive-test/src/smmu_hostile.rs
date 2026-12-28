@@ -2,7 +2,7 @@
 //! Runs the whole driver of an SMMU with one that lies, is slow, stalls and keeps what it read for as long as it may, and with devices behind it that
 //! try every address.
 //!
-//! The stand-in finds its tables as Arm's standard says, by its own code: it knows the registers and the memory that they share, and nothing of
+//! The stand-in finds its tables as an SMMU does, by its own code: it knows the registers and the memory that they share, and nothing of
 //! the driver. For each word it may take what is there, what was there when it last forgot everything, or what the processor wrote and did not
 //! make visible yet. So whatever a real one could hold is tried in time. The caller here keeps its own account of what is lent to whom.
 
@@ -751,6 +751,10 @@ impl Caller<'_> {
             };
             (job, good)
         };
+        // Nobody calls a driver that has nothing to do, so its last call can be longer ago than the limit.
+        if ready && self.dice.rarely(4) {
+            self.now += 2 * self.guard.borrow().settings.limit;
+        }
         let submitted = self.driver.submit(self.now, job, |_| {});
         match submitted.map_err(|_| "a fault while submitting")? {
             Submitted::Accepted(ticket) => {

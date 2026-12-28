@@ -689,7 +689,7 @@ const FAULTS: &[Fault] = &[
         "        if now > self.memory[word::NOW] {",
         "        if now == 1 {",
         Gate::Host,
-        "it took too long to cut a device off",
+        "a good SMMU failed",
     ),
     replaced(
         "the cores for an SMMU over their budget",
