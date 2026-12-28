@@ -202,6 +202,10 @@ fn on<B: Layout>(
         NonNull::from(&mut table.0).cast::<u8>(),
         NonNull::from(&mut data.0).cast::<u8>(),
     );
+    // A slow computer can hide that nothing pauses for 10 microseconds, but not for a hundredth of a second.
+    let since = now();
+    pause(10_000);
+    ensure(now() - since >= 10_000, "a pause took no time", 0)?;
     // Whoever used the card before may have left its signals at 1.8 volts.
     for supply in [Supply::Off, Supply::High] {
         (place.slot)(supply)?;

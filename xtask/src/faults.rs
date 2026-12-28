@@ -571,6 +571,16 @@ const FAULTS: &[Fault] = &[
         "    while now() - since <= microseconds.into() {}",
         "    let _ = since + u64::from(microseconds);",
         Gate::Machines,
+        "raspi4b: a pause took no time",
+    ),
+    replaced(
+        "writes too soon after each other",
+        "crates/odo-drive-test/src/sd_machine.rs",
+        "    let since = now();\n    pause(10_000);",
+        // Often, because the emulator is slow the first few times.
+        "    for _ in 0..1000 {\n        unsafe { address(place.registers + 0x34).cast::<u32>().write_volatile(0) };\n    }\n    \
+         let since = now();\n    pause(10_000);",
+        Gate::Machines,
         "raspi4b: a write was lost",
     ),
     replaced(
