@@ -16,6 +16,7 @@ odo-drive-usb = { path = "../odo-drive-usb" }
 odo-drive-net = { path = "../odo-drive-net" }
 odo-drive-nvme = { path = "../odo-drive-nvme" }
 odo-drive-bridge = { path = "../odo-drive-bridge" }
+odo-drive-smmu = { path = "../odo-drive-smmu" }
 
 [features]
 # For a real Raspberry Pi 5 or 4: a plain image that talks through the serial port.

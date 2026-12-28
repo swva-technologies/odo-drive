@@ -35,6 +35,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "odo-drive-smmu"
+version = "0.1.17"
+dependencies = [
+ "odo-drive-core",
+]
+
+[[package]]
 name = "odo-drive-test"
 version = "0.1.17"
 dependencies = [
@@ -43,6 +50,7 @@ dependencies = [
  "odo-drive-net",
  "odo-drive-nvme",
  "odo-drive-sd",
+ "odo-drive-smmu",
  "odo-drive-usb",
 ]
 
