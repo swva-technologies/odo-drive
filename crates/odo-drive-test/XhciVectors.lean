@@ -130,7 +130,7 @@ def happens (c : Config) (s : State) : Dice (List Nat) := do
   else return event 0 0 34 0
 
 /-- An endpoint for a command. -/
-def endpoint (number : Nat) : Dice (List Nat) := do 
+def endpoint (number : Nat) : Dice (List Nat) := do
   return [number, 6, (← oneOf [8, 8, 4, 64, 2047]) + 65536 * (← oneOf [7, 7, 2, 6]) + 16777216 * (← oneOf [0, 0, 15, 16])]
 
 /-- Work that makes sense, mostly. -/

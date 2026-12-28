@@ -116,6 +116,7 @@ const CORE: &str = "lean/OdoDrive/Usb/Configuration/Impl.lean";
 const WRITER: &str = "lean/OdoDriveTest/Writer/Impl.lean";
 const DRIVER: &str = "crates/odo-drive-sd/src/driver.rs";
 const USB_DRIVER: &str = "crates/odo-drive-usb/src/driver.rs";
+const USB_HOSTILE: &str = "crates/odo-drive-test/src/usb_hostile.rs";
 const NET_DRIVER: &str = "crates/odo-drive-net/src/driver.rs";
 const NVME_DRIVER: &str = "crates/odo-drive-nvme/src/driver.rs";
 const NVME_MACHINE: &str = "crates/odo-drive-test/src/nvme_machine.rs";
@@ -559,8 +560,8 @@ const FAULTS: &[Fault] = &[
     replaced(
         "what a USB device sent read twice",
         USB_DRIVER,
-        "            let low = u64::from(self.machine.take(from)?);",
-        "            self.machine.take(from)?;\n            let low = u64::from(self.machine.take(from)?);",
+        "    let low = u64::from(machine.take(*from)?);",
+        "    machine.take(*from)?;\n    let low = u64::from(machine.take(*from)?);",
         Gate::Host,
         "a word was read twice",
     ),
@@ -595,6 +596,38 @@ const FAULTS: &[Fault] = &[
         "(false, true) => Act::KeyDown(low),\n        (true, true) => Act::KeyUp(low),",
         Gate::Host,
         "something went down twice, or up without being down",
+    ),
+    replaced(
+        "a slot given back while an endpoint of it is at work",
+        USB_HOSTILE,
+        "core::mem::replace(&mut lane.stopped, true)",
+        "core::mem::replace(&mut lane.stopped, false)",
+        Gate::Host,
+        "a slot was given back while an endpoint was at work",
+    ),
+    replaced(
+        "a USB disk that gets only half of each command",
+        USB_DRIVER,
+        "self.machine.fill(place + 8 * i + half, word)?;",
+        "self.machine.fill(place + 8 * i, half as u32 + word)?;",
+        Gate::Host,
+        "a good disk cannot be used",
+    ),
+    replaced(
+        "a USB disk that is told to write where it was to read",
+        "crates/odo-drive-usb/src/disk.rs",
+        "Self::Read { first, blocks } => [4, 1, first, blocks, 0],",
+        "Self::Read { first, blocks } => [4, 2, first, blocks, 0],",
+        Gate::Host,
+        "a disk was read wrong",
+    ),
+    replaced(
+        "a USB disk's core that differs from its specification",
+        "lean/OdoDrive/Usb/Disk/Spec.lean",
+        "≠ 0x53425355",
+        "≠ 0x53425356",
+        Gate::Host,
+        "Refinement",
     ),
     replaced(
         "a driver that does not say when it has to be called",
@@ -675,6 +708,14 @@ const FAULTS: &[Fault] = &[
         "        if now == 1 {",
         Gate::Host,
         "a wrong time to be called",
+    ),
+    replaced(
+        "the driver of a USB disk over its budget",
+        "crates/odo-drive-test/src/usb_measure.rs",
+        "const DISK_BUDGET: u64 = 30_000;",
+        "const DISK_BUDGET: u64 = 10_000;",
+        Gate::Emulated,
+        "over budget",
     ),
     replaced(
         "NVMe cores over their budget",
@@ -763,6 +804,14 @@ const FAULTS: &[Fault] = &[
         "3 => inside < 4",
         Gate::Machines,
         "usb-virt: ",
+    ),
+    replaced(
+        "a USB disk that is written in another place",
+        "crates/odo-drive-test/src/usb_disk_machine.rs",
+        "    ((1 << 41) + 0x3000, 0x2000),",
+        "    ((1 << 41) + 0x4000, 0x2000),",
+        Gate::Machines,
+        "its end is not what it has to be",
     ),
     replaced(
         "another value for the board",

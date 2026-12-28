@@ -64,6 +64,7 @@ mod usb_hostile;
 #[cfg(target_os = "none")]
 mod usb_machine;
 mod usb_measure;
+mod usb_stick;
 mod usb_world;
 mod vectors;
 mod written;

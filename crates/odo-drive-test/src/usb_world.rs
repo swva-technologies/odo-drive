@@ -3,6 +3,7 @@
 //! that are asked something and answer, or do not.
 
 use crate::dice::Dice;
+use crate::usb_stick::Stick;
 
 /// How many devices there can be at once.
 pub(crate) const DEVICES: usize = 12;
@@ -19,6 +20,9 @@ pub(crate) enum Kind {
     Mouse,
     /// A keyboard and a mouse in one.
     Both,
+    Disk,
+    /// A disk that breaks the rules of disks, and keeps those of devices.
+    WildDisk,
     /// Something that the driver has to leave alone.
     Other,
     /// It answers with nonsense. It can say that it is a hub, with ports that change all the time.
@@ -32,7 +36,10 @@ pub(crate) enum Kind {
 impl Kind {
     /// Whether it does what the standard says.
     pub(crate) fn good(self) -> bool {
-        !matches!(self, Self::Wild | Self::Silent | Self::Refuses)
+        !matches!(
+            self,
+            Self::Wild | Self::WildDisk | Self::Silent | Self::Refuses
+        )
     }
 
     fn typed(self) -> bool {
@@ -64,6 +71,8 @@ pub(crate) struct Node {
     said_buttons: u8,
     moved: bool,
     configured: bool,
+    /// What a disk is and does.
+    pub(crate) stick: Option<Stick>,
     /// For a hub, how its ports are, as it says it.
     ports: [u32; HUB_PORTS + 1],
 }
@@ -74,6 +83,8 @@ pub(crate) struct World {
     serial: u64,
     /// How many devices may hang from one port of the controller.
     each: usize,
+    /// How many disks there may be at once.
+    disks: usize,
 }
 
 /// A keyboard's or a mouse's part of a configuration.
@@ -118,11 +129,12 @@ fn put(into: &mut [u8], parts: &[&[u8]]) -> usize {
 
 impl World {
     /// It begins with a keyboard at the first port, which nobody takes out.
-    pub(crate) fn new(each: usize) -> Self {
+    pub(crate) fn new(each: usize, disks: usize) -> Self {
         let mut world = Self {
             nodes: [None; DEVICES],
             serial: 0,
             each,
+            disks,
         };
         world.add(0, Kind::Keyboard, 0, 0, None);
         world
@@ -149,8 +161,18 @@ impl World {
             said_buttons: 0,
             moved: false,
             configured: false,
+            stick: match kind {
+                Kind::Disk => Some(Stick::new(self.serial, false)),
+                Kind::WildDisk => Some(Stick::new(self.serial, true)),
+                _ => None,
+            },
             ports: [0; HUB_PORTS + 1],
         });
+    }
+
+    /// A disk that keeps the rules is plugged into this port of the controller.
+    pub(crate) fn add_disk(&mut self, root: usize) {
+        self.add(1, Kind::Disk, root, 0, None);
     }
 
     fn all(&self) -> impl Iterator<Item = &Node> {
@@ -216,7 +238,14 @@ impl World {
             Kind::Wild,
             Kind::Silent,
             Kind::Refuses,
-        ][dice.below(10) as usize];
+            Kind::Disk,
+            Kind::Disk,
+            Kind::WildDisk,
+        ][dice.below(13) as usize];
+        let disk = |kind| matches!(kind, Kind::Disk | Kind::WildDisk);
+        if disk(kind) && self.all().filter(|n| disk(n.kind)).count() >= self.disks {
+            return None;
+        }
         let root = dice.below(roots as u64) as usize;
         if !self.there(root) {
             self.add(place, kind, root, 0, None);
@@ -276,6 +305,9 @@ impl World {
                 *key = if dice.rarely(3) { first + i as u8 } else { 0 };
             }
         }
+        if let Some(stick) = node.stick.as_mut().filter(|_| dice.rarely(8)) {
+            stick.change();
+        }
         if node.kind.clicked() {
             node.buttons = dice.below(8) as u8;
             node.moved = dice.rarely(2);
@@ -286,6 +318,9 @@ impl World {
     pub(crate) fn reset(&mut self, place: usize) {
         if let Some(node) = &mut self.nodes[place] {
             node.configured = false;
+            if let Some(stick) = &mut node.stick {
+                stick.reset();
+            }
             // A hub finds what is plugged into it once more.
             node.ports = node.ports.map(|p| if p & 1 == 0 { 0 } else { 0x1_0001 });
         }
@@ -324,6 +359,10 @@ impl World {
                     Kind::Wild if node.serial.is_multiple_of(2) => put(into, &[&head(25, 1), &hub]),
                     Kind::Keyboard => put(into, &[&head(34, 1), &boot(0, 1, 8)]),
                     Kind::Mouse => put(into, &[&head(34, 1), &boot(0, 2, 4)]),
+                    Kind::Disk | Kind::WildDisk => {
+                        let ends = [7, 5, 129, 2, 0, 2, 0, 7, 5, 2, 2, 0, 2, 0];
+                        put(into, &[&head(32, 1), &[9, 4, 0, 0, 2, 8, 6, 80, 0], &ends])
+                    }
                     Kind::Other => put(into, &[&head(18, 1), &[9, 4, 0, 0, 0, 8, 6, 80, 0]]),
                     _ => put(into, &[&head(59, 2), &boot(0, 1, 8), &boot(1, 2, 8)]),
                 }
@@ -393,6 +432,12 @@ impl World {
             _ => return Err(()),
         }
         Ok(0)
+    }
+
+    /// A disk that takes data and sends it, if there is one.
+    pub(crate) fn stick(&mut self, place: usize) -> Option<&mut Stick> {
+        let node = self.nodes[place].as_mut().filter(|n| n.configured)?;
+        node.stick.as_mut()
     }
 
     /// What a device has to say by itself, at its first or second endpoint.

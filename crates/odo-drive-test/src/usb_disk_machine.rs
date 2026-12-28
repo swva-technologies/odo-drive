@@ -211,7 +211,7 @@ fn reads<M: Machine>(
     ensure(refreshed, "a buffer was not refreshed", at as usize)?;
     let part = disk.part(length);
     // Beyond the numbered part the disk was empty.
-    let numbered = at < 32 << 20 || USED - (512 << 10) <= at && at < USED;
+    let numbered = at < 32 << 20 || (USED - (512 << 10)..USED).contains(&at);
     let right = if changed {
         lender.holds(part, written(at))
     } else if numbered {

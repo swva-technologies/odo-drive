@@ -58,7 +58,11 @@ impl Stick {
     /// `serial` is the number of the device. One that keeps the rules has a size that tells it from all others.
     pub(crate) fn new(serial: u64, wild: bool) -> Self {
         let block = if serial.is_multiple_of(2) { 512 } else { 4096 };
-        let blocks = if serial.is_multiple_of(3) { 1 << 33 } else { 1000 } + serial;
+        let blocks = if serial.is_multiple_of(3) {
+            1 << 33
+        } else {
+            1000
+        } + serial;
         Self {
             wild,
             block,
@@ -91,10 +95,12 @@ impl Stick {
         self.news = Some(0x29);
     }
 
-    /// Its medium was changed.
+    /// Its medium was changed, unless a command is open.
     pub(crate) fn change(&mut self) {
-        self.news = Some(0x28);
-        self.kept = [0; PLACES];
+        if self.step == Step::Command {
+            self.news = Some(0x28);
+            self.kept = [0; PLACES];
+        }
     }
 
     /// The first block of a read or a write, and how many.

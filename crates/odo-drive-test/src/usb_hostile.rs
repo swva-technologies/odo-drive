@@ -13,12 +13,13 @@ use core::cell::RefCell;
 
 use odo_drive_core::{Buffer, Fault, Lines, Machine};
 use odo_drive_usb::{
-    data_length, rings_length, Act, Board, Button, Chip, Driver, Event, Limits, Memory, Refusal,
-    Refused,
+    data_length, data_length_with_disks, rings_length, Act, Board, Button, Chip, Disk, DiskNews,
+    Driver, Event, Failure as Why, Job, Limits, Memory, Refusal, Refused, Submitted,
 };
 
 use crate::dice::Dice;
-use crate::usb_world::{World, FIRST_KEYS};
+use crate::usb_stick::{word, Stick, LARGEST, PLACES};
+use crate::usb_world::{Kind, World, FIRST_KEYS};
 use crate::vectors::{ensure, Failure};
 
 /// The most devices that the driver may have here.
@@ -27,7 +28,13 @@ const MOST: usize = 12;
 const PADS: usize = 2;
 const PAGE: usize = 4096;
 const RINGS: usize = rings_length(MOST, PADS, PAGE);
-const DATA: usize = data_length(MOST);
+/// How long the memory for buffers is with disks. This program keeps only what can be used of it: the small buffers, and the first
+/// bytes of the large ones.
+const LONG: usize = data_length_with_disks(MOST);
+const LARGE: usize = LONG / (MOST + 1);
+const DATA: usize = data_length(MOST) + MOST * LARGEST;
+/// How many disks the driver can use at once, if any.
+const DISKS: usize = 2;
 /// Ports of the controller that are used.
 const PORTS: usize = 3;
 
@@ -116,6 +123,8 @@ pub(crate) struct Controller {
     pads: usize,
     rings: [u32; RINGS / 4],
     data: [u32; DATA / 4],
+    /// There are large buffers.
+    large: bool,
     running: bool,
     commands: [u32; 2],
     array: [u32; 2],
@@ -155,6 +164,7 @@ struct Counts {
     transfers: usize,
     lies: usize,
     aborted: usize,
+    bulk: usize,
 }
 
 const fn wide(words: [u32; 2]) -> u64 {
@@ -162,11 +172,11 @@ const fn wide(words: [u32; 2]) -> u64 {
 }
 
 impl Controller {
-    pub(crate) fn new(seed: u64, each: usize) -> Self {
+    pub(crate) fn new(seed: u64, each: usize, large: bool) -> Self {
         let mut dice = Dice(seed);
         let base = dice.one_of([0, 0x10_0000_0000]);
         Self {
-            world: World::new(each),
+            world: World::new(each, if seed % 2 == 1 { DISKS + 1 } else { DISKS }),
             lying: seed % 2 == 1,
             gone: 0,
             chip: match (seed / 6 % 3, base) {
@@ -184,6 +194,7 @@ impl Controller {
             pads: dice.below(PADS as u64 + 1) as usize,
             rings: [0xdead_beef; RINGS / 4],
             data: [0; DATA / 4],
+            large,
             running: false,
             commands: [0; 2],
             array: [0; 2],
@@ -226,7 +237,7 @@ impl Controller {
     fn buffer(&self) -> Buffer {
         Buffer {
             address: self.base + 0x8_0000,
-            length: DATA as u64,
+            length: if self.large { LONG } else { data_length(MOST) } as u64,
         }
     }
 
@@ -335,16 +346,16 @@ impl Controller {
     }
 
     /// A device appeared at a port, or went away.
-    fn plugged(&mut self, port: usize) {
+    pub(crate) fn plugged(&mut self, port: usize) {
         let there = u32::from(self.world.there(port));
         self.ports[port] = self.ports[port] & 0xfe_0200 | 0x2_00a0 | there;
         self.news |= 1 << port;
     }
 
-    /// Writes an event, if there is room.
-    fn tell(&mut self, words: [u32; 3]) -> bool {
+    /// The place of the next event and of the one after it, if there is room.
+    fn room(&mut self) -> Option<(u64, u64)> {
         if self.wrong.is_some() {
-            return false;
+            return None;
         }
         let start = wide(self.dequeue) & !0x1ff;
         let start = if self.running {
@@ -354,9 +365,15 @@ impl Controller {
         };
         let turn = (self.event.0 - start) / 16;
         let next = start + 16 * ((turn + 1) % EVENTS);
-        if !self.running || next == wide(self.dequeue) & !0xf {
+        let room = self.running && next != wide(self.dequeue) & !0xf;
+        room.then_some((turn, next))
+    }
+
+    /// Writes an event, if there is room.
+    fn tell(&mut self, words: [u32; 3]) -> bool {
+        let Some((turn, next)) = self.room() else {
             return false;
-        }
+        };
         let place = ((self.event.0 - self.memory().address) / 4) as usize;
         let last = words[2] | self.event.1;
         self.rings[place..place + 4].copy_from_slice(&[words[0], words[1], 0, last]);
@@ -417,6 +434,10 @@ impl Controller {
     /// Which endpoint's part of the buffers an address is in: four times the slot, plus its place there.
     fn key(&self, address: u64) -> Option<usize> {
         let place = address.checked_sub(self.buffer().address)?;
+        if place >= LARGE as u64 {
+            let slot = usize::try_from(place / LARGE as u64).ok()?;
+            return (slot <= MOST).then_some(4 * slot + 3);
+        }
         let part = match place % 1024 {
             0..512 => 0,
             512..768 => 1,
@@ -603,7 +624,7 @@ impl Controller {
             return Some(4);
         };
         let node = self.world.nodes[place]?;
-        if node.kind == crate::usb_world::Kind::Silent {
+        if node.kind == Kind::Silent {
             return None;
         }
         self.slots[slot].node = Some((place, node.serial));
@@ -740,6 +761,10 @@ impl Controller {
                 .world
                 .control(place, transfer.setup, &mut bytes, &mut self.dice)
                 .map(|a| a.map_err(|()| 6)),
+            Some((place, _)) if self.world.stick(place).is_some() => {
+                self.bulk(place, slot, lane);
+                return;
+            }
             Some((place, _)) => self
                 .world
                 .news(place, lane, &mut bytes, &mut self.dice)
@@ -771,15 +796,47 @@ impl Controller {
         }
     }
 
+    /// Data move to a disk, or from it.
+    fn bulk(&mut self, place: usize, slot: usize, lane: usize) {
+        let Lane {
+            number, transfer, ..
+        } = self.slots[slot].lanes[lane];
+        let Some((address, length, entry)) = transfer.and_then(|t| t.data) else {
+            self.blame(false, "a transfer in bulk without data");
+            return;
+        };
+        let from = self.reached(address).wrapping_sub(self.buffer().address);
+        if self.room().is_none() {
+            return;
+        }
+        let Some(stick) = self.world.stick(place) else {
+            return;
+        };
+        let (from, count, data) = (from as usize, length as usize, &mut self.data);
+        // An odd number is an endpoint that sends.
+        let answer = if number % 2 == 1 {
+            let put = |at, byte| store(data, from + at, byte);
+            stick.sends(count, put, &mut self.dice)
+        } else {
+            stick.takes(count, |at| load(data, from + at), &mut self.dice)
+        };
+        let Some(answer) = answer else { return };
+        let (code, left) = match answer {
+            Err(()) => (6, length),
+            Ok(moved) if moved < count => (13, length - moved as u32),
+            Ok(_) => (1, 0),
+        };
+        let last = 32 << 10 | (slot as u32) << 24 | number << 16;
+        self.seen.bulk += 1;
+        self.say(entry, code, left, last);
+        self.slots[slot].lanes[lane].transfer = None;
+    }
+
     /// The controller writes to a buffer.
     fn fill(&mut self, address: u64, bytes: &[u8]) {
         let from = (address - self.buffer().address) as usize;
         for (i, &byte) in bytes.iter().enumerate() {
-            let place = from + i;
-            let shift = 8 * (place % 4);
-            if let Some(word) = self.data.get_mut(place / 4) {
-                *word = *word & !(0xff << shift) | u32::from(byte) << shift;
-            }
+            store(&mut self.data, from + i, byte);
         }
     }
 
@@ -803,6 +860,32 @@ impl Controller {
             }
         }
     }
+}
+
+/// Where a byte of the memory for buffers is in this program's copy, if it is there.
+const fn kept(place: usize) -> usize {
+    let (slot, at) = (place / LARGE, place % LARGE);
+    if slot == 0 {
+        place
+    } else if at < LARGEST {
+        data_length(MOST) + (slot - 1) * LARGEST + at
+    } else {
+        usize::MAX
+    }
+}
+
+fn store(data: &mut [u32], place: usize, byte: u8) {
+    let place = kept(place);
+    let shift = 8 * (place % 4);
+    if let Some(word) = data.get_mut(place / 4) {
+        *word = *word & !(0xff << shift) | u32::from(byte) << shift;
+    }
+}
+
+fn load(data: &[u32], place: usize) -> u8 {
+    let place = kept(place);
+    let word = data.get(place / 4).copied().unwrap_or(0);
+    word.to_le_bytes()[place % 4]
 }
 
 impl Machine for Controller {
@@ -1022,6 +1105,10 @@ impl Machine for Controller {
     fn take(&mut self, address: u64) -> Result<u32, Fault> {
         self.steps += 1;
         let place = address.wrapping_sub(self.buffer().address) / 4;
+        self.blame(
+            place < LARGE as u64 / 4,
+            "the driver read a caller's buffer",
+        );
         let (Some(key), Some(&word)) = (self.key(address), self.data.get(place as usize)) else {
             self.blame(false, "a word outside of the buffers");
             return Ok(0);
@@ -1037,6 +1124,24 @@ impl Machine for Controller {
         );
         self.blame(!twice, "a word was read twice");
         Ok(word)
+    }
+
+    fn fill(&mut self, address: u64, word: u32) -> Result<(), Fault> {
+        self.steps += 1;
+        let place = address.wrapping_sub(self.buffer().address) as usize;
+        let key = self.key(address).filter(|_| place < LARGE);
+        let Some(key) = key else {
+            self.blame(false, "a word written outside of the small buffers");
+            return Ok(());
+        };
+        let share = &mut self.shares[key];
+        share.cleaned = false;
+        let lent = share.lent;
+        self.blame(!lent, "a buffer was written while the device may use it");
+        if let Some(into) = self.data.get_mut(place / 4) {
+            *into = word;
+        }
+        Ok(())
     }
 }
 
@@ -1085,6 +1190,9 @@ impl Machine for Watched<'_> {
     fn take(&mut self, address: u64) -> Result<u32, Fault> {
         self.0.borrow_mut().take(address)
     }
+    fn fill(&mut self, address: u64, word: u32) -> Result<(), Fault> {
+        Machine::fill(&mut *self.0.borrow_mut(), address, word)
+    }
 }
 
 /// What the caller heard of one device.
@@ -1096,8 +1204,28 @@ struct Heard {
     buttons: u8,
 }
 
+/// A disk that the caller can use.
+#[derive(Clone, Copy)]
+struct Known {
+    device: u64,
+    block: u64,
+    blocks: u64,
+    buffer: Buffer,
+    /// What it was asked to do, and the number that its first block gets.
+    open: Option<(Job, u32)>,
+    /// How that ended.
+    ended: Option<(Job, u32, Result<(), Why>)>,
+    /// It was given up, and is still to be heard as not ready.
+    lost: bool,
+    /// The numbers of the blocks, as far as they are known.
+    kept: [Option<u32>; PLACES],
+}
+
 /// What the caller heard.
 struct Caller {
+    disks: [Option<Known>; DISKS],
+    /// Those that cannot be used any more since the last look at them.
+    past: [Option<Known>; DISKS],
     devices: [Heard; 2 * MOST],
     acts: usize,
     /// The device that is the first keyboard, which never goes away.
@@ -1109,6 +1237,12 @@ struct Caller {
 impl Caller {
     /// The place for a device: its own, or one of a device that holds nothing.
     fn hear(&mut self, event: Event) {
+        if let Act::Disk(news) = event.act {
+            if !self.disk(event.device, news) {
+                self.wrong = Some("a disk said what it must not say now");
+            }
+            return;
+        }
         self.acts += 1;
         let same = self.devices.iter().position(|d| d.device == event.device);
         let empty = |d: &Heard| d.keys == [0; 14] && d.buttons == 0;
@@ -1156,11 +1290,59 @@ impl Caller {
                 down
             }
             Act::Moved(x, y) => (x, y) != (0, 0),
-            // No driver here has a place for one.
-            Act::Disk(_) => false,
+            Act::Disk(_) => true,
         };
         if !right {
             self.wrong = Some("something went down twice, or up without being down");
+        }
+    }
+
+    /// A disk has something to say. The answer is whether it may say that now.
+    fn disk(&mut self, device: u64, news: DiskNews) -> bool {
+        let same = |d: &Option<Known>| d.is_some_and(|d| d.device == device);
+        let mine = self.disks.iter_mut().find(|d| same(d));
+        match (news, mine) {
+            (
+                DiskNews::Ready {
+                    block,
+                    blocks,
+                    buffer,
+                },
+                None,
+            ) => {
+                let known = Known {
+                    device,
+                    block,
+                    blocks,
+                    buffer,
+                    open: None,
+                    ended: None,
+                    lost: false,
+                    kept: [None; PLACES],
+                };
+                let free = self.disks.iter_mut().find(|d| d.is_none());
+                free.map(|free| *free = Some(known)).is_some()
+                    && matches!(block, 512 | 1024 | 2048 | 4096)
+                    && buffer.length == LARGE as u64
+            }
+            (DiskNews::Done | DiskNews::Failed(_), Some(Some(known))) => {
+                let how = match news {
+                    DiskNews::Failed(why) => Err(why),
+                    _ => Ok(()),
+                };
+                let open = known.open.take();
+                known.lost = how == Err(Why::Lost);
+                known.ended = open.map(|(job, number)| (job, number, how));
+                open.is_some()
+            }
+            (DiskNews::NotReady, Some(known)) => {
+                let gone = known.take();
+                if let Some(free) = self.past.iter_mut().find(|d| d.is_none()) {
+                    *free = gone;
+                }
+                gone.is_some_and(|known| known.open.is_none())
+            }
+            _ => false,
         }
     }
 
@@ -1188,6 +1370,10 @@ struct Seen {
     acts: usize,
     /// Good devices that were compared at the end.
     good: usize,
+    /// Requests of good disks that were done, those that failed, and good disks that could be used at the end.
+    done: usize,
+    failed: usize,
+    disks: usize,
     most_steps: usize,
 }
 
@@ -1213,7 +1399,10 @@ fn life(
     let at = seed as usize;
     let mut dice = Dice(!seed);
     let each = dice.one_of([1, 2, 4, 4]) as usize;
-    let controller = RefCell::new(Controller::new(seed, each));
+    let large = dice.rarely(2);
+    let controller = RefCell::new(Controller::new(seed, each, large));
+    let mut places = [[0; 80]; DISKS];
+    let places: &mut [Disk] = if large { &mut places } else { &mut [] };
     let bits = if controller.borrow().base == 0 {
         32
     } else {
@@ -1228,7 +1417,7 @@ fn life(
     };
     let driver = Driver::new(
         memory,
-        &mut [],
+        places,
         Watched(&controller),
         chip,
         &Board {
@@ -1241,6 +1430,8 @@ fn life(
     let mut driver = driver.map_err(|_| Failure("a controller was refused", at))?;
     let lying = controller.borrow().lying;
     let mut caller = Caller {
+        disks: [None; DISKS],
+        past: [None; DISKS],
         devices: [Heard::default(); 2 * MOST],
         acts: 0,
         first: None,
@@ -1264,6 +1455,10 @@ fn life(
                     controller.plugged(port);
                 }
             }
+            if dice.rarely(10) {
+                asks(&mut driver, &controller, &mut caller, &mut dice)
+                    .map_err(|what| Failure(what, at))?;
+            }
             let mut machine = controller.borrow_mut();
             let busy = machine.interrupt;
             machine.go_on();
@@ -1278,6 +1473,10 @@ fn life(
                 if let Some(what) = machine.wrong.or(caller.wrong) {
                     return Err(Failure(what, at));
                 }
+                for disk in caller.disks.iter_mut().chain(&mut caller.past).flatten() {
+                    ended(&machine, disk, seen).map_err(|what| Failure(what, at))?;
+                }
+                caller.past = [None; DISKS];
             } else if turn % 8 == 7 {
                 // Nothing has happened for a while, so the time comes that the driver named.
                 now = wake.unwrap_or(now + 1000).min(now + 200_000);
@@ -1286,8 +1485,8 @@ fn life(
             }
         }
         if end != 0 && !lying {
-            compare(&controller.borrow().world, &caller, end == 2, seen)
-                .map_err(|what| Failure(what, at))?;
+            let world = &controller.borrow().world;
+            compare(world, &caller, (end == 2, large), seen).map_err(|what| Failure(what, at))?;
         }
     }
     let counts = controller.borrow().seen;
@@ -1295,8 +1494,149 @@ fn life(
     seen.counts.transfers += counts.transfers;
     seen.counts.lies += counts.lies;
     seen.counts.aborted += counts.aborted;
+    seen.counts.bulk += counts.bulk;
     seen.acts += caller.acts;
     Ok(())
+}
+
+/// The good disk that says that it has so many blocks.
+fn stick(world: &World, disk: &Known) -> Option<(usize, Stick)> {
+    let mut sticks = world.nodes.iter().enumerate().filter_map(|(at, node)| {
+        let node = node.filter(|n| n.kind == Kind::Disk)?;
+        Some((at, node.stick?))
+    });
+    sticks.find(|(_, s)| s.blocks == disk.blocks)
+}
+
+/// The caller asks one of its disks for something.
+fn asks(
+    driver: &mut Driver<'_, Watched<'_>>,
+    controller: &RefCell<Controller>,
+    caller: &mut Caller,
+    dice: &mut Dice,
+) -> Result<(), &'static str> {
+    // It is not done with what it has to say.
+    if driver.wake() == Some(0) {
+        return Ok(());
+    }
+    let place = dice.below(DISKS as u64) as usize;
+    let Some(disk) = &mut caller.disks[place] else {
+        return Ok(());
+    };
+    let most = LARGEST as u64 / disk.block;
+    let half = PLACES as u64 / 2;
+    let blocks = 1 + dice.below(most.min(half));
+    let first = dice.below(half - blocks + 1);
+    let first = if dice.rarely(2) && disk.blocks >= half {
+        disk.blocks - half + first
+    } else {
+        first
+    };
+    let job = match dice.below(5) {
+        0 | 1 => Job::Read { first, blocks },
+        2 | 3 => Job::Write { first, blocks },
+        _ => Job::Flush,
+    };
+    let outside = first
+        .checked_add(blocks)
+        .is_none_or(|end| end > disk.blocks);
+    // Requests that must be refused: beyond the end, of no blocks, of too many, and a second one.
+    let (job, wrong) = match dice.below(20) {
+        0 => {
+            let first = disk.blocks - blocks.min(disk.blocks) + 1;
+            (Job::Write { first, blocks }, true)
+        }
+        1 => (Job::Read { first, blocks: 0 }, true),
+        2 => {
+            let blocks = LARGE as u64 / disk.block + 1;
+            (Job::Read { first: 0, blocks }, true)
+        }
+        _ => (job, job != Job::Flush && outside),
+    };
+    let number = dice.next() as u32;
+    let refused = disk.open.is_some() || disk.lost || wrong;
+    if let (Job::Write { blocks, .. }, false) = (job, refused) {
+        let mut controller = controller.borrow_mut();
+        let from = (disk.buffer.address - controller.buffer().address) as usize;
+        for at in 0..(blocks * disk.block) as usize {
+            let number = number.wrapping_add((at / disk.block as usize) as u32);
+            let word = word(number, at % disk.block as usize / 4);
+            store(&mut controller.data, from + at, word.to_le_bytes()[at % 4]);
+        }
+        let share = controller.key(disk.buffer.address).map(|key| {
+            let share = &mut controller.shares[key];
+            share.cleaned = false;
+            share.lent
+        });
+        controller.blame(
+            share == Some(false),
+            "a caller got a buffer back that was lent",
+        );
+    }
+    let answer = driver.submit(disk.device, job).map_err(|_| "a fault")?;
+    if (answer == Submitted::Refused) != refused {
+        return Err("a request was not judged right");
+    }
+    if !refused {
+        disk.open = Some((job, number));
+    }
+    Ok(())
+}
+
+/// If a request has ended, its buffer is the caller's again. A good disk has done what it says.
+fn ended(controller: &Controller, disk: &mut Known, seen: &mut Seen) -> Result<(), &'static str> {
+    let Some((job, number, how)) = disk.ended.take() else {
+        return Ok(());
+    };
+    let key = controller.key(disk.buffer.address);
+    let share = key.map(|key| controller.shares[key]);
+    if share.is_none_or(|share| share.lent) {
+        return Err("a request ended while its buffer was lent");
+    }
+    let Some((at, stick)) = stick(&controller.world, disk).filter(|_| !controller.lying) else {
+        return Ok(());
+    };
+    match how {
+        Ok(()) => seen.done += 1,
+        Err(_) => seen.failed += 1,
+    }
+    let from = (disk.buffer.address - controller.buffer().address) as usize;
+    let block = disk.block as usize;
+    match (job, how) {
+        (Job::Read { first, blocks }, Ok(())) => {
+            if controller.line != 0 && share.is_some_and(|share| !share.refreshed) {
+                return Err("a buffer was given to the caller without a refresh");
+            }
+            for i in 0..blocks {
+                let from = from + i as usize * block;
+                let byte = |at| load(&controller.data, from + at);
+                let found = u32::from_le_bytes([0, 1, 2, 3].map(byte));
+                let whole =
+                    (0..block).all(|at| word(found, at / 4).to_le_bytes()[at % 4] == byte(at));
+                let kept = stick.place(first + i).and_then(|p| disk.kept.get_mut(p));
+                let kept = kept.ok_or("a block that nobody asked for")?;
+                if !whole || kept.is_some_and(|kept| kept != found) {
+                    return Err("a disk was read wrong");
+                }
+                *kept = Some(found);
+            }
+        }
+        (Job::Write { first, blocks }, _) => {
+            for i in 0..blocks {
+                let kept = stick.place(first + i).and_then(|p| disk.kept.get_mut(p));
+                let number = number.wrapping_add(i as u32);
+                *kept.ok_or("a block that nobody asked for")? = how.ok().map(|()| number);
+            }
+        }
+        _ => {}
+    }
+    // It fails only what it was asked before the news that its medium was changed.
+    let there = controller.world.nodes[at].is_some_and(|n| controller.world.good(n.root));
+    match how {
+        Ok(()) | Err(Why::Said { key: 6, .. }) => Ok(()),
+        Err(Why::Lost) if !there => Ok(()),
+        Err(_) => Err("a good disk failed"),
+    }
 }
 
 /// Every good device is heard as it is, whatever the others do, unless one that lies hangs from the same port of the
@@ -1304,7 +1644,7 @@ fn life(
 fn compare(
     world: &World,
     caller: &Caller,
-    alone: bool,
+    (alone, large): (bool, bool),
     seen: &mut Seen,
 ) -> Result<(), &'static str> {
     for node in world.nodes.iter().flatten() {
@@ -1315,6 +1655,19 @@ fn compare(
             .holds(node.keys, node.buttons)
             .ok_or("a good device is not heard as it is")?;
         seen.good += 1;
+    }
+    for node in world.nodes.iter().flatten().filter(|_| large) {
+        let Some(stick) = node.stick.filter(|_| world.good(node.root)) else {
+            continue;
+        };
+        let mut disks = caller.disks.iter().flatten();
+        if !disks.any(|d| d.blocks == stick.blocks && d.block == stick.block) {
+            return Err("a good disk cannot be used");
+        }
+        seen.disks += 1;
+    }
+    if alone && caller.disks.iter().any(Option::is_some) {
+        return Err("a disk is gone, and the caller has not heard it");
     }
     let holding = caller
         .devices
@@ -1331,7 +1684,7 @@ type Case<'a> = (Chip, &'a [u8], u8, u64, Option<Refusal>);
 
 /// A controller that says other things of itself, or wishes that cannot be, are refused, with the reason.
 fn judges(memory: &mut Memory) -> Result<(), Failure> {
-    let mut controller = Controller::new(0, 1);
+    let mut controller = Controller::new(0, 1, false);
     (controller.base, controller.pads, controller.line) = (0, 0, 0);
     let controller = RefCell::new(controller);
     let many = [1; 33];
@@ -1411,9 +1764,14 @@ pub(crate) fn check() -> Result<(), Failure> {
         (seen.counts.aborted, 1),
         (seen.acts, 20),
         (seen.good, 1),
+        (seen.counts.bulk, 50),
+        (seen.done, 5),
     ];
     for (i, (found, each)) in enough.into_iter().enumerate() {
         ensure(found as u64 >= each * LIVES / 2, "too little happened", i)?;
     }
+    // The emulated processor sees too few lives for these.
+    let some = cfg!(target_os = "none") || seen.failed > 0 && seen.disks > 0;
+    ensure(some, "no disk was compared", 0)?;
     ensure(seen.most_steps <= MOST_STEPS, "a call does too much", 0)
 }
