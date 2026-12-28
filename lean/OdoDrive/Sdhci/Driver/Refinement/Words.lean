@@ -51,6 +51,13 @@ theorem divided_toNat (n : UInt64) : (divided n).toNat = OdoDrive.Sdhci.divided 
   simp only [UInt64.toNat_add, UInt64.toNat_mul, UInt64.toNat_mod, UInt64.toNat_div, UInt64.reduceToNat]
   omega
 
+theorem ticking_toNat (n on : UInt64) (h : on.toNat < 8) :
+    (ticking n on).toNat = OdoDrive.Sdhci.ticking n.toNat on.toNat ∧ (ticking n on).toNat < 2 ^ 32 := by
+  obtain ⟨d, d'⟩ := divided_toNat n
+  unfold ticking OdoDrive.Sdhci.ticking
+  simp only [UInt64.toNat_add, d, UInt64.reduceToNat]
+  omega
+
 /-! ## Places that stay as they are -/
 
 /-- Every word of this kind holds what it held. -/
@@ -150,6 +157,18 @@ theorem Draft.write {m : M} {p r v : UInt64} {l : List Action} (h : Draft m p.to
     Draft (write m p r v hp) (p.toNat + 3) (l ++ [.write r.toNat v.toNat]) :=
   h.put _ ⟨hr, hv⟩ (by rw [word_toNat (by decide) hr]; rfl)
 
+theorem Draft.paced {m : M} {p r v : UInt64} {l : List Action} (h : Draft m p.toNat l)
+    {hp : p.toNat + 3 ≤ 1432} (hr : r.toNat < 2 ^ 32) (hv : v.toNat < 2 ^ 32) :
+    Draft (paced m p r v hp) (p.toNat + 3) (l ++ [OdoDrive.Sdhci.put true r.toNat v.toNat]) :=
+  h.put (.paced r.toNat v.toNat 10) ⟨hr, hv, by decide⟩ (by rw [word_toNat (by decide) hr]; rfl)
+
+theorem Draft.send {m : M} {p r v : UInt64} {l : List Action} (slow : Bool) (h : Draft m p.toNat l)
+    {hp : p.toNat + 3 ≤ 1432} (hr : r.toNat < 2 ^ 32) (hv : v.toNat < 2 ^ 32) :
+    Draft (send slow m p r v hp) (p.toNat + 3) (l ++ [OdoDrive.Sdhci.put slow r.toNat v.toNat]) := by
+  cases slow
+  · exact h.write hr hv
+  · exact h.paced hr hv
+
 theorem Draft.read {m : M} {p r : UInt64} {l : List Action} (h : Draft m p.toNat l)
     {hp : p.toNat + 3 ≤ 1432} (hr : r.toNat < 2 ^ 32) :
     Draft (read m p r hp) (p.toNat + 3) (l ++ [.read r.toNat]) :=
@@ -161,7 +180,7 @@ theorem Draft.read {m : M} {p r : UInt64} {l : List Action} (h : Draft m p.toNat
 def Own (j : Nat) : Prop := 18 ≤ j ∧ j ≤ 39 ∨ 128 ≤ j ∧ j < 384
 
 /-- The words that a step leaves alone. -/
-def Fixed (j : Nat) : Prop := 8 ≤ j ∧ j < 18 ∨ j = 40 ∨ j = 47 ∨ j = 54 ∨ 64 ≤ j ∧ j < 128
+def Fixed (j : Nat) : Prop := 8 ≤ j ∧ j < 18 ∨ j = 40 ∨ j = 47 ∨ j = 54 ∨ j = 55 ∨ 64 ≤ j ∧ j < 128
 
 /-- Those of the news. -/
 def Told (j : Nat) : Prop := 41 ≤ j ∧ j ≤ 43
@@ -185,7 +204,7 @@ theorem config_congr {w w' : Nat → UInt64} (hs : Shaped w) (h : ∀ j, Fixed j
   unfold configOf
   rw [h 8 (by simp [Fixed]), h 9 (by simp [Fixed]), h 10 (by simp [Fixed]), h 11 (by simp [Fixed]),
     h 12 (by simp [Fixed]), h 13 (by simp [Fixed]), h 14 (by simp [Fixed]), h 15 (by simp [Fixed]),
-    h 16 (by simp [Fixed]), h 17 (by simp [Fixed]), h 47 (by simp [Fixed]), h 54 (by simp [Fixed]), h 64 (by simp [Fixed]), h 65 (by simp [Fixed]),
+    h 16 (by simp [Fixed]), h 17 (by simp [Fixed]), h 47 (by simp [Fixed]), h 54 (by simp [Fixed]), h 55 (by simp [Fixed]), h 64 (by simp [Fixed]), h 65 (by simp [Fixed]),
     spans_congr (w := w) fun j _ _ => h j (by unfold Fixed; omega)]
   congr 1
   refine List.map_congr_left fun i hi => ?_

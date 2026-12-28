@@ -20,6 +20,8 @@ pub enum Fault {
     Address(u64),
     /// A descriptor has no such word, or too many.
     Word(usize),
+    /// The driver has to pause after a write, and the caller gave it no way to.
+    Pause,
 }
 
 /// The size in bytes of a cache line that needs care, or 0 where the device sees what the processor does:
@@ -70,5 +72,10 @@ pub trait Machine {
     /// that it has to understand itself asks for this.
     fn take(&mut self, address: u64) -> Result<u32, Fault> {
         Err(Fault::Address(address))
+    }
+    /// Lets at least so many microseconds pass after the last write to a register has reached the device. Only a driver
+    /// whose controllers can lose a write asks for this.
+    fn pause(&mut self, _microseconds: u32) -> Result<(), Fault> {
+        Err(Fault::Pause)
     }
 }

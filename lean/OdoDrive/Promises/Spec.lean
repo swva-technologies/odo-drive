@@ -106,6 +106,9 @@ core, and Rust adds none.
 inductive Action where
   /-- Write a register of the controller. -/
   | write (register value : Nat)
+  /-- Write a register of the controller, and then do nothing with the controller for so many microseconds. Some lose a write
+  that comes too soon after another while the clock of the bus behind them is slow. -/
+  | paced (register value pause : Nat)
   /-- Read a register of the controller, once, and tell the driver. -/
   | read (register : Nat)
   /-- Write a descriptor so that the device sees all other words before the word `last`. -/
@@ -122,7 +125,7 @@ inductive Action where
 
 /-- What an action adds to the trace. What was read is added when the answer comes. -/
 def Action.event : Action → Option Event
-  | .write r v => some (.write r v)
+  | .write r v | .paced r v _ => some (.write r v)
   | .store a ws last => some (.store a ws last)
   | .board r v => some (.board r v)
   | _ => none
@@ -355,9 +358,11 @@ structure Config where
   clock : Nat
   /-- Whether it can run the card at high speed, which is 50 MHz. -/
   fast : Bool
-  /-- Whether the card may be asked for signals at 1.8 volts, and run at up to 208 MHz: the caller can switch the
+  /-- Whether the card may be asked for signals at 1.8 volts, and run at up to 100 MHz: the caller can switch the
   slot, and the controller has the modes. -/
   low : Bool
+  /-- Whether the controller has the mode for up to 208 MHz too. -/
+  top : Bool
   /-- What the board part wants written to the board's own registers after each reset: which, and what. -/
   board : List (Nat × Nat)
 
@@ -376,16 +381,16 @@ structure Config.Valid (c : Config) : Prop where
   clock : 1 ≤ c.clock ∧ c.clock ≤ 800
 
 /-- What the controller has to say of itself. In the Capabilities register at `0x40`, bit 19 is ADMA2, bit
-21 high speed, bit 24 a supply of 3.3 volts and bit 28 long addresses. In its second half at `0x44`, bit 1 is
-SDR104, the fastest mode at 1.8 volts. The version of the standard is the low byte of the register at `0xfe`,
-and 2 stands for version 3.00. -/
+21 high speed, bit 24 a supply of 3.3 volts and bit 28 long addresses. In its second half at `0x44`, bit 0 is
+SDR50 and bit 1 is SDR104, the fastest mode at 1.8 volts, which includes the other. The version of the standard is in bits
+16 to 23 of the word at `0xfc`, and 2 stands for version 3.00. -/
 def Config.Agrees (c : Config) (registers : Nat → Nat) : Prop :=
   bit (registers 0x40) 19 ∧ (c.wide = true → bit (registers 0x40) 28) ∧ bit (registers 0x40) 24 ∧
-    (c.fast = true → bit (registers 0x40) 21) ∧ (c.low = true → bit (registers 0x44) 1) ∧
-    2 ≤ bits (registers 0xfe) 0 8
+    (c.fast = true → bit (registers 0x40) 21) ∧ (c.low = true → bit (registers 0x44) 0 ∨ bit (registers 0x44) 1) ∧
+    (c.top = true → bit (registers 0x44) 1) ∧ 2 ≤ bits (registers 0xfc) 16 8
 
 /-- The registers that `Config.Agrees` reads. -/
-def capabilities : List Nat := [0x40, 0x44, 0xfe]
+def capabilities : List Nat := [0x40, 0x44, 0xfc]
 
 /-- What the caller can ask of a card. A block has 512 bytes. -/
 inductive Job where
@@ -409,6 +414,18 @@ def blocks (csd : Nat) : Option Nat :=
 /-- The commands that the driver may send. Those that erase, lock or write a card's registers are
 not among them. -/
 def allowed : List Nat := [0, 2, 3, 6, 7, 8, 9, 11, 12, 13, 17, 18, 19, 24, 25, 41, 51, 55]
+
+/-- What a value of Clock Control divides the clock by, as the number of which it takes twice. 0 is the clock as it is. -/
+def divisor (v : Nat) : Nat := bits v 8 8 + 256 * bits v 6 2
+
+/-- After this trace the card has a clock of more than 400 kHz: the last write to Clock Control gives it one. A reset takes it
+away, and nothing is known at the start. -/
+def Fast (c : Config) (t : Trace) : Prop :=
+  ∀ v, Register t clockControl v → bit v 2 ∧ 4 * divisor v < 5 * c.clock
+
+/-- How long the driver leaves the controller alone after a write while the card's clock is slow or off, in microseconds: four
+cycles at 400 kHz. -/
+def pause : Nat := 10
 
 /-- What the slot has to give the card. The switches for it are outside of the controller, so they are the
 caller's. -/
@@ -465,20 +482,27 @@ structure Card.Promise (card : Card) : Prop where
   request that was taken and is not over, and goes in the same direction. -/
   commands_inside : ∀ (c : Config) (h : History card.driver), c.Valid → card.driver.Happens c h →
     ∀ v t, (.write command v :: t) <:+ h.trace →
-      bits v 8 6 ∈ allowed ∧
-      (bits v 8 6 ∈ [17, 18, 24, 25] → ∃ first count n job k t' time,
-        Register t argument first ∧ Register t blockCount n ∧
-        (if bits v 8 6 = 17 ∨ bits v 8 6 = 24 then count = 1
+      bits v 24 6 ∈ allowed ∧
+      (bits v 24 6 ∈ [17, 18, 24, 25] → ∃ first count b job k t' time,
+        Register t argument first ∧ Register t block b ∧ bits b 0 12 = 512 ∧
+        (if bits v 24 6 = 17 ∨ bits v 24 6 = 24 then count = 1
           -- The controller counts the blocks and stops: bit 1 of Transfer Mode.
-          else count = n ∧ ∀ mode, Register t transferMode mode → bit mode 1) ∧
+          else count = bits b 16 16 ∧ bit v 1) ∧
         h.Accepted k job t' time ∧ t' <:+ t ∧
         (∀ s ∈ h.said, ∀ moved, s.news = .finished k moved → t <:+ s.trace) ∧
         match job with
-        | .read first' count' _ => bits v 8 6 ∈ [17, 18] ∧ first' ≤ first ∧
+        | .read first' count' _ => bits v 24 6 ∈ [17, 18] ∧ first' ≤ first ∧
             first + count ≤ first' + count'
-        | .write first' count' _ => bits v 8 6 ∈ [24, 25] ∧ first' ≤ first ∧
+        | .write first' count' _ => bits v 24 6 ∈ [24, 25] ∧ first' ≤ first ∧
             first + count ≤ first' + count'
         | .flush => False)
+  /-- **No write is lost.** A controller can lose a write that comes within two cycles of the card's clock after another. So the
+  driver writes without a pause only while that clock is fast, and it asks for no other pause than `pause`. -/
+  writes_paced : ∀ (c : Config) (h : History card.driver) (i : Input Job), c.Valid → card.driver.Happens c h →
+    ∀ before a after, (card.step c h.state i).2.1 = before ++ a :: after → match a with
+      | .write _ _ => Fast c ((before.filterMap Action.event).reverse ++ (i.events ++ h.trace))
+      | .paced _ _ long => long = pause
+      | _ => True
   /-- A flush succeeds only when every write taken before it is over. -/
   flush_waits : ∀ (c : Config) (h : History card.driver) k k' first count buffers later middle
     earlier t n t' n' s moved, c.Valid → card.driver.Happens c h →

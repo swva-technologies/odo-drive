@@ -32,34 +32,14 @@ theorem fails (h : Shows m s) (h0 : m.words 41 = 0) (job : Job) (n : Nat) :
     Does m (fail m) (OdoDrive.Sdhci.fail s) job n :=
   (fail_does h h0 job).later (a := 0) Same.rfl (Nat.le_refl _) (by omega)
 
-theorem hear_reset (h : Shows m s) (h0 : m.words 41 = 0) (v : UInt64) (job : Job)
-    (h17 : (m.get 17 (by decide)).toNat ≤ 8) (h36 : (m.get 36 (by decide)).toNat ≤ 128) :
-    Does m (hear m (m.words 18) 0x2f v h17 h36)
-      (OdoDrive.Sdhci.hear (configOf m.words) s 0x2f v.toNat) job 128 := by
-  rw [h.phase]
-  unfold OdoDrive.Sdhci.hear
-  cases hp : s.phase
-  case reset =>
-    show Does m (if set v 1 then again m else setUp m h17) (if bit v.toNat 0 then _ else _) _ _
-    rw [set_eq 0 rfl]
-    split
-    · exact waits h h0 job _
-    · exact (setUp_does h h0 job h17).later (a := 0) Same.rfl (Nat.le_refl _) (by decide)
-  case sent stage => cases stage <;> exact nothing h h0 job _
-  all_goals exact nothing h h0 job _
-
 theorem settled_goes (h : Shows m s) : Goes m (settled m) (OdoDrive.Sdhci.settled (configOf m.words) s).1
     (OdoDrive.Sdhci.settled (configOf m.words) s).2.1 := by
-  obtain ⟨d, d'⟩ := divided_toNat (slow m)
-  rw [slow_eq h] at d d'
-  have k : (divided (slow m) + 5).toNat =
-      OdoDrive.Sdhci.divided (OdoDrive.Sdhci.slow (configOf m.words)) + 5 := by
-    rw [UInt64.toNat_add, d]; simp; omega
+  obtain ⟨k, k'⟩ := slowly h 5 (by decide)
   have t : Shows (soon (phase m 3) (m.get 22 (by decide)))
       { s with phase := .settle, wake := OdoDrive.Sdhci.later s.now s.rest } := by
     unfold soon phase wake; state h
-  have w := (draft (soon (phase m 3) (m.get 22 (by decide)))).w 0x2c (divided (slow m) + 5) 643 (by decide) rfl
-    (by decide) (by omega)
+  have w := (draft (soon (phase m 3) (m.get 22 (by decide)))).p 0x2c (ticking (slow m) 5) 643 (by decide) rfl
+    (by decide) k'
   rw [k] at w
   exact Goes.since (m := soon (phase m 3) (m.get 22 (by decide)))
     ⟨by same, by same, t.through (by same) (by same), w.finish, rfl⟩
@@ -68,20 +48,16 @@ theorem settled_goes (h : Shows m s) : Goes m (settled m) (OdoDrive.Sdhci.settle
 theorem opened_goes (h : Shows m s) {m1 : M} {place : UInt64} {before : List Action} (d : Draft m1 place.toNat before)
     (hm : Same Fixed m m1 ∧ Same Told m m1 ∧ Same Own m m1 ∧ m1.rounds = m.rounds) (hp : place.toNat ≤ 1000) :
     Goes m (opened m1 place hp) (OdoDrive.Sdhci.finish s before).1 (OdoDrive.Sdhci.finish s before).2.1 := by
-  have k : ∀ n : UInt64, n.toNat ≤ 6 → (place + n).toNat = place.toNat + n.toNat := fun n hn =>
-    toNat_add_of_le (z := 1432) (by simp; omega)
-  have k3 := k 3 (by decide); have k6 := k 6 (by decide)
-  simp only [UInt64.reduceToNat] at k3 k6
+  have k3 : (place + 3).toNat = place.toNat + 3 := toNat_add_of_le (z := 1432) (by simp; omega)
   have low := d.place.1
   have h1 := h.through hm.1 hm.2.2.1
   have t : Shows (wake (phase m1 15) never) { s with phase := .ready, wake := OdoDrive.Sdhci.never } := by
     unfold phase wake; state h1
   have d0 : Draft (wake (phase m1 15) never) place.toNat before := by
     unfold phase wake; exact (d.set _ _ (by decide)).set _ _ (by decide)
-  have d1 := d0.w 0x04 512 (place + 3) (by omega) k3 (by decide) (by decide)
-  have d2 := d1.w 0x38 2 (place + 6) (by omega) (by omega) (by decide) (by decide)
+  have d1 := d0.w 0x38 0x3ff0002 (place + 3) (by omega) k3 (by decide) (by decide)
   exact Goes.since (m := wake (phase m1 15) never)
-    ⟨by same, by same, t.through (by same) (by same), lists d2 (List.append_assoc ..), rfl⟩
+    ⟨by same, by same, t.through (by same) (by same), lists d1 rfl, rfl⟩
     (hm.1.trans (by unfold phase wake; same)) (hm.2.1.trans (by unfold phase wake; same)) hm.2.2.2
 
 theorem hear_clock (h : Shows m s) (h0 : m.words 41 = 0) (v : UInt64) (job : Job)
@@ -91,6 +67,12 @@ theorem hear_clock (h : Shows m s) (h0 : m.words 41 = 0) (v : UInt64) (job : Job
   rw [h.phase]
   unfold OdoDrive.Sdhci.hear
   cases hp : s.phase
+  case reset =>
+    show Does m (if set v 0x1000000 then again m else setUp m h17) (if bit v.toNat 24 then _ else _) _ _
+    rw [set_eq 24 rfl]
+    split
+    · exact waits h h0 job _
+    · exact (setUp_does h h0 job h17).later (a := 0) Same.rfl (Nat.le_refl _) (by decide)
   case slowClock =>
     show Does m (if set v 2 then (if m.words 47 = 1 then _ else settled m) else again m)
       (if bit v.toNat 1 then (if (configOf m.words).low = true then _ else _) else _) _ _
@@ -117,24 +99,20 @@ theorem hear_clock (h : Shows m s) (h0 : m.words 41 = 0) (v : UInt64) (job : Job
     have b : (2 ≤ m.words 38 ∧ 2 ≤ speed m) ↔ OdoDrive.Sdhci.tunes s = true := by
       unfold OdoDrive.Sdhci.tunes
       rw [low_iff h, UInt64.le_iff_toNat_le (b := speed m), e, decide_eq_true_eq]; exact Iff.rfl
-    obtain ⟨d, d'⟩ := divided_toNat (full m)
-    rw [full_eq h] at d d'
-    have k : (divided (full m) + 5).toNat =
-        OdoDrive.Sdhci.divided (OdoDrive.Sdhci.full (configOf m.words) s.speed) + 5 := by
-      rw [UInt64.toNat_add, d]; simp; omega
+    obtain ⟨k, k'⟩ := fully h 5 (by decide)
     simp only [set_eq (v := v) (p := 2) 1 rfl, b]
     split
     · split
       · obtain ⟨o, o'⟩ := mode_eq h
-        have ko : (0x40 + control2 m).toNat = 0x40 + OdoDrive.Sdhci.control2 s := by
+        have ko : (0x400000 + control2 m).toNat = 0x400000 + OdoDrive.Sdhci.control2 s := by
           rw [UInt64.toNat_add, o]; simp only [UInt64.reduceToNat]; omega
         have t : Shows (m.set 31 0 (by decide)) { s with fetched := 0 } := by state h
-        have w := ((draft (m.set 31 0 (by decide))).w 0x2c (divided (full m) + 5) 643 (by decide) rfl
-          (by decide) (by omega)).w 0x3e (0x40 + control2 m) 646 (by decide) rfl (by decide) (by omega)
+        have w := ((draft (m.set 31 0 (by decide))).p 0x2c (ticking (full m) 5) 643 (by decide) rfl
+          (by decide) k').w 0x3c (0x400000 + control2 m) 646 (by decide) rfl (by decide) (by omega)
         rw [k, ko] at w
-        exact ((fetched t (to := .tune) (argument := 0) (command := 0x133a) w ⟨by same, by same, by same, rfl⟩ (by decide) (.inr rfl) rfl rfl rfl
+        exact ((fetched t (to := .tune) (argument := 0) (command := 0x133a0010) w ⟨by same, by same, by same, rfl⟩ (by decide) (.inr rfl) rfl rfl rfl
           (by decide)).since (m0 := m) (by same) (by same) rfl).does h0
-      · have w := (draft m).w 0x2c (divided (full m) + 5) 643 (by decide) rfl (by decide) (by omega)
+      · have w := (draft m).p 0x2c (ticking (full m) 5) 643 (by decide) rfl (by decide) k'
         rw [k] at w
         exact (opened_goes h w ⟨by same, by same, by same, rfl⟩ (by decide)).does h0
     · exact waits h h0 job _
@@ -200,8 +178,9 @@ theorem hear_status (h : Shows m s) (h0 : m.words 41 = 0) (v : UInt64) (job : Jo
             rw [hp, n] at t
             have a := argument_speed (speed m - 1) (by omega)
             rw [n] at a
-            have w := (draft (m.set 37 (speed m - 1) (by decide))).w 0x30 0x33 643 (by decide) rfl (by decide) (by decide)
-            exact ((fetched t (to := .speed) (command := 0x063a) w ⟨by same, by same, by same, rfl⟩ (by decide) (.inl rfl)
+            have w := (draft (m.set 37 (speed m - 1) (by decide))).u true 0x30 0x33 643 (by decide) rfl (by decide) (by decide)
+            exact ((fetched t (to := .speed) (command := 0x063a0010) w ⟨by unfold send; same, by unfold send; same,
+              by unfold send; same, rfl⟩ (by decide) (.inl rfl)
               rfl a.1 rfl a.2).since (m0 := m) (by same) (by same) rfl).does h0
       · exact nothing h h0 job _
   case moving =>
@@ -295,11 +274,11 @@ theorem hear_response (h : Shows m s) (h0 : m.words 41 = 0) (v : UInt64) (job : 
     · split
       · by_cases c : s.level = .asking ∧ bit v.toNat 24
         · rw [ite_eq_left c, ite_eq_left c]
-          exact (issued h me (to := .lower) (before := []) (stage := 44) (signal := 1) (argument := 0) (command := 0x0b1a)
+          exact (issued h me (to := .lower) (before := []) (stage := 44) (signal := 0x3ff0001) (argument := 0) (command := 0x0b1a0000)
             (draft m) (by decide) rfl rfl rfl rfl (by decide)).does h0
         · rw [ite_eq_right c, ite_eq_right c]
-          exact (issued h me (to := .identify) (before := []) (stage := 36) (signal := 1) (argument := 0)
-            (command := 0x0209) (draft m) (by decide) rfl rfl rfl rfl (by decide)).does h0
+          exact (issued h me (to := .identify) (before := []) (stage := 36) (signal := 0x3ff0001) (argument := 0)
+            (command := 0x02090000) (draft m) (by decide) rfl rfl rfl rfl (by decide)).does h0
       · exact fails h h0 job _
     · have t : Shows (soon (phase m 6) 5000)
           { s with phase := .powering, wake := OdoDrive.Sdhci.later s.now 5000 } := by
@@ -368,7 +347,7 @@ theorem hear_response3 (h : Shows m s) (h0 : m.words 41 = 0) (v : UInt64) (job :
     have h1 : m1.words 41 = 0 := (f.2.1 41 (by simp [Told])).trans h0
     have sv := served_iff t
     show Does m (let m := m.set 29 (v % 16777216) (by decide)
-      if m.words 29 / 4194304 % 4 = 1 then issue m 640 39 2 (address m) 0x071b (by decide) else fail m)
+      if m.words 29 / 4194304 % 4 = 1 then issue true m 640 39 0x3ff0002 (address m) 0x071b0000 (by decide) else fail m)
       (let s : State := { s with phase := .capacity, csdHigh := v.toNat % 2 ^ 24 }
        if (OdoDrive.Sdhci.blocks s.csd).isSome then OdoDrive.Sdhci.issue s .select [] else OdoDrive.Sdhci.fail s) _ _
     simp only
@@ -376,8 +355,8 @@ theorem hear_response3 (h : Shows m s) (h0 : m.words 41 = 0) (v : UInt64) (job :
     simp only [sv]
     split
     · have a := address_eq t
-      exact (issued t ⟨Same.rfl, Same.rfl, Same.rfl, rfl⟩ (to := .select) (before := []) (stage := 39) (signal := 2)
-        (command := 0x071b) (draft _) (by decide) rfl rfl a.1 rfl a.2).quietly f.1 f.2.1 f.2.2 h0
+      exact (issued t ⟨Same.rfl, Same.rfl, Same.rfl, rfl⟩ (to := .select) (before := []) (stage := 39) (signal := 0x3ff0002)
+        (command := 0x071b0000) (draft _) (by decide) rfl rfl a.1 rfl a.2).quietly f.1 f.2.1 f.2.2 h0
     · exact (fails t h1 job 128).later (a := 0) (n := 128) f.1 (Nat.le_of_eq f.2.2) (by decide)
   case sent stage => cases stage <;> exact nothing h h0 job _
   all_goals exact nothing h h0 job _
@@ -412,7 +391,7 @@ theorem hear_response1 (h : Shows m s) (h0 : m.words 41 = 0) (v : UInt64) (job :
     have f : Same Fixed m m1 ∧ Same Told m m1 ∧ m1.rounds = m.rounds := by
       subst hm1; split <;> exact ⟨by same, by same, rfl⟩
     have g := (issued t ⟨Same.rfl, Same.rfl, Same.rfl, rfl⟩ (to := .address) (before := []) (place := 640) (stage := 37)
-      (signal := 1) (argument := 0) (command := 0x031a) (draft _) (by decide) rfl rfl rfl rfl
+      (signal := 0x3ff0001) (argument := 0) (command := 0x031a0000) (draft _) (by decide) rfl rfl rfl rfl
       (by decide)).quietly (job := job) (n := 128) f.1 f.2.1 f.2.2 h0
     subst hm1; subst hw
     exact g
@@ -452,7 +431,7 @@ theorem hear_present (h : Shows m s) (h0 : m.words 41 = 0) (v : UInt64) (job : J
     · have t : Shows (soon (((phase m 24).set 38 2 (by decide)).set 37 0 (by decide)) 10000)
           { s with phase := .lowering, level := .low, speed := 0, wake := OdoDrive.Sdhci.later s.now 10000 } := by
         unfold soon phase wake; state h
-      have w := (draft (soon (((phase m 24).set 38 2 (by decide)).set 37 0 (by decide)) 10000)).w 0x3e 8 643 (by decide)
+      have w := (draft (soon (((phase m 24).set 38 2 (by decide)).set 37 0 (by decide)) 10000)).p 0x3c 0x80000 643 (by decide)
         rfl (by decide) (by decide)
       exact Goes.quietly ⟨by same, by same, t.through (by same) (by same), w.finish, rfl⟩
         (by unfold soon phase wake; same) (by unfold soon phase wake; same) rfl h0
@@ -463,43 +442,39 @@ theorem hear_present (h : Shows m s) (h0 : m.words 41 = 0) (v : UInt64) (job : J
       rw [← UInt64.toNat_inj, UInt64.toNat_mod, UInt64.toNat_div]; exact Iff.rfl
     simp only [e]
     split
-    · exact (issued h ⟨Same.rfl, Same.rfl, Same.rfl, rfl⟩ (to := .identify) (before := []) (stage := 36) (signal := 1)
-        (argument := 0) (command := 0x0209) (draft m) (by decide) rfl rfl rfl rfl (by decide)).does h0
+    · exact (issued h ⟨Same.rfl, Same.rfl, Same.rfl, rfl⟩ (to := .identify) (before := []) (stage := 36) (signal := 0x3ff0001)
+        (argument := 0) (command := 0x02090000) (draft m) (by decide) rfl rfl rfl rfl (by decide)).does h0
     · exact fails h h0 job _
   case sent stage => cases stage <;> exact nothing h h0 job _
   all_goals exact nothing h h0 job _
 
 theorem hear_control2 (h : Shows m s) (h0 : m.words 41 = 0) (v : UInt64) (job : Job)
     (h17 : (m.get 17 (by decide)).toNat ≤ 8) (h36 : (m.get 36 (by decide)).toNat ≤ 128) :
-    Does m (hear m (m.words 18) 0x3e v h17 h36)
-      (OdoDrive.Sdhci.hear (configOf m.words) s 0x3e v.toNat) job 128 := by
+    Does m (hear m (m.words 18) 0x3c v h17 h36)
+      (OdoDrive.Sdhci.hear (configOf m.words) s 0x3c v.toNat) job 128 := by
   show Does m (hearLevel m (m.words 18) v) (OdoDrive.Sdhci.hearLevel (configOf m.words) s v.toNat) job 128
   rw [h.phase]
   unfold OdoDrive.Sdhci.hearLevel
   cases hp : s.phase
   case lowering =>
-    show Does m (if set v 8 then _ else _) (if bit v.toNat 3 then _ else _) _ _
-    rw [set_eq 3 rfl]
+    show Does m (if set v 0x80000 then _ else _) (if bit v.toNat 19 then _ else _) _ _
+    rw [set_eq 19 rfl]
     split
-    · obtain ⟨d, d'⟩ := divided_toNat (slow m)
-      rw [slow_eq h] at d d'
-      have k : (divided (slow m) + 5).toNat =
-          OdoDrive.Sdhci.divided (OdoDrive.Sdhci.slow (configOf m.words)) + 5 := by
-        rw [UInt64.toNat_add, d]; simp; omega
+    · obtain ⟨k, k'⟩ := slowly h 5 (by decide)
       have t : Shows (soon (phase m 25) 1000)
           { s with phase := .rising, wake := OdoDrive.Sdhci.later s.now 1000 } := by
         unfold soon phase wake; state h
-      have w := (draft (soon (phase m 25) 1000)).w 0x2c (divided (slow m) + 5) 643 (by decide)
-        rfl (by decide) (by omega)
+      have w := (draft (soon (phase m 25) 1000)).p 0x2c (ticking (slow m) 5) 643 (by decide)
+        rfl (by decide) k'
       rw [k] at w
       exact Goes.quietly ⟨by same, by same, t.through (by same) (by same), w.finish, rfl⟩
         (by unfold soon phase wake; same) (by unfold soon phase wake; same) rfl h0
     · exact fails h h0 job _
   case tuned =>
-    show Does m (if set v 64 then (if m.words 31 < 39 then _ else _) else if set v 128 then _ else _)
-      (if bit v.toNat 6 then _ else if bit v.toNat 7 then _ else _) _ _
+    show Does m (if set v 0x400000 then (if m.words 31 < 39 then _ else _) else if set v 0x800000 then _ else _)
+      (if bit v.toNat 22 then _ else if bit v.toNat 23 then _ else _) _ _
     have e : m.words 31 < 39 ↔ s.fetched < 39 := by rw [← h.fetched, UInt64.lt_iff_toNat_lt]; exact Iff.rfl
-    simp only [set_eq (v := v) (p := 64) 6 rfl, set_eq (v := v) (p := 128) 7 rfl, e]
+    simp only [set_eq (v := v) (p := 0x400000) 22 rfl, set_eq (v := v) (p := 0x800000) 23 rfl, e]
     split
     · split
       · next c =>
@@ -508,7 +483,7 @@ theorem hear_control2 (h : Shows m s) (h0 : m.words 41 = 0) (v : UInt64) (job : 
         have t : Shows (m.set 31 (m.words 31 + 1) (by decide)) { s with phase := .tuned, fetched := s.fetched + 1 } := by
           rw [← hp]; state h
           all_goals simp [n]
-        exact ((fetched t (to := .tune) (argument := 0) (command := 0x133a) (draft _) ⟨Same.rfl, Same.rfl, Same.rfl, rfl⟩
+        exact ((fetched t (to := .tune) (argument := 0) (command := 0x133a0010) (draft _) ⟨Same.rfl, Same.rfl, Same.rfl, rfl⟩
           (by decide) (.inr rfl) rfl rfl rfl (by decide)).since (m0 := m) (by same) (by same) rfl).does h0
       · exact fails h h0 job _
     · split
@@ -581,7 +556,7 @@ theorem asks_eq (p : Phase) (h : p ≠ .off ∧ p ≠ .reset ∧ p ≠ .settle �
   | _ => first | decide | simp at h
 
 theorem timed_does (h : Shows m s) (h0 : m.words 41 = 0) {time : UInt64} (e : time.toNat = s.now) (job : Job) :
-    Does m (timed m (m.words 18) time) (OdoDrive.Sdhci.tick s) job 128 := by
+    Does m (timed m (m.words 18) time) (OdoDrive.Sdhci.tick (configOf m.words) s) job 128 := by
   have a := address_eq h
   have me : Same Fixed m m ∧ Same Told m m ∧ Same Own m m ∧ m.rounds = m.rounds := ⟨Same.rfl, Same.rfl, Same.rfl, rfl⟩
   have late : m.words 20 ≤ time ↔ s.due ≤ s.now := by rw [UInt64.le_iff_toNat_le, h.due, e]
@@ -611,33 +586,36 @@ theorem timed_does (h : Shows m s) (h0 : m.words 41 = 0) {time : UInt64} (e : ti
   cases hp : s.phase
   case off => exact (begin_goes h).does h0
   case ready => exact nothing h h0 job _
-  case reset => exact (ask_goes h 0x2f (by decide)).does h0
+  case reset => exact (ask_goes h 0x2c (by decide)).does h0
   case settle =>
-    exact pause ((issued h me (to := .go) (before := []) (stage := 32) (signal := 1) (argument := 0) (command := 0)
+    exact pause ((issued h me (to := .go) (before := []) (stage := 32) (signal := 0x3ff0001) (argument := 0) (command := 0)
       (draft m) (by decide) rfl rfl rfl rfl (by decide)).does h0)
   case powering =>
-    exact pause ((issued h me (to := .app) (before := []) (stage := 34) (signal := 1) (argument := 0)
-      (command := 0x371a) (draft m) (by decide) rfl rfl rfl rfl (by decide)).does h0)
+    exact pause ((issued h me (to := .app) (before := []) (stage := 34) (signal := 0x3ff0001) (argument := 0)
+      (command := 0x371a0000) (draft m) (by decide) rfl rfl rfl rfl (by decide)).does h0)
   case programming =>
-    exact pause ((issued h me (to := .status) (before := []) (stage := 43) (signal := 1) (argument := address m)
-      (command := 0x0d1a) (draft m) (by decide) rfl rfl a.1 rfl a.2).does h0)
+    exact pause ((issued h me (to := .status) (before := []) (stage := 43) (signal := 0x3ff0001) (argument := address m)
+      (command := 0x0d1a0000) (draft m) (by decide) rfl rfl a.1 rfl a.2).does h0)
   case cut =>
     have t : Shows (soon (phase m 22) 10000)
         { s with phase := .lift, wake := OdoDrive.Sdhci.later s.now 10000 } := by
       unfold soon phase wake; state h
-    have w := (draft (soon (phase m 22) 10000)).w 0x29 0x0f 643 (by decide) rfl (by decide) (by decide)
+    have c := control_eq m
+    have c' : (control m).toNat ≤ 0xf18 := by unfold control; split <;> decide
+    have w := (draft (soon (phase m 22) 10000)).p 0x28 (control m) 643 (by decide) rfl (by decide) (by omega)
+    rw [c] at w
     exact pause (Goes.quietly ⟨by same, by same, t.through (by same) (by same), w.finish, rfl⟩
       (by unfold soon phase wake; same) (by unfold soon phase wake; same) rfl h0)
   case lift => exact pause ((ask_goes h 0x2c (by decide)).does h0)
   case dropping => exact pause ((ask_goes h 0x24 (by decide)).does h0)
-  case lowering => exact pause ((ask_goes h 0x3e (by decide)).does h0)
+  case lowering => exact pause ((ask_goes h 0x3c (by decide)).does h0)
   case rising => exact pause ((ask_goes h 0x24 (by decide)).does h0)
   case sent stage => cases stage <;> exact asking (.sent _) (by decide)
   all_goals exact asking _ (by decide)
 
 /-- **What the driver does when it hears the time.** -/
 theorem tick_does (h : Shows m s) (h0 : m.words 41 = 0) (now : UInt64) (job : Job) :
-    Does m (tick m (m.words 18) now) (OdoDrive.Sdhci.tick { s with now := max now.toNat s.now }) job 128 := by
+    Does m (tick m (m.words 18) now) (OdoDrive.Sdhci.tick (configOf m.words) { s with now := max now.toNat s.now }) job 128 := by
   obtain ⟨time, ht⟩ : ∃ time, time = if m.get 19 (by decide) < now then now else m.get 19 (by decide) := ⟨_, rfl⟩
   have e : time.toNat = max now.toNat s.now := by
     have w : (m.get 19 (by decide)).toNat = s.now := h.now
@@ -650,6 +628,7 @@ theorem tick_does (h : Shows m s) (h0 : m.words 41 = 0) (now : UInt64) (job : Jo
   rw [← ht, ← e]
   have t : Shows (m.set 19 time (by decide)) { s with now := time.toNat } := by state h
   have d := timed_does t (by simpa using h0) rfl job
+  rw [config_congr (w := m.words) h.shaped (by same)] at d
   rw [show (m.set 19 time (by decide)).words 18 = m.words 18 by simp] at d
   exact d.later (a := 0) (by same) (Nat.le_refl _) (by decide)
 
@@ -670,15 +649,13 @@ theorem hear_does (h : Shows m s) (h0 : m.words 41 = 0) (register v : UInt64) (j
   · subst c5; exact hear_response1 h h0 v job h17 h36
   by_cases c6 : register = 0x20
   · subst c6; exact hear_data h h0 v job h17 h36
-  by_cases c7 : register = 0x2f
-  · subst c7; exact hear_reset h h0 v job h17 h36
   by_cases c8 : register = 0x2c
   · subst c8; exact hear_clock h h0 v job h17 h36
-  by_cases c9 : register = 0x3e
+  by_cases c9 : register = 0x3c
   · subst c9; exact hear_control2 h h0 v job h17 h36
   have no : OdoDrive.Sdhci.hear (configOf m.words) s register.toNat v.toNat = OdoDrive.Sdhci.still s := by
     unfold OdoDrive.Sdhci.hear
-    rw [ite_eq_right (c := register.toNat = OdoDrive.Sdhci.softwareReset) (fun e => c7 (UInt64.toNat_inj.mp e)), ite_eq_right (c := register.toNat = OdoDrive.Sdhci.clockControl) (fun e => c8 (UInt64.toNat_inj.mp e)),
+    rw [ite_eq_right (c := register.toNat = OdoDrive.Sdhci.clockControl) (fun e => c8 (UInt64.toNat_inj.mp e)),
       ite_eq_right (c := register.toNat = OdoDrive.Sdhci.status) (fun e => c1 (UInt64.toNat_inj.mp e)), ite_eq_right (c := register.toNat = OdoDrive.Sdhci.response) (fun e => c2 (UInt64.toNat_inj.mp e)),
       ite_eq_right (c := register.toNat = OdoDrive.Sdhci.response1) (fun e => c5 (UInt64.toNat_inj.mp e)), ite_eq_right (c := register.toNat = OdoDrive.Sdhci.response3) (fun e => c3 (UInt64.toNat_inj.mp e)),
       ite_eq_right (c := register.toNat = OdoDrive.Sdhci.dataPort) (fun e => c6 (UInt64.toNat_inj.mp e)), ite_eq_right (c := register.toNat = OdoDrive.Sdhci.present) (fun e => c4 (UInt64.toNat_inj.mp e)),
@@ -686,7 +663,7 @@ theorem hear_does (h : Shows m s) (h0 : m.words 41 = 0) (register v : UInt64) (j
   rw [no]
   unfold hear
   rw [ite_eq_right c1, ite_eq_right c2, ite_eq_right c3, ite_eq_right c4, ite_eq_right c5, ite_eq_right c6,
-    ite_eq_right c7, ite_eq_right c8, ite_eq_right c9]
+    ite_eq_right c8, ite_eq_right c9]
   exact nothing h h0 job _
 
 end OdoDrive.Core.Sdhci

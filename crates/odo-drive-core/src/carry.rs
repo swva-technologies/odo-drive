@@ -63,6 +63,15 @@ pub fn carry_out(memory: &mut [u64], machine: &mut impl Machine) -> Result<Answe
                 machine.writes_first();
                 machine.write(register, value)?;
             }
+            Action::Paced {
+                register,
+                value,
+                pause,
+            } => {
+                machine.writes_first();
+                machine.write(register, value)?;
+                machine.pause(pause)?;
+            }
             Action::Board { register, value } => {
                 machine.writes_first();
                 machine.board(register, value)?;

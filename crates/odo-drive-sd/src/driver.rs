@@ -126,8 +126,8 @@ pub enum Slot {
     /// Nothing. A card runs with signals at 3.3 volts, at up to 50 MHz.
     Fixed,
     /// Its power can be cut, and its signals can change to 1.8 volts and back. Either the caller does so as
-    /// [`Driver::supply`] says, or the controller does it by its own registers. If the controller has the mode
-    /// SDR104, a card that can will run at up to 208 MHz.
+    /// [`Driver::supply`] says, or the controller does it by its own registers. A card that can will run at up to
+    /// 208 MHz if the controller has the mode SDR104, and at up to 100 MHz if it has only SDR50.
     Switched,
 }
 
@@ -185,7 +185,9 @@ impl<'a, M: Machine> Driver<'a, M> {
     ///
     /// `address_bits` is how many bits the device's addresses have on this machine: 32 to 64. No request
     /// takes longer than `limit` microseconds. With [`Slot::Switched`] the caller owes duty C11 of
-    /// `docs/CALLER.md`, from before this call on.
+    /// `docs/CALLER.md`, from before this call on. The machine has to be able to pause (duty C13): the driver does so for 10
+    /// microseconds after each write while the card's clock is slow, because some controllers lose the next one
+    /// otherwise.
     pub fn new(
         memory: &'a mut Memory,
         mut machine: M,
@@ -194,6 +196,8 @@ impl<'a, M: Machine> Driver<'a, M> {
         limit: u64,
         slot: Slot,
     ) -> Result<Self, Refused> {
+        // Without a way to pause no card would start, so the caller hears of it now.
+        machine.pause(0).map_err(Refused::Fault)?;
         memory.fill(0);
         let lines = machine.lines();
         let ranges = (0..=MOST_RANGES).map_while(|i| machine.buffers(i)).count();

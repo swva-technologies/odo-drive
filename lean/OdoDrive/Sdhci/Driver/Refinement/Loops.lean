@@ -221,33 +221,30 @@ theorem setUp_does (h : Shows m s) (h0 : m.words 41 = 0) (job : Job)
   unfold settings
   simp only
   rw [dite_eq_left hle]
-  have k : ∀ n : UInt64, n.toNat ≤ 24 → (e + n).toNat = e.toNat + n.toNat := fun n hn =>
+  have k : ∀ n : UInt64, n.toNat ≤ 12 → (e + n).toNat = e.toNat + n.toNat := fun n hn =>
     toNat_add_of_le (z := 1432) (by simp; omega)
   have k3 := k 3 (by decide); have k6 := k 6 (by decide); have k9 := k 9 (by decide)
-  have k12 := k 12 (by decide); have k15 := k 15 (by decide); have k18 := k 18 (by decide)
-  have k21 := k 21 (by decide); have k24 := k 24 (by decide)
-  simp only [UInt64.reduceToNat] at k3 k6 k9 k12 k15 k18 k21 k24
+  have k12 := k 12 (by decide)
+  simp only [UInt64.reduceToNat] at k3 k6 k9 k12
   have wc := control_eq m2
-  have wc' : (control m2).toNat ≤ 24 := by unfold control; split <;> decide
-  obtain ⟨d, d'⟩ := divided_toNat (slow m2)
-  rw [slow_eq s2] at d d'
-  have wd : (divided (slow m2) + 1).toNat = OdoDrive.Sdhci.divided (OdoDrive.Sdhci.slow (configOf m2.words)) + 1 := by
-    rw [UInt64.toNat_add, d]; simp; omega
-  have ws : (if m2.words 47 = 1 then (0 : UInt64) else 0x0f).toNat =
-      (if (configOf m.words).low = true then 0 else 0x0f) ∧
-      (if m2.words 47 = 1 then (0 : UInt64) else 0x0f).toNat < 2 ^ 32 := by
+  have wc' : (control m2).toNat ≤ 0xf18 := by unfold control; split <;> decide
+  obtain ⟨wd, wd'⟩ := slowly s2 1 (by decide)
+  have ws : (if m2.words 47 = 1 then control m2 % 256 else control m2).toNat =
+      (if (configOf m.words).low = true then OdoDrive.Sdhci.control (configOf m.words) % 256
+        else OdoDrive.Sdhci.control (configOf m.words)) ∧
+      (if m2.words 47 = 1 then control m2 % 256 else control m2).toNat < 2 ^ 32 := by
     have b : (configOf m.words).low = true ↔ m2.words 47 = 1 := by rw [← c2]; simp [configOf]
+    rw [c2] at wc
     simp only [b]
-    split <;> decide
-  have d1 := (b3.move b2.symm).w 0x2e 0x0e (e + 3) (by omega) k3 (by decide) (by decide)
-  have d2 := d1.w 0x29 (if m2.words 47 = 1 then 0 else 0x0f) (e + 6) (by omega) (by omega) (by decide) ws.2
-  have d3 := d2.w 0x28 (control m2) (e + 9) (by omega) (by omega) (by decide) (by omega)
-  have d4 := d3.w 0x34 0x23 (e + 12) (by omega) (by omega) (by decide) (by decide)
-  have d5 := d4.w 0x36 0x3ff (e + 15) (by omega) (by omega) (by decide) (by decide)
-  have d6 := d5.w 0x3a 0x3ff (e + 18) (by omega) (by omega) (by decide) (by decide)
-  have d7 := d6.w 0x2c (divided (slow m2) + 1) (e + 21) (by omega) (by omega) (by decide) (by omega)
-  have d8 := d7.r 0x2c (e + 24) (by omega) (by omega) (by decide)
-  rw [wc, wd, ws.1, c2, boardList_congr h.shaped f1, ← spec_board] at d8
+    split
+    · rw [UInt64.toNat_mod, wc]; exact ⟨rfl, by simp only [UInt64.reduceToNat]; omega⟩
+    · rw [wc]; exact ⟨rfl, by omega⟩
+  have d1 := (b3.move b2.symm).p 0x28 (if m2.words 47 = 1 then control m2 % 256 else control m2) (e + 3) (by omega) k3
+    (by decide) ws.2
+  have d2 := d1.p 0x34 0x3ff0023 (e + 6) (by omega) (by omega) (by decide) (by decide)
+  have d3 := d2.p 0x2c (ticking (slow m2) 1) (e + 9) (by omega) (by omega) (by decide) wd'
+  have d8 := d3.r 0x2c (e + 12) (by omega) (by omega) (by decide)
+  rw [wd, ws.1, c2, boardList_congr h.shaped f1, ← spec_board] at d8
   refine ⟨f2.trans (by same), s2.through (by same) (by same), lists d8 ?_, ?_, ?_⟩
   · simp only [List.append_assoc]; rfl
   · rw [← n1]
@@ -283,21 +280,20 @@ theorem cached_iff (m : M) : OdoDrive.Sdhci.Sharing.cached (configOf m.words).me
 /-- What `closed` leaves. -/
 theorem closed_does (h : Shows m s) (job : Job) :
     Same Fixed m (closed m) ∧ Shows (closed m) { s with phase := .ready, loan := none, wake := OdoDrive.Sdhci.never } ∧
-      Draft (closed m) (643 : UInt64).toNat [.write 0x30 0x33] ∧
+      Draft (closed m) (643 : UInt64).toNat [OdoDrive.Sdhci.clear false] ∧
       OdoDrive.Sdhci.newsOf (closed m).words job =
         [.finished (s.next - 1) (some (512 * (m.words 35).toNat)), .returned (s.next - 1)] ∧
       (closed m).rounds = m.rounds ∧ (∀ j, 34 ≤ j ∧ j ≤ 36 ∨ 128 ≤ j ∧ j < 384 → (closed m).words j = m.words j) := by
-  unfold closed clear news wake phase
+  unfold closed clear send news wake phase
   refine ⟨by same, by state h, ?_, ?_, rfl, ?_⟩
-  · have d := Draft.w (((((((draft m).set 43 (512 * m.get 35 (by decide)) (hi := by decide) (by decide)).set 33 0
+  · have d := Draft.u false (((((((draft m).set 43 (512 * m.get 35 (by decide)) (hi := by decide) (by decide)).set 33 0
       (hi := by decide) (by decide)).set 18 15 (hi := by decide) (by decide)).set 21 never (hi := by decide)
       (by decide)).set 41 4 (hi := by decide) (by decide)).set 42 (last (m.get 23 (by decide))) (hi := by decide)
       (by decide)) 0x30 0x33 643 (by decide) rfl (by decide) (by decide)
     exact d
-  · simp [OdoDrive.Sdhci.newsOf, write, h.next]; have := h.few; omega
+  · simp [OdoDrive.Sdhci.newsOf, h.next]; have := h.few; omega
   · intro j hj
     have hj' : j < 640 := by omega
-    simp only [write]
     rw [put_low (by simpa using hj')]
     simp only [Mem.words_set, UInt64.reduceToNat]
     repeat rw [ite_eq_right (by omega)]
@@ -351,7 +347,7 @@ theorem succeed_does (h : Shows m s) (h0 : m.words 41 = 0) (job : Job)
       rw [k2 hk2]
       have hd := (doubt (m.words 30)).2
       rw [h.written] at hd
-      have hw : (closed m).words 30 = m.words 30 := by simp [closed, clear, write, news, wake, phase]
+      have hw : (closed m).words 30 = m.words 30 := by simp [closed, clear, send, news, wake, phase]
       refine ⟨c1.trans (by same), ?_, (c3.set _ _ (by decide)).finish, ?_, by show (closed m).rounds ≤ _; omega⟩
       · simp only [Mem.get_eq, UInt64.reduceToNat, hw, hd]
         by_cases hx : s.written = .doubtful <;> simp only [hx, ite_true, ite_false] <;> state c2

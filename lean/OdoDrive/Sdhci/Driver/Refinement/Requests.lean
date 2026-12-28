@@ -486,35 +486,34 @@ theorem lay_does (m : M) (n long : UInt64) (h : n.toNat ≤ 128) :
 def Below (j : Nat) : Prop := 2 ≤ j ∧ j < 640
 
 theorem orders_do {m : M} {e : UInt64} {l : List Action} (d : Draft m e.toNat l) (kind first count table : UInt64)
-    (h : e.toNat ≤ 1411) (h1 : first.toNat < 2 ^ 32) (h2 : count.toNat < 2 ^ 32) :
+    (h : e.toNat ≤ 1417) (h1 : first.toNat < 2 ^ 32) (h2 : count.toNat ≤ 65535) :
     Same Below m (orders m e kind first count table h) ∧
       Listed (orders m e kind first count table h) (l ++ [.write 0x58 (table.toNat % 2 ^ 32),
-        .write 0x5c (table.toNat / 2 ^ 32), .write 0x06 count.toNat, .write 0x08 first.toNat,
-        .write 0x0c (if kind = 1 then 0x37 else 0x27), .write 0x0e (if kind = 1 then 0x123a else 0x193a)]) ∧
+        .write 0x5c (table.toNat / 2 ^ 32), .write 0x04 (512 + 65536 * count.toNat), .write 0x08 first.toNat,
+        .write 0x0c (if kind = 1 then 0x123a0037 else 0x193a0027)]) ∧
       (orders m e kind first count table h).rounds = m.rounds := by
   have hl := d.place.1
   have ht := table.toNat_lt
-  have k : ∀ n : UInt64, n.toNat ≤ 18 → (e + n).toNat = e.toNat + n.toNat := fun n hn =>
+  have k : ∀ n : UInt64, n.toNat ≤ 15 → (e + n).toNat = e.toNat + n.toNat := fun n hn =>
     toNat_add_of_le (z := 1432) (by simp; omega)
   have k3 := k 3 (by decide); have k6 := k 6 (by decide); have k9 := k 9 (by decide)
-  have k12 := k 12 (by decide); have k15 := k 15 (by decide); have k18 := k 18 (by decide)
-  simp only [UInt64.reduceToNat] at k3 k6 k9 k12 k15 k18
+  have k12 := k 12 (by decide); have k15 := k 15 (by decide)
+  simp only [UInt64.reduceToNat] at k3 k6 k9 k12 k15
   have v1 : (table % 4294967296).toNat = table.toNat % 2 ^ 32 := UInt64.toNat_mod ..
   have v2 : (table / 4294967296).toNat = table.toNat / 2 ^ 32 := UInt64.toNat_div ..
-  have v5 : (if kind = 1 then (0x37 : UInt64) else 0x27).toNat = if kind = 1 then 0x37 else 0x27 := by split <;> rfl
-  have v6 : (if kind = 1 then (0x123a : UInt64) else 0x193a).toNat = if kind = 1 then 0x123a else 0x193a := by
-    split <;> rfl
+  have v3 : (512 + 65536 * count).toNat = 512 + 65536 * count.toNat := by
+    rw [UInt64.toNat_add, UInt64.toNat_mul]; simp only [UInt64.reduceToNat]; omega
+  have v5 : (if kind = 1 then (0x123a0037 : UInt64) else 0x193a0027).toNat =
+      if kind = 1 then 0x123a0037 else 0x193a0027 := by split <;> rfl
   have d1 := d.w 0x58 (table % 4294967296) (e + 3) (by omega) k3 (by decide) (by omega)
   have d2 := d1.w 0x5c (table / 4294967296) (e + 6) (by omega) (by omega) (by decide) (by omega)
-  have d3 := d2.w 0x06 count (e + 9) (by omega) (by omega) (by decide) h2
+  have d3 := d2.w 0x04 (512 + 65536 * count) (e + 9) (by omega) (by omega) (by decide) (by omega)
   have d4 := d3.w 0x08 first (e + 12) (by omega) (by omega) (by decide) h1
-  have d5 := d4.w 0x0c (if kind = 1 then 0x37 else 0x27) (e + 15) (by omega) (by omega) (by decide)
+  have d5 := d4.w 0x0c (if kind = 1 then 0x123a0037 else 0x193a0027) (e + 15) (by omega) (by omega) (by decide)
     (by rw [v5]; split <;> decide)
-  have d6 := d5.w 0x0e (if kind = 1 then 0x123a else 0x193a) (e + 18) (by omega) (by omega) (by decide)
-    (by rw [v6]; split <;> decide)
-  rw [v1, v2, v5, v6] at d6
+  rw [v1, v2, v3, v5] at d5
   unfold orders
-  refine ⟨?_, lists d6 (by simp), rfl⟩
+  refine ⟨?_, lists d5 (by simp), rfl⟩
   repeat' first
     | exact Same.rfl
     | refine Same.finish ?_ _ (by simp [Below]) (by simp [Below])
@@ -560,8 +559,8 @@ theorem move_does (h : Shows m s) {kind first count n : UInt64} (hn : n.toNat �
       ({ s with next := s.next + 1, loan := some (jobOf m kind first count n)
                 due := OdoDrive.Sdhci.later s.now (configOf m.words).limit
                 wake := OdoDrive.Sdhci.later s.now (configOf m.words).limit, phase := .moving },
-        OdoDrive.Sdhci.move (configOf m.words) first.toNat count.toNat (if kind = 1 then 0x37 else 0x27)
-          (if kind = 1 then 0x123a else 0x193a) (spans m.words 384 n.toNat), [.accepted s.next job]) job 256 := by
+        OdoDrive.Sdhci.move (configOf m.words) first.toNat count.toNat
+          (if kind = 1 then 0x123a0037 else 0x193a0027) (spans m.words 384 n.toNat), [.accepted s.next job]) job 256 := by
   obtain ⟨m1, hm1⟩ : ∃ m1, m1 = noted m kind first count n := ⟨_, rfl⟩
   have w1 : ∀ j, 37 ≤ j → j < 41 ∨ 43 ≤ j → m1.words j = m.words j := by
     intro j a b
@@ -622,7 +621,7 @@ theorem move_does (h : Shows m s) {kind first count n : UInt64} (hn : n.toNat �
     simp [noted, phase, take, news, h.next]
   have cached := cached_iff m
   obtain ⟨t1, -, t3, t4, t5⟩ := tableWords_toNat (long := m.words 12) hn
-  have ends : ∀ {m4 : M} {l : List Action} {e : UInt64} (he : e.toNat ≤ 1411), Draft m4 e.toNat l → Same Low m3 m4 →
+  have ends : ∀ {m4 : M} {l : List Action} {e : UInt64} (he : e.toNat ≤ 1417), Draft m4 e.toNat l → Same Low m3 m4 →
       m4.rounds ≤ m3.rounds + 128 →
       .store (configOf m.words).memory.grant.rings.start (OdoDrive.Sdhci.table (configOf m.words).wide
         (spans m.words 384 n.toNat)) 0 :: OdoDrive.Sdhci.care (configOf m.words) .clean (spans m.words 384 n.toNat) = l →
@@ -630,8 +629,8 @@ theorem move_does (h : Shows m s) {kind first count n : UInt64} (hn : n.toNat �
       ({ s with next := s.next + 1, loan := some (jobOf m kind first count n)
                 due := OdoDrive.Sdhci.later s.now (configOf m.words).limit
                 wake := OdoDrive.Sdhci.later s.now (configOf m.words).limit, phase := .moving },
-        OdoDrive.Sdhci.move (configOf m.words) first.toNat count.toNat (if kind = 1 then 0x37 else 0x27)
-          (if kind = 1 then 0x123a else 0x193a) (spans m.words 384 n.toNat), [.accepted s.next job]) job 256 := by
+        OdoDrive.Sdhci.move (configOf m.words) first.toNat count.toNat
+          (if kind = 1 then 0x123a0037 else 0x193a0027) (spans m.words 384 n.toNat), [.accepted s.next job]) job 256 := by
     intro m4 l e he d a r hl
     obtain ⟨o1, o2, o3⟩ := orders_do d kind first count (m.words 64) he h1 (by omega)
     have all : ∀ j, 2 ≤ j → j < 640 → (orders m4 e kind first count (m.words 64) he).words j = m3.words j :=
@@ -710,7 +709,7 @@ def asked (w : Nat → UInt64) (kind first count n : UInt64) : Job :=
   else .write first.toNat count.toNat (spans w 384 n.toNat)
 
 theorem flush_does (h : Shows m s) (hs : s.next < OdoDrive.Sdhci.never) :
-    Does m (issue (take m 3) 640 43 1 (address m) 0x0d1a (by decide))
+    Does m (issue false (take m 3) 640 43 0x3ff0001 (address m) 0x0d1a0000 (by decide))
       (let s' := { s with next := s.next + 1, loan := some .flush
                           due := OdoDrive.Sdhci.later s.now (configOf m.words).limit
                           wake := OdoDrive.Sdhci.later s.now (configOf m.words).limit }
@@ -731,7 +730,7 @@ theorem flush_does (h : Shows m s) (hs : s.next < OdoDrive.Sdhci.never) :
           h.written, h.fetched, h.quick, h.speed, h.level, h.strikes, next1, configOf]; done)
       | simp [loanOf]
   have d : Draft (take m 3) (640 : UInt64).toNat [] := draft_nil _
-  have g := issue_goes (stage := 43) (signal := 1) (argument := address m) (command := 0x0d1a) t d
+  have g := issue_goes (stage := 43) (signal := 0x3ff0001) (argument := address m) (command := 0x0d1a0000) t false d
     (by decide) (to := .status) rfl (by decide) a.2 (by decide)
   rw [a.1] at g
   exact g.after f (Nat.le_refl _) (by simp [OdoDrive.Sdhci.newsOf, take, news, h.next])

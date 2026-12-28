@@ -1,5 +1,6 @@
 -- SPDX-License-Identifier: MIT
 import OdoDrive.Sdhci.Driver.Theorems.Careful
+import OdoDrive.Sdhci.Driver.Theorems.Paced
 
 /-!
 # The promises of the SD card driver
@@ -61,7 +62,7 @@ theorem took_later {said later middle earlier : List (Said Job)} (h : (tickets t
 theorem Commanded.more {said more : List (Said Job)} {t t1 t2 : Trace} (h : Commanded said t)
     (hs : t <:+ t1) (hn : ∀ x ∈ more, x.trace = t1)
     (hc : ∀ v t', .write command v :: t' <:+ t2 → .write command v :: t' <:+ t ∨
-      bits v 8 6 ∈ allowed ∧ bits v 8 6 ∉ moves) : Commanded (more ++ said) t2 := by
+      bits v 24 6 ∈ allowed ∧ bits v 24 6 ∉ moves) : Commanded (more ++ said) t2 := by
   intro v t' ht
   rcases hc v t' ht with ht | ht
   · refine ⟨(h v t' ht).1, fun hm => ?_⟩
@@ -338,15 +339,15 @@ theorem Inv.later {c : Config} {s : State} {t : Trace} {time : Nat} {said : List
     inv.commands⟩
 
 theorem hear_gives {c : Config} {s : State} {r v k : Nat} (hp : s.phase = .reset)
-    (h : .returned k ∈ (hear c s r v).2.2) : r = softwareReset ∧ ¬ bit v 0 := by
-  by_cases hr : r = softwareReset
+    (h : .returned k ∈ (hear c s r v).2.2) : r = clockControl ∧ ¬ bit v 24 := by
+  by_cases hr : r = clockControl
   · refine ⟨hr, fun hb => ?_⟩
     simp [hear, hr, hp, hb, again, still] at h
   · simp only [hear, hearLines, hearLevel, hr, hp, ite_false] at h
     repeat' split at h
     all_goals simp [still] at h
 
-theorem tick_gives {s : State} {k : Nat} : ¬ .returned k ∈ (tick s).2.2 := by
+theorem tick_gives {c : Config} {s : State} {k : Nat} : ¬ .returned k ∈ (tick c s).2.2 := by
   unfold tick
   repeat' split
   all_goals simp [begin, still, ask, fail, issue]
@@ -435,7 +436,7 @@ theorem always_kempt {c : Config} (valid : c.Valid) {h : History card.driver} (h
     refine all _ fun p f => ?_
     generalize ht : ([] : Trace) = t at f
     induction f with
-    | begins b => subst ht; obtain ⟨_, _, _, _, _, _, _, e, -⟩ := b; cases e
+    | begins b => subst ht; obtain ⟨_, _, _, _, _, _, e, -⟩ := b; cases e
     | moves _ _ ih => exact ih ht
     | stays => cases ht
   | @next h i before ih =>
@@ -445,7 +446,7 @@ theorem always_kempt {c : Config} (valid : c.Valid) {h : History card.driver} (h
     | register r v => exact ih.hears tr r v
     | words a ws first =>
       refine ⟨⟨trivial, ih.careful⟩, fun h1 h2 => ?_⟩
-      exact Hardware.away_next (fun p b => by obtain ⟨_, _, e, -⟩ := begins_with b; cases e) fun p f => absurd f (ih.away h1 h2 p)
+      exact Hardware.away_next (fun p b => by obtain ⟨_, e, -⟩ := begins_with b; cases e) fun p f => absurd f (ih.away h1 h2 p)
     | time n => exact Kempt.ticks (c := c) (s := { h.state with now := max n (State.now h.state) }) ⟨ih.careful, ih.away⟩
 
 /-! ## When it asks to be called -/
@@ -464,7 +465,7 @@ theorem step_in_time (c : Config) (s : State) (i : Input Job) (h : s.InTime) : (
     · exact h
   | words => exact h
   | time n =>
-    show (tick _).1.InTime
+    show (tick c _).1.InTime
     unfold tick
     repeat' split
     all_goals first
@@ -564,7 +565,7 @@ theorem doubt_stays (c : Config) (s : State) (i : Input Job) (h : s.written = .d
   | words => exact .inl h
   | time n =>
     refine .inl ?_
-    show (tick _).1.written = _
+    show (tick c _).1.written = _
     unfold tick
     repeat' split
     all_goals first
@@ -634,16 +635,16 @@ theorem questions_end (c : Config) (s : State) (r v : Nat) : Nearer s (hear c s 
         · exact h a ha
         · cases next <;> simp [Stage.setup] at ha
           all_goals rcases ha with rfl | rfl | rfl <;> rfl
-        · simp at ha; rcases ha with rfl | rfl | rfl <;> rfl)
+        · simp at ha; rcases ha with rfl | rfl | rfl <;> simp)
     cases stage with
     | wires =>
       unfold arrived
       dsimp only
       split
       · intro _; simp [State.patience, speedUp, hp]
-      · exact silent _ (by simp [issue, Stage.setup, clear, Action.asks])
-    | lower => exact silent _ (by simp [arrived, clear, Action.asks])
-    | go | app | select | appWires => exact sends _ _ (by simp [clear, Action.asks])
+      · exact silent _ (by simp [issue, Stage.setup, clear])
+    | lower => exact silent _ (by simp [arrived, clear])
+    | go | app | select | appWires => exact sends _ _ (by simp [clear])
     | _ => intro _; simp [arrived, State.patience, hearing, hp]
   have succeeded : s.phase = .checking → Nearer s (succeed c s) := by
     intro hp
@@ -652,19 +653,19 @@ theorem questions_end (c : Config) (s : State) (r v : Nat) : Nearer s (hear c s 
     · exact silent _ (by intro a ha; rcases List.mem_cons.mp ha with rfl | ha
                          · rfl
                          · obtain ⟨b, rfl⟩ := mem_care ha; rfl)
-    · exact silent _ (by simp [clear, Action.asks])
+    · exact silent _ (by simp [clear])
     · intro _; simp [State.patience, fail, begin, hp]
   have lines : Nearer s (hearLines s v) := by
     unfold hearLines
     repeat' split
     all_goals first
-      | (refine silent _ ?_; simp [still, issue, Stage.setup, Action.asks]; done)
+      | (refine silent _ ?_; simp [still, issue, Stage.setup]; done)
       | (intro _; simp [State.patience, fail, begin, *]; done)
   have level : Nearer s (hearLevel c s v) := by
     unfold hearLevel
     repeat' split
     all_goals first
-      | (refine silent _ ?_; simp [still, issue, Stage.setup, finish, Action.asks]; done)
+      | (refine silent _ ?_; simp [still, issue, Stage.setup, finish]; done)
       | (intro _; simp [State.patience, fail, begin, *]; done)
   unfold hear
   repeat' first
@@ -675,7 +676,7 @@ theorem questions_end (c : Config) (s : State) (r v : Nat) : Nearer s (hear c s 
     | split
     | dsimp only
   all_goals first
-    | (refine silent _ ?_; simp [still, again, issue, Stage.setup, flushed, settled, finish, clear, Action.asks]; done)
+    | (refine silent _ ?_; simp [still, again, issue, Stage.setup, flushed, settled, finish, clear]; done)
     | (intro _; simp [State.patience, fail, begin, setUp, speedUp, *]; done)
     | (intro _; simp only [State.patience, *]; omega)
 
@@ -700,7 +701,7 @@ theorem level_stays (c : Config) (s : State) (i : Input Job) (h : s.level = .low
     · exact h
   | words => exact h
   | time n =>
-    show (tick _).1.level = _
+    show (tick c _).1.level = _
     unfold tick
     repeat' split
     all_goals exact h
@@ -775,6 +776,11 @@ theorem submit_answers (c : Config) (s : State) (job : Job) :
   · cases job <;> rfl
   · rfl
 
+/-- A request whose time is over ends when the driver is called. -/
+theorem ended_late {c : Config} {s : State} (h : Sane s) (hw : s.phase.working = true) (hd : s.due ≤ s.now) (t : Trace)
+    (time : Nat) : s.next - 1 ∈ tickets ended (fresh t time (tick c s).2.2) := by
+  rw [(tick_fate h).2 hw hd]; exact .head _
+
 /-- **Every promise of `Driver.Promise` is kept.** -/
 theorem driver_keeps : card.driver.Promise where
   confined _ _ v h := transferAddresses_in_driverRegion v h
@@ -813,7 +819,7 @@ theorem driver_keeps : card.driver.Promise where
     cases hl
     rw [finished_eq]
     have e : (h.next (d := card.driver) c (.time time)).said =
-      fresh h.trace (max time h.time) (tick { h.state with now := max time (State.now h.state) }).2.2 ++
+      fresh h.trace (max time h.time) (tick c { h.state with now := max time (State.now h.state) }).2.2 ++
         (show List (Said Job) from h.said) :=
       rfl
     rw [e, tickets_append]
@@ -826,9 +832,7 @@ theorem driver_keeps : card.driver.Promise where
         obtain ⟨t0, n0, h1, -, h3, -⟩ := inv.loan job hj
         subst b
         obtain ⟨-, rfl, -⟩ := took_once inv.order ha h1
-        refine List.mem_append_left _ ?_
-        rw [(tick_fate (inv.later time).sane).2 hw]
-        · exact .head _
+        refine List.mem_append_left _ (ended_late (c := c) (inv.later time).sane hw ?_ _ _)
         · show State.due h.state ≤ max time (State.now h.state)
           have : State.due h.state ≤ n + c.limit := by rw [h3 hw]; exact Nat.min_le_left _ _
           exact Nat.le_trans this (Nat.le_trans ht (Nat.le_max_left _ _))
@@ -854,11 +858,12 @@ theorem card_keeps : card.Promise where
   commands_inside c h v happens x t hx := by
     obtain ⟨h1, h2⟩ := (always v happens).commands x t hx
     refine ⟨h1, fun hm => ?_⟩
-    obtain ⟨k, job, t', time, ⟨first, count, hb, o1, o2, o3, o4⟩, h3, h4, h5⟩ := h2 hm
-    refine ⟨first, count, count, job, k, t', time, o1, o2, ?_, h3, h4, fun s hs moved => h5 s hs moved, ?_⟩
+    obtain ⟨k, job, t', time, ⟨first, count, hb, o1, room, o2, o3, o4⟩, h3, h4, h5⟩ := h2 hm
+    refine ⟨first, count, _, job, k, t', time, o1, o2, by unfold bits; omega, ?_, h3, h4, fun s hs moved => h5 s hs moved, ?_⟩
     · rw [ite_eq_right (by simp at hb; omega)]
-      exact ⟨rfl, o3⟩
+      exact ⟨by unfold bits; omega, o3⟩
     · rcases o4 with ⟨o, buffers, rfl⟩ | ⟨o, buffers, rfl⟩ <;> rw [o] <;> simp
+  writes_paced c h i v happens := (paced_step v.clock.1 (always_fast v.clock.1 happens) i).1
   flush_waits c h k k' first count buffers later middle earlier t n t' n' s moved v happens hs _ _ := by
     have inv := always v happens
     rw [finished_eq]

@@ -48,11 +48,12 @@ theorem wrote_word {t : Trace} {x v w : Nat} (h : t.Wrote x v) (h' : t.Word x w)
       · next p => rw [ite_eq_right p] at h'; exact ih h h'
     | write | read | load | board => exact ih h h'
 
-/-- An action that the driver may take, if it writes only these descriptors. -/
+/-- An action that the driver may take, if it writes only these descriptors. It has no use for a pause. -/
 def Fine (c : Config) (t : Trace) (P : Nat → Prop) : Action → Prop
   | .write r v => Aim c r v ∧ (r = control → bit v 2 ∨ bit v 3 → Set c t)
   | .store at_ ws last => ∃ i a b h, i < c.entries ∧ at_ = c.place i ∧ ws = c.words a b h ∧ last = c.last i ∧
       Okay c i a b (if c.wide then h else 0) ∧ P i
+  | .paced .. => False
   | _ => True
 
 /-- What stays as it was. -/
@@ -85,7 +86,7 @@ theorem Keeps.set (k : Keeps c P t t') (h : Set c t) : Set c t' :=
 theorem Fine.later {a : Action} (k : Keeps c P t t') (h : Fine c t P a) : Fine c t' P a := by
   cases a with
   | write r v => exact ⟨h.1, fun e b => k.set (h.2 e b)⟩
-  | store => exact h
+  | store | paced => exact h
   | _ => trivial
 
 /-- An answer to a question changes nothing. -/
@@ -108,6 +109,7 @@ theorem keeps_action {a : Action} (h : Fine c t P a) : Keeps c P t (a.event.toLi
   | board r v =>
     exact ⟨List.suffix_cons _ _, fun k => ⟨trivial, k⟩, Told.more, fun _ => id, fun _ h v hv => h v (register_board.mp hv),
       fun _ _ _ _ _ => id⟩
+  | paced => exact h.elim
   | read | load | clean | refresh => exact .rfl
 
 theorem keeps_actions {l : List Action} (h : ∀ a ∈ l, Fine c t P a) : Keeps c P t (added l ++ t) := by

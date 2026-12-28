@@ -79,10 +79,10 @@ theorem Given.careful (z : c.Sizes) (k : t.Kept (Allows c)) {i a b h l : Nat} (g
 
 /-! ## What the actions do -/
 
-/-- An action that writes only a known register, and no descriptor. -/
+/-- An action that writes only a known register, and no descriptor. This driver has no use for a pause. -/
 def Light : Action → Prop
   | .write r _ => Known r
-  | .store .. => False
+  | .store .. | .paced .. => False
   | _ => True
 
 theorem known_other {r : Nat} (h : r ∈ [control, dma, transmitStatus, receiveHigh, transmitHigh, configuration, userPins,
@@ -98,7 +98,7 @@ theorem light_does {l : List Action} (h : ∀ a ∈ l, Light a) :
     have ha := h a (.head _)
     cases a with
     | write r v => exact ⟨fun k => i1 ⟨ha, k⟩, fun i g => i2 i (Given.more (e := .write r v) g nofun)⟩
-    | store => exact ha.elim
+    | store | paced => exact ha.elim
     | board r v => exact ⟨fun k => i1 ⟨trivial, k⟩, fun i g => i2 i (Given.more (e := .board r v) g nofun)⟩
     | _ => exact ⟨i1, i2⟩
 
@@ -116,15 +116,24 @@ theorem Resting.next {e : Event} (h : Resting t) (off : ∀ v, Register (e :: t)
   have := off v h1
   split at h2 <;> simp_all
 
-theorem Resting.acts (h : Resting t) {l : List Action} (hl : ∀ a ∈ l, ∀ v, a ≠ .write control v) : Resting (added l ++ t) := by
+/-- An action that does not let the controller receive or send. -/
+def Quiet : Action → Prop
+  | .write r _ => r ≠ control
+  | .paced .. => False
+  | _ => True
+
+theorem quiet_other {r v : Nat} (h : r ≠ control) : Quiet (.write r v) := h
+
+theorem Resting.acts (h : Resting t) {l : List Action} (hl : ∀ a ∈ l, Quiet a) : Resting (added l ++ t) := by
   induction l generalizing t with
   | nil => exact h
   | cons a l ih =>
     rw [added_cons, List.append_assoc]
     refine ih ?_ fun a ha => hl a (.tail _ ha)
     cases a with
+    | paced => exact (hl _ (.head _)).elim
     | write r v =>
-      have hr : r ≠ control := fun e => hl _ (.head _) v (by rw [e])
+      have hr : r ≠ control := hl _ (.head _)
       exact h.next fun w hw => by rw [register_write, ite_eq_right hr] at hw; exact h.off w hw
     | store => exact h.next fun w hw => h.off w (register_store.mp hw)
     | board => exact h.next fun w hw => h.off w (register_board.mp hw)
@@ -158,7 +167,7 @@ theorem Kempt.halts (k : t.Kept hardware.Careful) (hp : s.phase = halting) : Kem
 /-- Nothing changes but what no fact is about. -/
 theorem Kempt.acts (k : Kempt c s t) (e : s'.receive = s.receive ∧ s'.receiving = s.receiving ∧ s'.send = s.send ∧ s'.sending = s.sending)
     (hs : s'.phase = s.phase ∧ s'.step = s.step) {l : List Action} (h : ∀ a ∈ l, Light a)
-    (hc : s.phase ≠ running → ∀ a ∈ l, ∀ v, a ≠ .write control v) : Kempt c s' (added l ++ t) := by
+    (hc : s.phase ≠ running → ∀ a ∈ l, Quiet a) : Kempt c s' (added l ++ t) := by
   have d := light_does (c := c) (t := t) h
   have busy : ∀ i, Busy c s' i ↔ Busy c s i := fun i => by unfold Busy; rw [e.1, e.2.1, e.2.2.1, e.2.2.2]
   refine ⟨d.1 k.careful, fun h1 h2 => ?_, fun h1 i hi => ?_, fun h1 i hi => ?_, fun h1 i hi hb => ?_⟩ <;> rw [hs.1] at h1
@@ -195,8 +204,8 @@ macro "light" : tactic =>
 /-- Shows that none of some actions writes to Network Control. -/
 macro "silent" : tactic =>
   `(tactic| repeat' first
-    | exact fun _ => nofun
-    | exact fun _ h => absurd (Action.write.inj h).1 (by decide)
+    | exact trivial
+    | exact quiet_other (by decide)
     | exact List.forall_mem_nil _
     | refine List.forall_mem_cons.mpr ⟨?_, ?_⟩)
 
@@ -221,7 +230,7 @@ macro "same" k:term : tactic =>
 
 /-- From a phase in which the controller stands still to another, without a store. -/
 theorem Kempt.phases (k : Kempt c s t) (hp : s.phase ≠ running ∧ s.phase ≠ halting) (hr : s'.phase ≠ running) {l : List Action}
-    (h : ∀ a ∈ l, Light a) (hc : ∀ a ∈ l, ∀ v, a ≠ .write control v) (partly : s'.phase = filling → s'.step = 0)
+    (h : ∀ a ∈ l, Light a) (hc : ∀ a ∈ l, Quiet a) (partly : s'.phase = filling → s'.step = 0)
     (all : s'.phase = pointing → ∀ i, i < c.receives + c.sends → Given c t i) : Kempt c s' (added l ++ t) := by
   have d := light_does (c := c) (t := t) h
   exact ⟨d.1 k.careful, fun _ _ => (k.rests hp.1 hp.2).acts hc, fun h' i hi => by rw [partly h'] at hi; exact absurd hi (Nat.not_lt_zero i),
@@ -322,8 +331,7 @@ theorem Kempt.readies (z : c.Sizes) (k : Kempt c s t) (v : Nat) : Kempt c (ready
         exact ⟨.inr ⟨s.step, by omega, .inl rfl⟩, .inr ⟨s.step, by omega, .inr (.inl rfl)⟩,
           .inr ⟨s.step, by omega, .inr (.inr (.inl rfl))⟩, trivial, List.forall_mem_nil _⟩
       · simp only [List.forall_mem_cons]
-        exact ⟨fun _ h => f1 (Action.write.inj h).1, fun _ h => f2 (Action.write.inj h).1, fun _ h => f3 (Action.write.inj h).1,
-          fun _ => nofun, List.forall_mem_nil _⟩
+        exact ⟨f1, f2, f3, trivial, List.forall_mem_nil _⟩
     · refine k.phases ph (by exact ph.1) ?_ ?_ (by exact fun h => absurd (hp.symm.trans h) (by decide)) fun _ => k.all hp
       · unfold Config.lasts
         rw [List.forall_mem_append]
@@ -363,10 +371,10 @@ theorem Kempt.halteds (g : Good c s t time loans) (k : Kempt c s t) (v : Nat) :
         split at h2 <;> simp_all
       have l : (∀ a ∈ Action.write configuration (c.setup 0) :: (if c.hasPins then [Action.write userPins c.pins] else []) ++ [.read status],
           Light a) ∧ ∀ a ∈ Action.write configuration (c.setup 0) :: (if c.hasPins then [Action.write userPins c.pins] else []) ++
-            [.read status], ∀ v, a ≠ .write control v := by
+            [.read status], Quiet a := by
         simp only [List.cons_append, List.forall_mem_cons, List.forall_mem_append]
-        refine ⟨⟨light_other (by decide), ?_, trivial, List.forall_mem_nil _⟩, fun _ h => absurd (Action.write.inj h).1 (by decide), ?_,
-          fun _ => nofun, List.forall_mem_nil _⟩
+        refine ⟨⟨light_other (by decide), ?_, trivial, List.forall_mem_nil _⟩, (by decide : configuration ≠ control), ?_,
+          trivial, List.forall_mem_nil _⟩
         · split <;> light
         · split <;> silent
       exact ⟨(light_does (c := c) l.1).1 ⟨trivial, k.careful⟩, fun _ _ => rest.acts l.2, fun h => absurd (show still = filling from h) (by decide),

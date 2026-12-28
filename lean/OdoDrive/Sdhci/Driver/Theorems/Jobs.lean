@@ -190,9 +190,9 @@ theorem hear_fate {c : Config} {s : State} (h : Sane s) (r v : Nat) : Fate s (he
     exact fate_start h (by rw [hp]; rfl) (by simp [hp]) rfl rfl rfl rfl
 
 /-- Whenever the driver is called, too. If the time of an open request is over, it fails. -/
-theorem tick_fate {s : State} (h : Sane s) :
-    Fate s (tick s) ∧ (s.phase.working = true → s.due ≤ s.now →
-      (tick s).2.2 = [.finished (s.next - 1) none]) := by
+theorem tick_fate {c : Config} {s : State} (h : Sane s) :
+    Fate s (tick c s) ∧ (s.phase.working = true → s.due ≤ s.now →
+      (tick c s).2.2 = [.finished (s.next - 1) none]) := by
   have same : Fate s (still s) := fate_still h rfl rfl rfl rfl rfl
   have asked : ∀ r, Fate s (ask s r) := fun r => fate_still h rfl rfl rfl rfl rfl
   constructor
