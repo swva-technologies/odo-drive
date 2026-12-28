@@ -33,7 +33,7 @@ theorem closer_keeps : closer.Promise := by
   have both : ∀ words : Nat → UInt64, said (close ⟨words, 0⟩).words = OdoDrive.Smmu.close (closingOf words) ∧ (close ⟨words, 0⟩).rounds = 0 := by
     intro words
     have z : ∀ x : UInt64, x ≠ 0 ↔ x.toNat ≠ 0 := fun x => not_congr UInt64.toNat_inj.symm
-    refine same (not_congr ?_) (same ?_ ⟨rfl, rfl⟩ ⟨rfl, rfl⟩) (same (z _) ⟨rfl, rfl⟩ (same (z _) ⟨rfl, rfl⟩ (same ?_ ⟨rfl, rfl⟩ ⟨rfl, rfl⟩)))
+    refine same (not_congr ?_) (same ?_ ⟨rfl, rfl⟩ ⟨rfl, rfl⟩) (same (z _) (same UInt64.toNat_inj.symm ⟨rfl, rfl⟩ ⟨rfl, rfl⟩) (same (z _) (same UInt64.toNat_inj.symm ⟨rfl, rfl⟩ ⟨rfl, rfl⟩) (same ?_ ⟨rfl, rfl⟩ ⟨rfl, rfl⟩)))
     · rw [← UInt64.toNat_inj, UInt64.toNat_mod, UInt64.toNat_div]; exact .rfl
     · show words 0 / 2147483648 % 2 = 1 ↔ (words 0).toNat.testBit 31 = true
       rw [Nat.testBit_eq_decide_div_mod_eq, decide_eq_true_eq, ← UInt64.toNat_inj, UInt64.toNat_mod, UInt64.toNat_div]; exact .rfl

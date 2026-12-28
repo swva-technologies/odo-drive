@@ -56,6 +56,16 @@ structure Aimed (c : Config) (t : Trace) : Prop where
   /-- The queue. -/
   orders : Fixed t ordersLow (low c.orders + 2) ∧ Fixed t ordersHigh (high c.orders)
 
+/-- Every walk that may be on its way began in the driver's table of streams. -/
+def Sure (c : Config) (t : Trace) : Prop := ∀ lo hi size, Streams t lo hi size → lo = low c.table ∧ hi = high c.table ∧ size = c.depth
+
+theorem Quiet.sure (q : Quiet t) : Sure c t := fun _ _ _ h => absurd h (q _ _ _)
+
+theorem Sure.stays {e : Event} (h : Sure c t) (a : Aimed c (e :: t)) : Sure c (e :: t) := by
+  rintro lo hi size (⟨v, -, -, h1, h2, h3⟩ | ⟨-, x⟩)
+  · exact ⟨(a.streams.1 _).mp h1, (a.streams.2.1 _).mp h2, (a.streams.2.2 _).mp h3⟩
+  · exact h _ _ _ x
+
 /-- The orders are there. -/
 def Orders (c : Config) (t : Trace) : Prop := ∀ k, k < 16 → t.Wrote (c.orders + 4 * k) (flush.getD k 0)
 
@@ -63,6 +73,8 @@ def Orders (c : Config) (t : Trace) : Prop := ∀ k, k < 16 → t.Wrote (c.order
 
 theorem queue_says (c : Config) : (c.queue = 8 ∧ c.chip.ats = false ∨ c.queue = 0x18 ∧ c.chip.ats = true) := by
   unfold Config.queue; cases c.chip.ats <;> simp
+
+theorem queue_off (c : Config) : bit c.queue 0 = false := by rcases queue_says c with ⟨q, -⟩ | ⟨q, -⟩ <;> rw [q] <;> decide
 
 theorem orders_page (z : c.Sizes) : c.orders % 4096 = 0 := by
   have := z.places (key := 0) z.devices.1
@@ -86,7 +98,7 @@ theorem kind_says (z : c.Sizes) : c.kind / 2 ^ 19 = 1 ∧ bits c.kind 14 2 = 0 �
 
 /-- An entry of ours is one that is described. -/
 theorem ours_plain (z : c.Sizes) {key : Nat} {w : Nat → Nat} (hk : key < c.devices) (h0 : w 0 = valid)
-    (h : ∀ k, 1 ≤ k → k < 16 → w k = (c.words key valid).getD k 0) : Plain w ∧ wide (w 6) (w 7) = c.root key ∧
+    (h : ∀ k, 1 ≤ k → k < 16 → w k = (c.words key valid).getD k 0) : Plain c.chip w ∧ wide (w 6) (w 7) = c.root key ∧
       2 ^ (34 - bits (w 5) 0 6) = 2 ^ (c.memory.addressBits - 30) := by
   have b := z.bits.1
   have d := z.devices
@@ -102,7 +114,7 @@ theorem ours_plain (z : c.Sizes) {key : Nat} {w : Nat → Nat} (hk : key < c.dev
   · intro k hk m
     simp only [List.mem_cons, List.not_mem_nil, or_false] at m
     rcases m with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact h _ (by decide) (by decide)
-  · rw [h5, k4]; omega
+  · have := z.bits.2; rw [h5, k4]; omega
   · rw [h7]; unfold high; omega
   · rw [h6, h7, wide_low_high]
   · rw [h5, k4]; congr 1; omega
@@ -112,13 +124,16 @@ theorem ours_plain (z : c.Sizes) {key : Nat} {w : Nat → Nat} (hk : key < c.dev
 theorem div_mul_self {a b : Nat} (h : a % b = 0) : a / b * b = a := Nat.div_mul_cancel (Nat.dvd_of_mod_eq_zero h)
 
 /-- With these settings the SMMU does nothing that is not described. -/
-theorem not_strange (z : c.Sizes) (a : Aimed c t) {w : Nat} (h : Fixed t control w) (hw : w = c.queue ∨ w = c.queue + 1) : ¬ Strange c.chip t := by
+theorem not_strange (z : c.Sizes) (pt : ¬ Hasty t) (a : Aimed c t) {w : Nat} (h : Fixed t control w) (hw : w = 0 ∨ w = c.queue ∨ w = c.queue + 1) : ¬ Strange c.chip t := by
   have d := z.depth
-  rintro (⟨v, hv, h0, h1⟩ | ⟨v, lo, -, -, hl, h2⟩ | ⟨v, size, -, -, hs, h2⟩)
-  · rw [(h v).mp hv] at h1
+  rintro (⟨v, hv, h0, h1⟩ | ⟨v, lo, -, -, hl, h2⟩ | ⟨v, size, -, -, hs, h2⟩ | x)
+  · rw [(h v).mp hv] at h1 h0
+    rcases hw with hw | hw
+    · exact h0 hw
     rcases queue_says c with ⟨q, ats⟩ | ⟨q, ats⟩ <;> rcases hw with rfl | rfl <;> rw [q, ats] at h1 <;> revert h1 <;> decide
   · rw [(a.orders.1 lo).mp hl] at h2; exact h2 (orders_low z).1
   · rw [(a.streams.2.2 size).mp hs] at h2; omega
+  · exact pt x
 
 /-- The orders are harmless. -/
 theorem flush_harmless (o : Orders c t) {k : Nat} {w : Nat → Nat} (hk : k < 4) (h : Order t c.orders k w) : Harmless w := by
@@ -131,18 +146,16 @@ theorem flush_harmless (o : Orders c t) {k : Nat} {w : Nat → Nat} (hk : k < 4)
   rcases this with rfl | rfl | rfl | rfl <;> rw [e] <;> decide
 
 /-- While only orders are carried out, the SMMU is at the queue. -/
-theorem walks_queue (z : c.Sizes) (a : Aimed c t) (o : Orders c t) (h : Fixed t control c.queue) {p : Place} (w : Walk c.chip t p) :
+theorem walks_queue (z : c.Sizes) (pt : ¬ Hasty t) (a : Aimed c t) (o : Orders c t) (h : Fixed t control c.queue) (qt : Quiet t) {p : Place} (w : Walk c.chip t p) :
     p = .orders c.orders := by
-  have ns := not_strange z a h (.inl rfl)
-  have no : ∀ v, Register t control v → ¬ bit v 0 := fun v hv => by
-    rw [(h v).mp hv]; rcases queue_says c with ⟨q, -⟩ | ⟨q, -⟩ <;> rw [q] <;> decide
+  have ns := not_strange z pt a h (.inr (.inl rfl))
   induction w with
   | strange x => exact absurd x ns
   | orders q =>
     obtain ⟨v, lo, hi, -, -, h1, h2, -, rfl⟩ := q
     rw [(a.orders.1 lo).mp h1, (a.orders.2 hi).mp h2, (orders_low z).2]
   | order w hk ho hh ih => cases ih; exact absurd (flush_harmless o hk ho) hh
-  | streams h1 h2 => exact absurd h2 (no _ h1)
+  | streams h => exact absurd h (qt _ _ _)
   | entry _ _ _ _ _ ih => cases ih
   | odd _ _ _ _ _ ih => cases ih
   | root _ _ _ _ ih => cases ih
@@ -151,17 +164,18 @@ theorem walks_queue (z : c.Sizes) (a : Aimed c t) (o : Orders c t) (h : Fixed t 
   | page _ _ _ _ _ _ ih => cases ih
   | shared _ _ _ _ _ ih => cases ih
 
-/-- With the control register at zero a walk begins nowhere. -/
-theorem walks_off (h : Fixed t control 0) {p : Place} (w : Walk c.chip t p) : False := by
+/-- With the control register at zero, and nothing on its way, a walk begins nowhere. -/
+theorem walks_off (pt : ¬ Hasty t) (h : Fixed t control 0) (qt : Quiet t) {p : Place} (w : Walk c.chip t p) : False := by
   have no : ∀ v n, Register t control v → ¬ bit v n := fun v n hv => by rw [(h v).mp hv]; simp
   induction w with
   | strange x =>
-    rcases x with ⟨v, hv, h0, -⟩ | ⟨v, lo, hv, hb, -⟩ | ⟨v, size, hv, hb, -⟩
+    rcases x with ⟨v, hv, h0, -⟩ | ⟨v, lo, hv, hb, -⟩ | ⟨v, size, hv, hb, -⟩ | x
     · exact h0 ((h v).mp hv)
     · exact no _ _ hv hb
     · exact no _ _ hv hb
+    · exact pt x
   | orders q => obtain ⟨v, lo, hi, hv, hb, -⟩ := q; exact no _ _ hv hb
-  | streams h1 h2 => exact no _ _ h1 h2
+  | streams h => exact qt _ _ _ h
   | order _ _ _ _ ih => exact ih
   | entry _ _ _ _ _ ih => exact ih
   | odd _ _ _ _ _ ih => exact ih
@@ -178,14 +192,14 @@ theorem table_words {key level first base count i lo hi : Nat} (m : Mapped c s t
   have r := m.tables key l level first base count i tb h
   ⟨r.1 _ h1, r.2 _ h2⟩
 
-/-- **A walk leads only where the driver planned.** -/
-theorem walks (z : c.Sizes) (a : Aimed c t) (o : Orders c t) (h : Fixed t control (c.queue + 1)) (m : Mapped c s t)
+/-- **A walk leads only where the driver planned,** also one that is still on its way after the SMMU stopped. -/
+theorem walks (z : c.Sizes) (pt : ¬ Hasty t) (a : Aimed c t) (o : Orders c t) {x : Nat} (h : Fixed t control x) (hx : x = 0 ∨ x = c.queue ∨ x = c.queue + 1) (sr : Sure c t) (m : Mapped c s t)
     (fits : ∀ key, Linked c s key → (s.slots key).Fits c)
     (sole : ∀ i j, Linked c s i → Linked c s j → (s.slots i).stream = (s.slots j).stream → i = j) {p : Place} (w : Walk c.chip t p) : Ours c s p := by
-  have ns := not_strange z a h (.inr rfl)
+  have ns := not_strange z pt a h hx
   -- The words of an entry of ours.
   have words : ∀ {key : Nat} {w : Nat → Nat}, Linked c s key → (∀ k, k < 16 → Held t (c.entry (s.slots key).stream + 4 * k) (w k)) → bit (w 0) 0 →
-      Plain w ∧ wide (w 6) (w 7) = c.root key ∧ 2 ^ (34 - bits (w 5) 0 6) = 2 ^ (c.memory.addressBits - 30) := fun {key w} l hw hb => by
+      Plain c.chip w ∧ wide (w 6) (w 7) = c.root key ∧ 2 ^ (34 - bits (w 5) 0 6) = 2 ^ (c.memory.addressBits - 30) := fun {key w} l hw hb => by
     refine ours_plain z l.1.1 ?_ fun k h1 h2 => m.entry key l k h1 h2 _ (hw k h2)
     rcases m.first key l (w 0) (hw 0 (by decide)) with h | h
     · exact h
@@ -197,8 +211,9 @@ theorem walks (z : c.Sizes) (a : Aimed c t) (o : Orders c t) (h : Fixed t contro
     show _ = c.orders
     rw [(a.orders.1 lo).mp h1, (a.orders.2 hi).mp h2, (orders_low z).2]
   | order w hk ho hh ih => cases ih; exact absurd (flush_harmless o hk ho) hh
-  | streams h1 h2 h3 h4 h5 =>
-    rw [(a.streams.1 _).mp h3, (a.streams.2.1 _).mp h4, (a.streams.2.2 _).mp h5, wide_low_high, div_mul_self z.aligned]
+  | streams h =>
+    obtain ⟨rfl, rfl, rfl⟩ := sr _ _ _ h
+    rw [wide_low_high, div_mul_self z.aligned]
     exact ⟨rfl, rfl⟩
   | @entry base count stream v name _ hs hv hb hn ih =>
     obtain ⟨rfl, rfl⟩ := ih
@@ -309,7 +324,7 @@ theorem reaches_all (z : c.Sizes) (a : Aimed c t) (h : Fixed t control (c.queue 
     (hx : (s.slots key).start ≤ x ∧ x < (s.slots key).start + (s.slots key).length ∨ (s.slots key).data ≤ x ∧ x < (s.slots key).data + (s.slots key).size) :
     Reaches c.chip t (s.slots key).stream x x := by
   have b0 : bit (c.queue + 1) 0 = true := by rcases queue_says c with ⟨q, -⟩ | ⟨q, -⟩ <;> rw [q] <;> decide
-  have w1 := Walk.streams (chip := c.chip) h.is b0 a.streams.1.is a.streams.2.1.is a.streams.2.2.is
+  have w1 := Walk.streams (chip := c.chip) (streams_now h.is b0 a.streams.1.is a.streams.2.1.is a.streams.2.2.is)
   rw [wide_low_high, div_mul_self z.aligned] at w1
   have w2 := w1.entry hs hv (by decide) (m.entry key l 4 (by decide) (by decide)).held
   have words : ∀ k, k < 16 → Held t (c.entry (s.slots key).stream + 4 * k) ((c.words key valid).getD k 0) := fun k hk => by
@@ -378,7 +393,7 @@ theorem fixed_first : Fixed [] control 0 := fun _ => ⟨fun h => h rfl, fun h _ 
 
 theorem kept_fine (k : t.Kept (Allows c)) {p : Place} (w : Walk c.chip t p) : Fine c p := by
   cases t with
-  | nil => exact (walks_off fixed_first w).elim
+  | nil => exact (walks_off id fixed_first quiet_first w).elim
   | cons e t => exact k.1.1 p w
 
 theorem Fine.named (z : c.Sizes) {p : Place} (h : Fine c p) :

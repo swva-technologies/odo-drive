@@ -21,7 +21,7 @@ pub struct Settings {
     /// How many devices can have memory at a time: 1 to 16.
     pub devices: usize,
     /// How long the SMMU may take to carry out orders, in microseconds. When it takes longer, all requests end and it is started
-    /// again.
+    /// again. For being switched on or off it may take as long as it likes, because it cannot be told anything else meanwhile.
     pub limit: u64,
     /// Whether the SMMU reads its tables with the caches. If so, the memory for its tables is mapped as normal memory that the caches may
     /// hold, and nothing has to be cleaned. An SMMU that cannot do that is refused.

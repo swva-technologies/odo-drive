@@ -21,8 +21,10 @@ written, but for the word that says whether an entry is valid.
 **An entry becomes valid in two steps.** The SMMU may read its words at different times. So the driver writes all of it while it is not valid, has
 the SMMU forget what it read, and only then sets the bit.
 
-**One thing at a time.** Memory is lent, or a device cut off, while nothing else goes on. If the SMMU does not answer in time, all requests fail, it is told to
-stop, and only when it has shown that does the memory come back. Then the driver starts it again.
+**One thing at a time.** Memory is lent, or a device cut off, while nothing else goes on. If the SMMU does not answer in time, all requests fail, and it is told
+to stop. Requests of devices that it took in before may still be on their way then. So the driver has it carry out orders again, but translate nothing, and flushes it.
+Only after that does the memory come back. Then the SMMU stops once more, and the driver starts it anew. If it does not get so far, the driver tries again, and the memory
+stays lent.
 -/
 
 namespace OdoDrive.Smmu
@@ -93,6 +95,12 @@ abbrev opening : Nat := 7
 abbrev cutting : Nat := 8
 /-- The SMMU was told to stop. The driver waits until it has. -/
 abbrev halting : Nat := 9
+/-- It has stopped, and was told to take orders again, but not to translate. -/
+abbrev resuming : Nat := 10
+/-- It forgets everything, and ends what is still on its way. -/
+abbrev emptying : Nat := 11
+/-- All memory is back. The SMMU was told to stop, so that everything can begin anew. -/
+abbrev resting : Nat := 12
 
 /-- What the driver remembers. -/
 structure State where
@@ -237,10 +245,12 @@ def Config.keys (c : Config) (s : State) (since : Nat) : List Nat :=
 /-- Their tickets. -/
 def tickets (c : Config) (s : State) (since : Nat) : List Nat := (c.keys s since).map fun key => (s.slots key).mark - 1
 
-/-- The SMMU has to stop. Every request ends, and the memory stays lent until it has. -/
-def fail (c : Config) (s : State) : Answer :=
-  ({ s with phase := halting, rest := later s.now 1000, due := never }, [.write control 0, .read controlDone],
-    (tickets c s s.since).map fun k => .finished k none)
+/-- The SMMU has to stop, and the driver looks whether it has. An SMMU may pass over a change while it is busy with the one before, so it is told each time. -/
+def stop (s : State) (phase : Nat) (news : List (News Job)) : Answer :=
+  ({ s with phase, rest := later s.now 1000, due := never }, [.write control 0, .read controlDone], news)
+
+/-- Every request ends. The memory stays lent until nothing can be on its way there. -/
+def fail (c : Config) (s : State) : Answer := stop s halting ((tickets c s s.since).map fun k => .finished k none)
 
 /-- What the driver writes to the register that says what runs, before anything is translated: the queue, and the check of addresses that devices say they
 have translated. -/
@@ -260,6 +270,11 @@ def begin_ (c : Config) (s : State) : Answer :=
     [.write attributes (if c.cached then 0xd75 else 0), .write options 4, .write streamsLow (low c.table), .write streamsHigh (high c.table),
       .write streamsSize c.depth, .write ordersLow (low c.orders + 2), .write ordersHigh (high c.orders), .write ordersEnd 0, .write ordersDone 0,
       .write control c.queue], [])
+
+/-- The SMMU has stopped. Its queue begins anew, and it takes orders, but translates nothing. It still knows where everything is. -/
+def resume (c : Config) (s : State) : Answer :=
+  ({ s with phase := resuming, bell := 0, rest := later s.now 10, due := later s.now c.limit },
+    [.write ordersEnd 0, .write ordersDone 0, .write control c.queue], [])
 
 /-! ## Requests -/
 
@@ -334,6 +349,8 @@ def forgot (c : Config) (s : State) : Answer :=
     let y := s.slots c.devices
     ({ (s.put s.key { x with mark := 0 }).put c.devices { y with mark := 0 } with phase := running, rest := never, due := never }, [],
       [.finished (x.mark - 1) (some 0), .returned (x.mark - 1), .finished (y.mark - 1) (some 0), .returned (y.mark - 1)])
+  else if s.phase = emptying then
+    ({ s with phase := resting, rest := later s.now 10, due := never, since := s.serial }, [.write control 0], (tickets c s s.since).map .returned)
   else quiet s
 
 /-- A register was read. Two are ever asked for: how far orders were carried out, and what runs. -/
@@ -344,14 +361,19 @@ def heard (c : Config) (s : State) (register v : Nat) : Answer :=
     if s.phase = starting then if bits v 0 5 = c.queue then flushed c s clearing [] [] else quiet s
     else if s.phase = enabling then
       if bits v 0 5 = c.queue + 1 then ({ s with phase := running, rest := never, due := never }, [], []) else quiet s
-    else if s.phase = halting then
-      if bits v 0 5 = 0 then
-        ({ s with phase := filling, step := 0, rest := s.now, since := s.serial }, [], (tickets c s s.since).map .returned)
-      else quiet s
+    else if s.phase = halting then if bits v 0 5 = 0 then resume c s else quiet s
+    else if s.phase = resuming then if bits v 0 5 = c.queue then flushed c s emptying [] [] else quiet s
+    else if s.phase = resting then if bits v 0 5 = 0 then ({ s with phase := filling, step := 0, rest := s.now }, [], []) else quiet s
     else quiet s
   else quiet s
 
 /-! ## Time -/
+
+/-- The phases in which a change of what runs has to take effect. Until then it is not changed again, however long that takes: the SMMU could settle for
+any of the values. No memory of a device is in use then that could come back sooner in another way. -/
+def Changing (phase : Nat) : Prop := phase = starting ∨ phase = enabling ∨ phase = halting ∨ phase = resuming ∨ phase = resting
+
+instance (phase : Nat) : Decidable (Changing phase) := by unfold Changing; infer_instance
 
 /-- What there is to do at this time. -/
 def passed (c : Config) (s : State) : Answer :=
@@ -364,9 +386,11 @@ def passed (c : Config) (s : State) : Answer :=
     let x := s.slots s.key
     if s.step < c.pieces then ({ s with step := s.step + 1, rest := s.now, due := never }, [c.piece s.key x s.step], [])
     else flushed c s settling [.store (c.entry x.stream) (c.words s.key void) 0] []
-  else if s.phase = halting then ({ s with rest := later s.now 1000 }, [.read controlDone], [])
-  else if s.due ≤ s.now then fail c s
-  else ({ s with rest := later s.now 10 }, [.read (if s.phase = starting ∨ s.phase = enabling then controlDone else ordersDone)], [])
+  else if Changing s.phase then
+    if s.due ≤ s.now ∨ s.due = never then ({ s with rest := later s.now 1000, due := never }, [.read controlDone], [])
+    else ({ s with rest := later s.now 10 }, [.read controlDone], [])
+  else if s.due ≤ s.now then if s.phase < halting then fail c s else stop s halting []
+  else ({ s with rest := later s.now 10 }, [.read ordersDone], [])
 
 /-- It is now this late. -/
 def tick (c : Config) (s : State) (now : Nat) : Answer := passed c { s with now := max now s.now }
@@ -382,7 +406,7 @@ def step (c : Config) (s : State) (i : Input Job) : Answer :=
 /-- Whether the device with this stream has its memory. -/
 def opened (c : Config) (s : State) (stream : Nat) : Bool :=
   let key := s.find stream c.devices c.devices
-  decide (s.phase ≠ halting ∧ key < c.devices ∧ (s.slots key).link = 2)
+  decide (s.phase < halting ∧ key < c.devices ∧ (s.slots key).link = 2)
 
 /-- The driver. -/
 abbrev guard : Guard where

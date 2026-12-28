@@ -105,6 +105,56 @@ theorem held_stored {a l v w : Nat} (h : Held (.store a [v] l :: t) a w) : w = v
     simpa using this.symm
   · exact .inr h.2
 
+/-! ## Where walks may begin -/
+
+/-- No walk may begin, nor is one on its way that began before. -/
+def Quiet (t : Trace) : Prop := ∀ low high size, ¬ Streams t low high size
+
+theorem quiet_first : Quiet [] := fun _ _ _ => id
+
+/-- It stays so while the SMMU does not translate. -/
+theorem Quiet.stays (q : Quiet t) {v : Nat} (h : Fixed (e :: t) control v) (b : bit v 0 = false) : Quiet (e :: t) := by
+  rintro low high size (⟨w, hw, b', -⟩ | ⟨-, x⟩)
+  · rw [(h w).mp hw, b] at b'; cases b'
+  · exact q _ _ _ x
+
+/-- **A flush while the SMMU does not translate** ends every walk. -/
+theorem flushed_quiet (f : Flushes e t) {v : Nat} (h : Fixed (e :: t) control v) (b : bit v 0 = false) : Quiet (e :: t) := by
+  rintro low high size (⟨w, hw, b', -⟩ | ⟨x, -⟩)
+  · rw [(h w).mp hw, b] at b'; cases b'
+  · exact x f
+
+/-- While the SMMU translates, walks begin where its registers say. -/
+theorem streams_now {v low high size : Nat} (h : Register t control v) (b : bit v 0) (h1 : Register t streamsLow low) (h2 : Register t streamsHigh high)
+    (h3 : Register t streamsSize size) : Streams t low high size := by
+  cases t with
+  | nil => rw [show v = 0 from h rfl] at b; exact absurd b (by decide)
+  | cons e t => exact .inl ⟨v, h, b, h1, h2, h3⟩
+
+/-! ## Changes of what runs -/
+
+/-- What runs was never changed too early, and the last change has taken effect. -/
+def Steady (t : Trace) : Prop := ¬ Hasty t ∧ Settled t
+
+theorem Settled.stays (h : Settled t) (he : ∀ v, e ≠ .write control v) : Settled (e :: t) := by
+  cases e with
+  | write r v => exact ⟨fun x => he v (by rw [x]), h⟩
+  | read r v => exact .inl h
+  | _ => exact h
+
+theorem patient_stays (h : ¬ Hasty t) (he : ∀ v, e ≠ .write control v) : ¬ Hasty (e :: t) := by
+  cases e with
+  | write r v => exact fun x => x.elim (fun y => he v (by rw [y.1])) h
+  | _ => exact h
+
+theorem Steady.stays (h : Steady t) (he : ∀ v, e ≠ .write control v) : Steady (e :: t) := ⟨patient_stays h.1 he, h.2.stays he⟩
+
+/-- A change that comes in time. -/
+theorem Steady.changes (h : Steady t) (v : Nat) : ¬ Hasty (.write control v :: t) := fun x => x.elim (fun y => y.2 h.2) h.1
+
+/-- The SMMU says that the change has taken effect. -/
+theorem settled_says {v x : Nat} (h : Fixed t control x) (hv : bits v 0 5 = x) : Settled (.read controlDone v :: t) := .inr ⟨rfl, (h _).mpr hv⟩
+
 /-! ## Orders -/
 
 /-- No order is given or counted by this event. -/

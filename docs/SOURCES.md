@@ -18,12 +18,12 @@ with sources that this project did not write.
 | QEMU at the commit that `rpi5_machine` pins, and 8.2.2: `hw/nvme/ctrl.c`, `include/block/nvme.h` | the same: when a controller takes a command, what it does with a doorbell, and what a reset clears |
 | NVM Express: the base specification 2.0e in part, and the transport over PCI Express 1.0d | the same. Only the first 120,000 characters of the first could be read, so what comes later is known from Linux and QEMU |
 | Linux 6.18: `arm-smmu-v3.c`, `arm-smmu-v3.h`, and QEMU at the commit that `rpi5_machine` pins: `hw/arm/smmuv3.c`, `smmu-common.c`, `smmuv3-internal.h` | the SMMU, on 28 December 2026 |
+| Arm's standard of the SMMU, IHI 0070, edition H.a of 9 March 2026 | the same: the whole model, the driver and how an SMMU is shut |
 | AMD's list of registers for the Zynq UltraScale+ | the design register of the GEM |
 | The SD Host Controller Simplified Specification 3.00 and 4.20, in part | Transfer Mode, Command and the map of the registers |
 
 Linux was read for facts, and none of its code is here. The card at 1.8 volts in `rpi5_machine` was written for this project, so it
-was not taken as a source. Neither the xHCI standard, nor a full manual of the GEM, nor Arm's standard of the SMMU (IHI 0070)
-could be read.
+was not taken as a source. Neither the xHCI standard nor a full manual of the GEM could be read.
 
 ## Result
 
@@ -44,6 +44,14 @@ could be read.
 - **The SMMU, added later:** its registers, the fields of an entry, the orders and the order of the start were compared by reading. No number differs from Linux. Two things are done otherwise on purpose: Linux
   has a queue for events, and it forgets one entry at a time (decisions D86 and D89). For some of Arm's own SMMUs Linux works around faults (the MMU-600 before r2p0, the MMU-700). They are about translating in both stages, sharing
   tables with a processor, waking a processor and more than 64 orders in a row, and the driver does none of these. QEMU's SMMU has a fault of its own (decision D88).
+- **The SMMU and Arm's standard.** The model was then compared with the standard itself, section by section: registers, entries, tables, orders, flushes, and what an SMMU may keep. Two things were
+  wrong in version 0.1.18, in the model, the driver and the tests at once, and the comparison with Linux and QEMU had not shown them:
+  - *An SMMU that says that it is off is not done* (sections 3.11 and 6.3.9.6). What it took in before goes on by the old tables. Only a flush ends that. The model took the word "off" for the end, so after a failure
+    memory came back too early.
+  - *What runs must not be changed again before the last change has taken effect* (section 6.3.9). Otherwise any of the values can be the one that counts. The driver told an SMMU to stop that had not begun yet, and
+    `shut` did not look whether firmware's last change was over.
+
+  Both are corrected (decision D91), and the model is stricter now. One smaller thing is, too: an entry has to say no shorter address than the SMMU can use, because older SMMUs may cut the size off there.
 
 ## Controllers that do not follow their standard
 

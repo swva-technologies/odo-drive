@@ -96,6 +96,7 @@ technical choice made while planning; the maintainer can change any of them. Num
 | D88 | The tests behind an SMMU run on `virt` and on `sbsa-ref`, by the QEMU that is built from source, in which one line is corrected. The program for `sbsa-ref` is linked at 1 TiB | Default |
 | D89 | The driver has no queue for events and no interrupt. It is called by the clock while it has work, and never otherwise | Default |
 | D90 | At most 16 devices have memory at a time, at addresses of up to 43 bits, and the table is for up to 2^20 streams. All other streams are refused | Default |
+| D91 | Memory comes back after a failure only when the SMMU has carried out a flush, not when it says that it is off. What runs is never changed before the last change has taken effect | Default |
 
 ## D7: a core that lists actions
 
@@ -428,3 +429,24 @@ The driver follows Arm's layout, as Linux does. So the emulator is corrected, in
 
 An SMMU can write a report of each refused request into a queue. That would be useful to find a fault, but it is one more range that the SMMU writes to, and a device that
 is refused all the time would fill it and keep the program busy. A refused device gets an error or silence, and its own driver notices.
+
+## D91: how an SMMU is stopped
+
+When an SMMU does not carry out a flush in time, the driver stops it and begins again. Arm's standard says that the sign for "off" is about new requests only. Those that the SMMU took in before go on,
+by the tables that it had. So "off" is not enough to give the memory to somebody else. The driver goes on in five steps:
+
+1. It tells the SMMU to stop, waits until that has taken effect, and all requests have failed by then.
+2. It sets the queue of orders to its beginning and lets only the queue run. Nothing is translated, and every new request is refused.
+3. It gives the four orders of a flush. The standard says that whatever used the old tables has arrived when these are done.
+4. Now the memory comes back.
+5. It stops the queue, and fills all tables anew.
+
+An SMMU that hangs at step 3 is stopped once more, and the memory stays lent meanwhile. If the SMMU never answers, it never comes back, and only a reset of the board helps.
+
+The standard also forbids to change what runs before the last change has taken effect. So in the steps in which such a change is under way, the driver has no limit: it asks every 10 microseconds, and
+after the limit every millisecond. Nothing is lost by that. Either no memory is lent then, or it could not come back in another way. No device is being cut off then, so no limit is broken that was promised.
+
+`odo_drive_smmu::shut` keeps the second rule too: what firmware changed last has to take effect before it writes to the same register. `Closing.Promise` says so now. The standard has the same rule for the
+register that lets the SMMU send interrupts (section 6.3.17). A register whose sign never agrees with it is never written, so such an SMMU counts as not shut.
+
+Both rules are in the model (`Streams` and `Hasty` in `Hardware/Smmu/Spec.lean`), so a driver that breaks one of them has no proof.

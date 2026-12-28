@@ -1399,9 +1399,10 @@ structure Closing.Promise (next : (Nat → Nat) → Closing) : Prop where
     registers interrupts = 0 ∧ registers interruptsDone = 0
   /-- **No device gets free on the way:** the SMMU is told to stop only when it has taken in that it has to refuse every request then. -/
   guarded : ∀ registers value, next registers = .write control value → value = 0 ∧ bits (registers bypass) 20 12 = 1
-  /-- Nothing else is written, and nothing that is there already. While a change to the register `bypass` has not taken effect, it is left alone. -/
+  /-- Nothing else is written, and nothing that is there already. While a change to a register has not taken effect, it is left alone. -/
   only : ∀ registers register value, next registers = .write register value →
-    register = control ∧ registers control ≠ 0 ∨ register = interrupts ∧ value = 0 ∧ registers interrupts ≠ 0 ∨
+    register = control ∧ registers control ≠ 0 ∧ registers controlDone = registers control ∨
+      register = interrupts ∧ value = 0 ∧ registers interrupts ≠ 0 ∧ registers interruptsDone = registers interrupts ∨
       register = bypass ∧ value = 2 ^ 31 + 2 ^ 20 ∧ ¬ bit (registers bypass) 31 ∧ bits (registers bypass) 20 12 ≠ 1
 
 end Smmu

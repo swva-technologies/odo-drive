@@ -217,15 +217,15 @@ theorem viewer_keeps : viewer.Promise := by
       (fun r => decide (r.words 60 = 1) = _ ∧ r.rounds ≤ 16) _ fun found m' g _ fo => ⟨?_, g.rounds⟩
     have fo : found.toNat = (stateOf words).find (words 65).toNat (configOf words).devices (configOf words).devices := fo
     generalize (stateOf words).find (words 65).toNat (configOf words).devices (configOf words).devices = F at fo ⊢
-    have p : m'.get 30 (by decide) ≠ 9 ↔ (stateOf words).phase ≠ 9 := by to_nat [g.g_phase]
+    have p : m'.get 30 (by decide) < 9 ↔ (stateOf words).phase < 9 := by to_nat [g.g_phase]
     have d : found < m'.get 16 (by decide) ↔ F < (configOf words).devices := by to_nat [g.c_devices, fo]
-    have t : (decide (m'.get 30 (by decide) ≠ 9) && (decide (found < m'.get 16 (by decide)) && decide (of m' found 2 (by decide) = 2))) = true ↔
-        (stateOf words).phase ≠ 9 ∧ F < (configOf words).devices ∧ ((stateOf words).slots F).link = 2 := by
+    have t : (decide (m'.get 30 (by decide) < 9) && (decide (found < m'.get 16 (by decide)) && decide (of m' found 2 (by decide) = 2))) = true ↔
+        (stateOf words).phase < 9 ∧ F < (configOf words).devices ∧ ((stateOf words).slots F).link = 2 := by
       simp only [Bool.and_eq_true, decide_eq_true_eq, p, d]
       refine and_congr_right fun _ => and_congr_right fun x => ?_
       to_nat [g.s_link fo (by omega)]
     rw [Mem.words_set, ite_eq_left (by decide)]
-    by_cases y : (stateOf words).phase ≠ 9 ∧ F < (configOf words).devices ∧ ((stateOf words).slots F).link = 2
+    by_cases y : (stateOf words).phase < 9 ∧ F < (configOf words).devices ∧ ((stateOf words).slots F).link = 2
     · rw [ite_eq_left (t.mpr y)]; simp [c, y]
     · rw [ite_eq_right (mt t.mp y)]; simp [c, y]
   exact ⟨fun _ i => (both i).1, fun _ i => (both i).2⟩
