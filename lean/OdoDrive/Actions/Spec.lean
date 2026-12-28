@@ -26,6 +26,7 @@ kind (bits 0 to 7), a small number (8 to 31) and a register or a count (32 to 63
 | 5 | `board` | | register | value | |
 | 6 | `clean` | | | address | length |
 | 7 | `refresh` | | | address | length |
+| 8 | `paced` | | register | value | pause |
 -/
 
 namespace OdoDrive.Actions
@@ -49,12 +50,14 @@ def encode : Action → List Nat
   | .board r v => [first 5 0 r, v, 0]
   | .clean s => [first 6 0 0, s.start, s.length]
   | .refresh s => [first 7 0 0, s.start, s.length]
+  | .paced r v pause => [first 8 0 r, v, pause]
 
 /-- An action that has room in its words, and that the Rust part can carry out: registers, their values
 and the words of a descriptor have 32 bits, addresses have 64, and the word that comes first or
 last is one of the descriptor's. -/
 def Fits : Action → Prop
   | .write r v | .board r v => r < 2 ^ 32 ∧ v < 2 ^ 32
+  | .paced r v pause => r < 2 ^ 32 ∧ v < 2 ^ 32 ∧ pause < 2 ^ 64
   | .read r => r < 2 ^ 32
   | .store a ws last => a < 2 ^ 64 ∧ ws.length < 2 ^ 24 ∧ last < ws.length ∧ ∀ w ∈ ws, w < 2 ^ 32
   | .load a count f => a < 2 ^ 64 ∧ count ≤ mostLoaded ∧ f < count
@@ -73,6 +76,7 @@ def decode : List Nat → Option (Action × List Nat)
     | 5 => some (.board big a, rest)
     | 6 => some (.clean ⟨a, b⟩, rest)
     | 7 => some (.refresh ⟨a, b⟩, rest)
+    | 8 => some (.paced big a b, rest)
     | _ => none
   | _ => none
 

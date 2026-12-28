@@ -24,6 +24,18 @@ pub const PLAIN: Board = Board {
     reach: 64,
 };
 
+/// The Raspberry Pi 4: `brcm,bcm2711-emmc2`, the controller of its slot for a card. It needs nothing more, and says its clock
+/// itself. The device tree gives it 32 bits of an address, which on most of these chips are not those that the
+/// processor uses: see `dma-ranges` of its bus.
+pub mod bcm2711 {
+    /// The board part. Use it with `BoardRegisters::none()`.
+    pub const BOARD: super::Board = super::Board {
+        clock: 0,
+        writes: &[],
+        reach: 32,
+    };
+}
+
 /// The Raspberry Pi 5: `brcm,bcm2712-sdhci`, as Raspberry Pi's Linux sets it up for a removable card. The device
 /// tree calls the registers `cfg`.
 pub mod bcm2712 {

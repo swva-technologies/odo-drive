@@ -16,15 +16,17 @@ variable {c : Config} {s : State} {t : Trace}
 
 /-- It begins only with a command that has data, with DMA on. -/
 theorem begins_with {e : Event} {p : Place} (h : (hardware c.reach).Begins (e :: t) p) :
-    ∃ v mode, e = .write command v ∧ bit v 5 ∧ Register t transferMode mode ∧ bit mode 0 := by
-  obtain ⟨v, mode, _, _, _, _, _, h, h1, h2, h3, -⟩ := h
-  cases h; exact ⟨v, mode, rfl, h1, h2, h3⟩
+    ∃ v, e = .write command v ∧ bit v 21 ∧ bit v 0 := by
+  obtain ⟨v, _, _, _, _, _, h, h1, h2, -⟩ := h
+  cases h; exact ⟨v, rfl, h1, h2⟩
 
-/-- An action that writes at most a known register, and no command with data. -/
+/-- An action that writes at most a known register, and no command with data and DMA. -/
 def Mild : Action → Prop
-  | .write r v => r ∈ registers ∧ (r = command → bit v 5 = false)
+  | .write r v | .paced r v _ => r ∈ registers ∧ (r = command → bit v 0 = false)
   | .store .. => False
   | _ => True
+
+theorem mild_put {slow : Bool} {r v : Nat} (h : Mild (.write r v)) : Mild (put slow r v) := by cases slow <;> exact h
 
 /-- Shows that each of some actions is mild, by looking at it. -/
 macro "mild" : tactic =>
@@ -33,7 +35,8 @@ macro "mild" : tactic =>
     | exact ⟨by decide, by decide⟩
     | exact ⟨by decide, fun h => absurd h (by decide)⟩
     | exact List.forall_mem_nil _
-    | refine List.forall_mem_cons.mpr ⟨?_, ?_⟩)
+    | refine List.forall_mem_cons.mpr ⟨?_, ?_⟩
+    | with_reducible refine mild_put ?_)
 
 /-- What an answer does to the controller: its events are careful, and one that is nowhere stays nowhere. -/
 def Calm (c : Config) (t : Trace) (l : List Action) : Prop :=
@@ -49,19 +52,19 @@ theorem calm_mild {l : List Action} (h : ∀ a ∈ l, Mild a) (t : Trace) : Calm
     have ha := h a (.head _)
     refine ⟨fun k => i.1 ?_, fun w => i.2 ?_⟩
     · cases a with
-      | write => exact ⟨ha.1, k⟩
+      | write | paced => exact ⟨ha.1, k⟩
       | store => exact ha.elim
       | board => exact ⟨trivial, k⟩
       | _ => exact k
     · cases a with
-      | write r v =>
+      | write r v | paced r v long =>
         refine Hardware.away_next (fun p b => ?_) fun p f => absurd f (w p)
-        obtain ⟨_, _, e, h1, -⟩ := begins_with b
+        obtain ⟨_, e, -, h1⟩ := begins_with b
         cases e; rw [ha.2 rfl] at h1; cases h1
       | store => exact ha.elim
       | board =>
         refine Hardware.away_next (fun p b => ?_) fun p f => absurd f (w p)
-        obtain ⟨_, _, e, -⟩ := begins_with b; cases e
+        obtain ⟨_, e, -⟩ := begins_with b; cases e
       | _ => exact w
 
 theorem calm_append {l l' : List Action} (h : Calm c t l) (h' : Calm c (added l ++ t) l') : Calm c t (l ++ l') := by
@@ -70,31 +73,16 @@ theorem calm_append {l l' : List Action} (h : Calm c t l) (h' : Calm c (added l 
 /-- A command of the start. Those with data use no DMA. -/
 theorem calm_issue (s : State) (stage : Stage) {before : List Action} (h : ∀ a ∈ before, Mild a) (t : Trace) :
     Calm c t (issue s stage before).2.1 := by
-  by_cases hs : stage = .speed ∨ stage = .tune
-  · have e : (issue s stage before).2.1 = (before ++ [.write blockSize 64, .write blockCount 1, .write transferMode 0x10,
-        .write signals (2 ^ stage.awaits), .write argument (argumentOf s stage)]) ++ [.write command stage.command] := by
-      rcases hs with rfl | rfl <;> simp [issue, Stage.setup]
-    rw [e]
-    refine calm_append (calm_mild (fun a ha => ?_) t) ?_
-    · rcases List.mem_append.mp ha with ha | ha
-      · exact h a ha
-      · exact (by mild : ∀ a ∈ _, Mild a) a ha
-    · refine ⟨fun k => ⟨(by decide : command ∈ registers), k⟩, fun w => ?_⟩
-      refine Hardware.away_next (fun p b => ?_) fun p f => absurd f (w p)
-      obtain ⟨_, m, _, _, hm, h1⟩ := begins_with b
-      rw [added_append] at hm
-      have := (register_same (by decide)).mp ((register_other (by decide)).mp ((register_other (by decide)).mp hm))
-      subst this; cases h1
-  · refine calm_mild (fun a ha => ?_) t
-    have hset : stage.setup = [] := by
-      cases stage <;> first | rfl | exact absurd (.inl rfl) hs | exact absurd (.inr rfl) hs
-    simp only [issue, hset, List.append_nil] at ha
-    rcases List.mem_append.mp ha with ha | ha
-    · exact h a ha
-    · refine (?_ : ∀ a ∈ _, Mild a) a ha
-      refine List.forall_mem_cons.mpr ⟨⟨by decide, fun h => absurd h (by decide)⟩, List.forall_mem_cons.mpr ⟨⟨by decide, fun h => absurd h (by decide)⟩,
-        List.forall_mem_cons.mpr ⟨⟨by decide, fun _ => ?_⟩, List.forall_mem_nil _⟩⟩⟩
-      cases stage <;> first | rfl | exact absurd (.inl rfl) hs | exact absurd (.inr rfl) hs
+  refine calm_mild (fun a ha => ?_) t
+  simp only [issue, List.append_assoc, List.mem_append] at ha
+  rcases ha with ha | ha | ha
+  · exact h a ha
+  · revert a; cases stage <;> simp only [Stage.setup] <;> mild
+  · refine (?_ : ∀ a ∈ _, Mild a) a ha
+    have quiet : bit stage.command 0 = false := by cases stage <;> decide
+    refine List.forall_mem_cons.mpr ⟨mild_put ⟨by decide, fun h => absurd h (by decide)⟩, List.forall_mem_cons.mpr
+      ⟨mild_put ⟨by decide, fun h => absurd h (by decide)⟩, List.forall_mem_cons.mpr
+        ⟨mild_put ⟨by decide, fun _ => quiet⟩, List.forall_mem_nil _⟩⟩⟩
 
 theorem mild_care (c : Config) {l : List Span} : ∀ a ∈ care c .refresh l, Mild a := by
   intro a ha; obtain ⟨b, rfl⟩ := mem_care ha; trivial
@@ -124,7 +112,7 @@ theorem calm_arrived (s : State) (stage : Stage) (t : Trace) : Calm c t (arrived
 theorem calm_succeed (s : State) (t : Trace) : Calm c t (succeed c s).2.1 := by
   unfold succeed
   split
-  · have h : Mild clear := ⟨by decide, by decide⟩
+  · have h : Mild (clear false) := ⟨by decide, by decide⟩
     exact calm_mild (List.forall_mem_cons.mpr ⟨h, mild_care c⟩) t
   · calm
   · calm
@@ -148,7 +136,7 @@ theorem calm_hear (s : State) (r v : Nat) (t : Trace) : Calm c t (hear c s r v).
     | dsimp only
   all_goals calm
 
-theorem calm_tick (s : State) (t : Trace) : Calm c t (tick s).2.1 := by
+theorem calm_tick (s : State) (t : Trace) : Calm c t (tick c s).2.1 := by
   unfold tick
   repeat' split
   all_goals calm
@@ -163,10 +151,10 @@ structure Kempt (c : Config) (s : State) (t : Trace) : Prop where
   away : s.phase ≠ .moving → s.phase ≠ .reset → (hardware c.reach).Away t
 
 theorem away_read {r v : Nat} (h : (hardware c.reach).Away t) : (hardware c.reach).Away (.read r v :: t) :=
-  Hardware.away_next (fun p b => by obtain ⟨_, _, e, -⟩ := begins_with b; cases e) fun p f => absurd f (h p)
+  Hardware.away_next (fun p b => by obtain ⟨_, e, -⟩ := begins_with b; cases e) fun p f => absurd f (h p)
 
 theorem away_over {r v : Nat} (h : Over (.read r v) t) : (hardware c.reach).Away (.read r v :: t) :=
-  Hardware.away_next (fun p b => by obtain ⟨_, _, e, -⟩ := begins_with b; cases e) fun _ _ => h
+  Hardware.away_next (fun p b => by obtain ⟨_, e, -⟩ := begins_with b; cases e) fun _ _ => h
 
 /-- **Whatever the driver hears:** blocks move on, or it resets the controller, or that has left. -/
 theorem leaves_hear {t0 : Trace} (tr : Traced c s.phase t0 t) (r v : Nat) (h : s.phase = .moving ∨ s.phase = .reset) :
@@ -183,10 +171,11 @@ theorem leaves_hear {t0 : Trace} (tr : Traced c s.phase t0 t) (r v : Nat) (h : s
         | exact .inl h
         | exact .inr rfl
         | exact absurd ⟨by assumption, by assumption⟩ hr
-  · by_cases hr : r = softwareReset ∧ ¬ bit v 0
+  · by_cases hr : r = clockControl ∧ ¬ bit v 24
     · obtain ⟨rfl, hv⟩ := hr
       obtain ⟨since, before, rfl, h1, h2⟩ := tr.reset h
-      exact .inr (away_over (.inr ⟨v, 1, since, before, 0, .inl rfl, rfl, hv, rfl, by decide, h1.noCommand⟩))
+      exact .inr (away_over (.inr ⟨v, _, since, before, 24, .inl rfl, rfl, hv, rfl, by decide,
+        fun e he c' => ⟨(h1 e he command c' 0 [] 0).1, (h1 e he clockControl c' 0 [] 0).1⟩⟩))
     · left
       simp only [hear, hearLines, hearLevel, h]
       repeat' split
@@ -208,11 +197,11 @@ theorem Kempt.hears {t0 : Trace} (k : Kempt c s t) (tr : Traced c s.phase t0 t) 
   · exact away_read (k.away (fun e => h (.inl e)) fun e => h (.inr e))
 
 /-- It hears what time it is. -/
-theorem Kempt.ticks (k : Kempt c s t) : Kempt c (tick s).1 (added (tick s).2.1 ++ t) := by
+theorem Kempt.ticks (k : Kempt c s t) : Kempt c (tick c s).1 (added (tick c s).2.1 ++ t) := by
   have calm := calm_tick (c := c) s t
   refine ⟨calm.1 k.careful, fun h1 h2 => calm.2 ?_⟩
   by_cases h : s.phase = .moving ∨ s.phase = .reset
-  · have : (tick s).1.phase = .moving ∨ (tick s).1.phase = .reset := by
+  · have : (tick c s).1.phase = .moving ∨ (tick c s).1.phase = .reset := by
       unfold tick
       rcases h with h | h <;>
         · simp only [h]
@@ -233,12 +222,12 @@ theorem Kempt.submits (k : Kempt c s t) (job : Job) :
   · next ht =>
     have hp := taken_ready ht
     have a := k.away (by rw [hp]; decide) (by rw [hp]; decide)
-    have moved : ∀ first count mode code buffers,
-        (added (move c first count mode code buffers) ++ t).Kept (hardware c.reach).Careful := by
-      intro first count mode code buffers
+    have moved : ∀ first count code buffers,
+        (added (move c first count code buffers) ++ t).Kept (hardware c.reach).Careful := by
+      intro first count code buffers
       rw [move_trace]
-      exact ⟨(by decide : command ∈ registers), (by decide : transferMode ∈ registers), (by decide : argument ∈ registers),
-        (by decide : blockCount ∈ registers), (by decide : tableHigh ∈ registers), (by decide : tableLow ∈ registers),
+      exact ⟨(by decide : command ∈ registers), (by decide : argument ∈ registers), (by decide : block ∈ registers),
+        (by decide : tableHigh ∈ registers), (by decide : tableLow ∈ registers),
         a.careful, k.careful⟩
     cases job with
     | read => exact ⟨moved .., fun h => absurd rfl h⟩

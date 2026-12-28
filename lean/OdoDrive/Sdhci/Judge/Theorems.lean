@@ -36,7 +36,7 @@ theorem judge_keeps : Judge.Promise Config.Valid Config.memory Config.Agrees jud
     have w1 : m.addressBits ≤ w.reach := Nat.le_of_not_lt fun e => h5 (.inl e)
     refine ⟨⟨⟨valid, fun hw => ?_, ⟨w1, fun hw => ?_⟩, ⟨?_, ?_, ?_⟩, Decidable.not_not.mp h4⟩, rfl⟩, Decidable.not_not.mp h2,
       fun hw => ?_, Decidable.not_not.mp h3, id,
-      fun hl => (Bool.and_eq_true_iff.mp hl).2, Nat.le_of_not_lt h1⟩
+      fun hl => Bool.or_eq_true_iff.mp (Bool.and_eq_true_iff.mp hl).2, id, Nat.le_of_not_lt h1⟩
     · have := valid.bits; simp at hw; exact Nat.le_antisymm hw this.1
     · exact Nat.lt_of_lt_of_le (of_decide_eq_true hw) w1
     · exact Nat.pos_of_ne_zero fun e => h7 (.inl e)

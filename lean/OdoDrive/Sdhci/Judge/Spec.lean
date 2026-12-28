@@ -60,7 +60,7 @@ def judge (w : Wishes) (m : Memory) (registers : Nat → Nat) : Except Refusal C
   let wide := decide (32 < m.addressBits)
   let entries := min (m.grant.rings.length / if wide then 12 else 8) most
   if 15 < m.grant.buffers.length ∨ 8 < w.board.length then .error .many
-  else if bits (registers 0xfe) 0 8 < 2 then .error .version
+  else if bits (registers 0xfc) 16 8 < 2 then .error .version
   else if ¬ bit says 19 then .error .descriptors
   else if ¬ bit says 24 then .error .voltage
   else if ¬ (1 ≤ clock ∧ clock ≤ 800) then .error .clock
@@ -68,7 +68,7 @@ def judge (w : Wishes) (m : Memory) (registers : Nat → Nat) : Except Refusal C
   else if ¬ sound m then .error .memory
   else if entries = 0 ∨ m.grant.rings.start % (if wide then 8 else 4) ≠ 0 then .error .table
   else .ok { memory := m, reach := w.reach, wide, entries, limit := w.limit, clock, fast := bit says 21, board := w.board
-             low := w.low && bit (registers 0x44) 1 }
+             low := w.low && (bit (registers 0x44) 0 || bit (registers 0x44) 1), top := bit (registers 0x44) 1 }
 
 end OdoDrive.Sdhci
 

@@ -15,15 +15,20 @@ namespace OdoDrive.Sdhci
 
 /-! ## Registers -/
 
-theorem register_write {t : Trace} {r' v' r v : Nat} (h : r' ≠ softwareReset) :
+theorem register_set {t : Trace} {r' v' r v : Nat} (h : r' = clockControl → bit v' 24 = false) :
     Register (.write r' v' :: t) r v ↔ if r' = r then v = v'
-      else if r' = command ∧ bit v' 5 ∧ r ∈ moving then True else Register t r v := by
+      else if r' = command ∧ bit v' 21 ∧ r ∈ moving then True else Register t r v := by
   rw [Register]
   have : resets (.write r' v') = false := by
     unfold resets; split
-    · next heq => cases heq; exact absurd rfl h
+    · next heq => cases heq; exact h rfl
     · rfl
   simp [this]
+
+theorem register_write {t : Trace} {r' v' r v : Nat} (h : r' ≠ clockControl) :
+    Register (.write r' v' :: t) r v ↔ if r' = r then v = v'
+      else if r' = command ∧ bit v' 21 ∧ r ∈ moving then True else Register t r v :=
+  register_set fun e => absurd e h
 
 @[simp] theorem register_read {t : Trace} {r' v' r v : Nat} :
     Register (.read r' v' :: t) r v ↔ Register t r v := by simp [Register, resets]
@@ -182,9 +187,9 @@ def rules (c : Config) (valid : c.Valid) : (hardware c.reach).Rules c.memory.gra
   Allows := allows c
   Prepared t p := ∃ n i, i < n ∧ Entries c t n ∧ p = entry c i
   begins := by
-    rintro t p k ⟨v, mode, control, control2, low, high, rest, rfl, h1, h2, h3, h4, h5, h6, h7, h8⟩
+    rintro t p k ⟨v, control, control2, low, high, rest, rfl, h1, h3, h4, h5, h6, h7, h8⟩
     rcases k.1 rfl h1 with h | ⟨a, n, hn⟩
-    · rw [h mode h2] at h3; cases h3
+    · rw [h] at h3; cases h3
     · refine ⟨n, 0, hn.1, entries_kept (by intro _ _ _ h; cases h) hn, ?_⟩
       have e1 := a.control _ h4
       obtain ⟨e2, e2'⟩ := a.control2 _ h5

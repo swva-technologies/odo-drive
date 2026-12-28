@@ -62,7 +62,7 @@ def memory : Memory :=
 theorem memory_valid : memory.Valid :=
   ⟨by decide, by decide, by decide, by simp [memory, Sharing.Whole]⟩
 
-example : Sdhci.Config.Valid ⟨memory, 64, true, 128, 1000, 200, true, true, []⟩ :=
+example : Sdhci.Config.Valid ⟨memory, 64, true, 128, 1000, 200, true, true, true, []⟩ :=
   ⟨memory_valid, by decide, by decide, by decide, by decide⟩
 
 example : Xhci.Config.Valid
@@ -87,16 +87,16 @@ def grant : Grant := ⟨⟨4096, 4096⟩, [⟨8192, 4096⟩]⟩
 
 /-- A card is read through a table of one entry, which names this address and has this first word. -/
 def reading (address word : Nat) : Trace :=
-  [ .write Sdhci.command 0x1220, .write Sdhci.transferMode 0x33, .write Sdhci.tableHigh 0,
-    .write Sdhci.tableLow 4096, .write Sdhci.hostControl2 0, .write Sdhci.hostControl 0x10,
+  [ .write Sdhci.command 0x12200033, .write Sdhci.tableHigh 0, .write Sdhci.tableLow 4096,
+    .write Sdhci.hostControl2 0, .write Sdhci.hostControl 0x10,
     .store 4096 [word, address] 1 ]
 
 /-- The controller begins at the table's one entry, and nowhere else. -/
 theorem reading_begins {reach : Nat} {address word : Nat} {p : Sdhci.Place}
     (h : (Sdhci.hardware reach).Begins (reading address word) p) : p = ⟨4096, false⟩ := by
-  obtain ⟨c, mode, control, control2, low, high, rest, h0, -, -, -, h1, h2, h3, -, h4⟩ := h
+  obtain ⟨c, control, control2, low, high, rest, h0, -, -, h1, h2, h3, -, h4⟩ := h
   obtain ⟨-, rfl⟩ := List.cons.inj h0
-  simp [Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.transferMode, Sdhci.tableHigh,
+  simp [Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.tableHigh,
     Sdhci.tableLow, Sdhci.hostControl, Sdhci.hostControl2] at h1 h2 h3
   subst h1 h2 h3
   simpa [bits, bit] using h4
@@ -115,9 +115,9 @@ theorem before_reading {address word : Nat} {t : Trace} (ht : t <:+ (reading add
   intro h
   induction h with
   | begins h =>
-    obtain ⟨c, _, _, _, _, _, rest, rfl, -⟩ := h
+    obtain ⟨c, _, _, _, _, rest, rfl, -⟩ := h
     have := ht.subset List.mem_cons_self
-    simp [reading, Sdhci.command, Sdhci.transferMode, Sdhci.tableHigh, Sdhci.tableLow,
+    simp [reading, Sdhci.command, Sdhci.tableHigh, Sdhci.tableLow,
       Sdhci.hostControl, Sdhci.hostControl2] at this
   | moves _ _ ih => exact ih ht
   | stays e _ ih => exact ih ((List.suffix_cons e _).trans ht)
@@ -156,15 +156,14 @@ example : (Sdhci.hardware 64).Confined grant (reading 8192 0x02000023) := by
 /-- The controller does begin at the entry, whatever is in it. -/
 theorem reading_starts {reach : Nat} (address word : Nat) :
     (Sdhci.hardware reach).Begins (reading address word) ⟨4096, false⟩ :=
-  ⟨0x1220, 0x33, 0x10, 0, 4096, 0, _, rfl, by decide,
-    by simp [reading, Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.transferMode], by decide,
-    by simp [reading, Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.transferMode,
+  ⟨0x12200033, 0x10, 0, 4096, 0, _, rfl, by decide, by decide,
+    by simp [reading, Sdhci.Register, Sdhci.resets, Sdhci.command,
       Sdhci.tableHigh, Sdhci.tableLow, Sdhci.hostControl, Sdhci.hostControl2],
-    by simp [reading, Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.transferMode,
+    by simp [reading, Sdhci.Register, Sdhci.resets, Sdhci.command,
       Sdhci.tableHigh, Sdhci.tableLow, Sdhci.hostControl2],
-    by simp [reading, Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.transferMode,
+    by simp [reading, Sdhci.Register, Sdhci.resets, Sdhci.command,
       Sdhci.tableHigh, Sdhci.tableLow],
-    by simp [reading, Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.transferMode,
+    by simp [reading, Sdhci.Register, Sdhci.resets, Sdhci.command,
       Sdhci.tableHigh],
     by simp [bits, bit]⟩
 
@@ -190,9 +189,8 @@ example : ¬ (Sdhci.hardware 13).Confined grant (reading 8192 0x02000023) := fun
 
 /-- So do long descriptors with a controller that says that it has them and has not, wherever they are. -/
 example : ¬ (Sdhci.hardware 32).Confined grant
-    [.write Sdhci.command 0x1220, .write Sdhci.hostControl 0x18] := fun h =>
-  absurd (h ⟨0, 8⟩ ⟨⟨0, false⟩, .begins ⟨0x1220, 1, 0x18, 0, 0, 0, _, rfl, by decide,
-    by simp [Sdhci.Register, Sdhci.resets, Sdhci.hostControl, Sdhci.command, Sdhci.transferMode], by decide,
+    [.write Sdhci.command 0x12200033, .write Sdhci.hostControl 0x18] := fun h =>
+  absurd (h ⟨0, 8⟩ ⟨⟨0, false⟩, .begins ⟨0x12200033, 0x18, 0, 0, 0, _, rfl, by decide, by decide,
     by simp [Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.hostControl],
     by simp [Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.hostControl, Sdhci.hostControl2],
     by simp [Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.hostControl, Sdhci.tableLow],
@@ -208,9 +206,8 @@ example : ¬ (Sdhci.hardware 64).Confined grant (reading 8192 0x23) := fun h =>
   absurd (h _ (reading_touches 8192 0x23 (by decide) (by decide))) (by decide)
 
 /-- A command for data, before anything was set up, may touch anything. -/
-example : ¬ (Sdhci.hardware 64).Confined grant [.write Sdhci.command 0x1220] := fun h =>
-  absurd (h ⟨0, 8⟩ ⟨⟨0, false⟩, .begins ⟨0x1220, 1, 0, 0, 0, 0, [], rfl, by decide,
-    by simp [Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.transferMode], by decide,
+example : ¬ (Sdhci.hardware 64).Confined grant [.write Sdhci.command 0x12200033] := fun h =>
+  absurd (h ⟨0, 8⟩ ⟨⟨0, false⟩, .begins ⟨0x12200033, 0, 0, 0, 0, [], rfl, by decide, by decide,
     by simp [Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.hostControl],
     by simp [Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.hostControl2],
     by simp [Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.tableLow],
@@ -220,18 +217,16 @@ example : ¬ (Sdhci.hardware 64).Confined grant [.write Sdhci.command 0x1220] :=
 /-- So does a second command for data without a new address of the table: the controller moved that register
 on, and what lies where it stopped is not known. -/
 example : ¬ (Sdhci.hardware 64).Confined grant
-    (.write Sdhci.command 0x1220 :: reading 8192 0x02000023) := fun h =>
-  absurd (h ⟨0, 8⟩ ⟨⟨0, false⟩, .begins ⟨0x1220, 0x33, 0x10, 0, 0, 0, _, rfl, by decide,
-    by simp [reading, Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.transferMode, Sdhci.moving,
-      Sdhci.blockCount, Sdhci.tableLow, Sdhci.tableHigh], by decide,
-    by simp [reading, Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.transferMode,
-      Sdhci.tableHigh, Sdhci.tableLow, Sdhci.hostControl, Sdhci.hostControl2, Sdhci.moving, Sdhci.blockCount],
-    by simp [reading, Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.transferMode,
-      Sdhci.tableHigh, Sdhci.tableLow, Sdhci.hostControl2, Sdhci.moving, Sdhci.blockCount],
+    (.write Sdhci.command 0x12200033 :: reading 8192 0x02000023) := fun h =>
+  absurd (h ⟨0, 8⟩ ⟨⟨0, false⟩, .begins ⟨0x12200033, 0x10, 0, 0, 0, _, rfl, by decide, by decide,
+    by simp [reading, Sdhci.Register, Sdhci.resets, Sdhci.command,
+      Sdhci.tableHigh, Sdhci.tableLow, Sdhci.hostControl, Sdhci.hostControl2, Sdhci.moving, Sdhci.block],
+    by simp [reading, Sdhci.Register, Sdhci.resets, Sdhci.command,
+      Sdhci.tableHigh, Sdhci.tableLow, Sdhci.hostControl2, Sdhci.moving, Sdhci.block],
     by simp [reading, Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.tableLow, Sdhci.moving,
-      show bit 0x1220 5 = true by decide],
+      show bit 0x12200033 21 = true by decide],
     by simp [reading, Sdhci.Register, Sdhci.resets, Sdhci.command, Sdhci.tableHigh, Sdhci.moving,
-      show bit 0x1220 5 = true by decide],
+      show bit 0x12200033 21 = true by decide],
     by simp [bits, bit]⟩, .inl (.inl rfl)⟩) (by decide)
 
 /-- A GEM whose second queue was forgotten: both rings of the first are set, and receiving is turned on.

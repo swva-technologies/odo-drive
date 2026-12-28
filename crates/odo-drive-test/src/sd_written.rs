@@ -4,6 +4,7 @@
 //!
 //! It works on the same words and has to leave the same ones, which `sd_measure` checks. The start of a
 //! card, a flush and failures are left out: they answer `None`.
+//! What is measured is called and not inlined, as the core is.
 
 use odo_drive_sd::cores::Memory;
 
@@ -81,6 +82,7 @@ fn usable(state: &[u64], buffers: &[u64], bytes: u64) -> Option<bool> {
 }
 
 /// Takes a request that moves blocks: `kind` is 1 to read and 2 to write.
+#[inline(never)]
 pub(crate) fn submit(
     memory: &mut Memory,
     kind: u64,
@@ -127,22 +129,18 @@ pub(crate) fn submit(
     if state[10] != 0 {
         list.care(6, buffers)?;
     }
-    let (mode, command) = if kind == 1 {
-        (0x37, 0x123a)
-    } else {
-        (0x27, 0x193a)
-    };
+    let command = if kind == 1 { 0x123a_0037 } else { 0x193a_0027 };
     list.write(0x58, state[64] & 0xffff_ffff)?;
     list.write(0x5c, state[64] >> 32)?;
-    list.write(0x06, blocks)?;
+    list.write(0x04, 512 | blocks << 16)?;
     list.write(0x08, first)?;
-    list.write(0x0c, mode)?;
-    list.write(0x0e, command)?;
+    list.write(0x0c, command)?;
     list.done(state);
     Some(())
 }
 
 /// Hears the time while blocks move, before the limit.
+#[inline(never)]
 pub(crate) fn time(memory: &mut Memory, now: u64) -> Option<()> {
     let (state, mut list) = List::new(memory);
     state[19] = state[19].max(now);
@@ -162,6 +160,7 @@ fn to_end(state: &[u64]) -> bool {
 }
 
 /// Hears a register while blocks move.
+#[inline(never)]
 pub(crate) fn hear(memory: &mut Memory, register: u64, value: u64) -> Option<()> {
     let (state, mut list) = List::new(memory);
     (state[40], state[41]) = (1, 0);

@@ -232,12 +232,12 @@ def judging : Core Unit (Nat → UInt64) (Option (Except Refusal (Config × Stat
   rounds _ words := (judge ⟨words, 0⟩).rounds
   budget _ := 256
 
-theorem accept_does {wide entries clock fast low : UInt64} (h : (m.words 8).toNat ≤ 15 ∧ (m.words 17).toNat ≤ 8)
+theorem accept_does {wide entries clock fast low top : UInt64} (h : (m.words 8).toNat ≤ 15 ∧ (m.words 17).toNat ≤ 8)
     (he : entries.toNat ≤ 128) (hc : clock.toNat ≤ 800) :
-    verdict (accept m wide entries clock fast low) = some (.ok (let c := { configOf m.words with
-      wide := wide = 1, entries := entries.toNat, clock := clock.toNat, fast := fast = 1, low := low = 1 }
+    verdict (accept m wide entries clock fast low top) = some (.ok (let c := { configOf m.words with
+      wide := wide = 1, entries := entries.toNat, clock := clock.toNat, fast := fast = 1, low := low = 1, top := top = 1 }
       (c, OdoDrive.Sdhci.start c))) := by
-  obtain ⟨m1, hm⟩ : ∃ m1, m1 = accept m wide entries clock fast low := ⟨_, rfl⟩
+  obtain ⟨m1, hm⟩ : ∃ m1, m1 = accept m wide entries clock fast low top := ⟨_, rfl⟩
   rw [← hm]
   have w : ∀ j, 8 ≤ j → j < 12 ∨ j = 14 ∨ j = 17 ∨ j = 54 ∨ 64 ≤ j → m1.words j = m.words j := by
     intro j a b
@@ -248,10 +248,10 @@ theorem accept_does {wide entries clock fast low : UInt64} (h : (m.words 8).toNa
       m1.words 18 = 0 ∧ m1.words 19 = 0 ∧ m1.words 20 = 0 ∧ m1.words 21 = 0 ∧ m1.words 22 = 10000 ∧ m1.words 23 = 0 ∧
       m1.words 24 = 0 ∧ m1.words 25 = 0 ∧ m1.words 26 = 0 ∧ m1.words 27 = 0 ∧ m1.words 28 = 0 ∧ m1.words 29 = 0 ∧
       m1.words 30 = 0 ∧ m1.words 31 = 0 ∧ m1.words 32 = 0 ∧ m1.words 33 = 0 ∧ m1.words 35 = 0 ∧ m1.words 36 = 0 ∧
-      m1.words 37 = 0 ∧ m1.words 38 = 0 ∧ m1.words 39 = 0 ∧ m1.words 47 = low := by
+      m1.words 37 = 0 ∧ m1.words 38 = 0 ∧ m1.words 39 = 0 ∧ m1.words 47 = low ∧ m1.words 55 = top := by
     rw [hm]; unfold accept fresh; simp
   obtain ⟨v51, v12, v13, v15, v16, v18, v19, v20, v21, v22, v23, v24, v25, v26, v27, v28, v29, v30, v31, v32, v33, v35,
-    v36, v37, v38, v39, v47⟩ := v
+    v36, v37, v38, v39, v47, v55⟩ := v
   unfold verdict holds
   have sh : Shaped m1.words := by
     unfold Shaped
@@ -259,10 +259,10 @@ theorem accept_does {wide entries clock fast low : UInt64} (h : (m.words 8).toNa
     exact ⟨h.1, he, hc, h.2, by decide, by decide⟩
   rw [ite_eq_left v51, ite_eq_left sh, v18]
   have c : configOf m1.words = { configOf m.words with
-      wide := wide = 1, entries := entries.toNat, clock := clock.toNat, fast := fast = 1, low := low = 1 } := by
+      wide := wide = 1, entries := entries.toNat, clock := clock.toNat, fast := fast = 1, low := low = 1, top := top = 1 } := by
     unfold configOf
     rw [w 8 (by decide) (by decide), w 9 (by decide) (by decide), w 10 (by decide) (by decide),
-      w 11 (by decide) (by decide), v12, v13, w 14 (by decide) (by decide), v15, v16, w 17 (by decide) (by decide), v47, w 54 (by decide) (by decide),
+      w 11 (by decide) (by decide), v12, v13, w 14 (by decide) (by decide), v15, v16, w 17 (by decide) (by decide), v47, w 54 (by decide) (by decide), v55,
       w 64 (by decide) (by decide), w 65 (by decide) (by decide),
       spans_congr (w := m.words) fun j _ _ => w j (by omega) (by omega)]
     congr 1
@@ -306,7 +306,7 @@ theorem judging_keeps : judging.Promise := by
     simp only
     rw [← hclock]
     unfold judged OdoDrive.Sdhci.judge at over ⊢
-    simp only [ite_true, show (0xfe : Nat) = 0x40 ↔ False by decide, show (0xfe : Nat) = 0x44 ↔ False by decide,
+    simp only [ite_true, show (0xfc : Nat) = 0x40 ↔ False by decide, show (0xfc : Nat) = 0x44 ↔ False by decide,
       show (0x44 : Nat) = 0x40 ↔ False by decide, ite_false, ← ck] at over ⊢
     have c1 : (15 < m.words 8 ∨ 8 < m.words 17) ↔ (15 < (configOf m.words).memory.grant.buffers.length ∨
         8 < (configOf m.words).board.length) := by
@@ -316,12 +316,12 @@ theorem judging_keeps : judging.Promise := by
       exact over 1 .many rfl (by decide) (by omega) (by rw [ite_eq_left (c1.mp q1)]; rfl)
     rw [dite_eq_right (show ¬ (15 < m.get 8 (by decide) ∨ 8 < m.get 17 (by decide)) from q1)]
     rw [ite_eq_right (mt c1.mpr q1)] at over ⊢
-    have c2 : m.words 49 % 256 < 2 ↔ bits (m.words 49).toNat 0 8 < 2 := by
-      rw [UInt64.lt_iff_toNat_lt, UInt64.toNat_mod]; unfold bits; simp
-    by_cases q2 : m.words 49 % 256 < 2
-    · rw [ite_eq_left (show m.get 49 (by decide) % 256 < 2 from q2)]
+    have c2 : m.words 49 / 65536 % 256 < 2 ↔ bits (m.words 49).toNat 16 8 < 2 := by
+      rw [UInt64.lt_iff_toNat_lt, UInt64.toNat_mod, UInt64.toNat_div]; unfold bits; simp
+    by_cases q2 : m.words 49 / 65536 % 256 < 2
+    · rw [ite_eq_left (show m.get 49 (by decide) / 65536 % 256 < 2 from q2)]
       exact over 2 .version rfl (by decide) (by omega) (by rw [ite_eq_left (c2.mp q2)]; rfl)
-    rw [ite_eq_right (show ¬ m.get 49 (by decide) % 256 < 2 from q2)]
+    rw [ite_eq_right (show ¬ m.get 49 (by decide) / 65536 % 256 < 2 from q2)]
     rw [ite_eq_right (mt c2.mpr q2)] at over ⊢
     have c3 : set (m.get 48 (by decide)) 0x80000 = bit (m.words 48).toNat 19 := set_eq 19 rfl
     have c4 : set (m.get 48 (by decide)) 0x1000000 = bit (m.words 48).toNat 24 := set_eq 24 rfl
@@ -399,7 +399,7 @@ theorem judging_keeps : judging.Promise := by
       unfold configOf
       rw [s1 8 (by simp [Rest]), s1 9 (by simp [Rest]), s1 10 (by simp [Rest]), s1 11 (by simp [Rest]),
         s1 12 (by simp [Rest]), s1 13 (by simp [Rest]), s1 14 (by simp [Rest]), s1 15 (by simp [Rest]),
-        s1 16 (by simp [Rest]), s1 17 (by simp [Rest]), s1 47 (by simp [Rest]), s1 54 (by simp [Rest]), s1 64 (by simp [Rest]), s1 65 (by simp [Rest]),
+        s1 16 (by simp [Rest]), s1 17 (by simp [Rest]), s1 47 (by simp [Rest]), s1 54 (by simp [Rest]), s1 55 (by simp [Rest]), s1 64 (by simp [Rest]), s1 65 (by simp [Rest]),
         spans_congr (w := m.words) fun j _ _ => s1 j (by unfold Rest; omega)]
       congr 1
       refine List.map_congr_left fun i hi => ?_
@@ -447,12 +447,18 @@ theorem judging_keeps : judging.Promise := by
       · rw [ite_eq_right (show ¬ 32 < m.get 11 (by decide) from c), decide_eq_false (mt wide.mpr c)]; rfl
     have b2 : decide ((if bit (m.words 48).toNat 21 = true then (1 : UInt64) else 0) = 1) = bit (m.words 48).toNat 21 := by
       cases bit (m.words 48).toNat 21 <;> rfl
-    have b3 : decide ((if m.get 53 (by decide) = 1 ∧ set (m.get 52 (by decide)) 2 = true then (1 : UInt64) else 0) = 1) =
-        (decide (m.words 53 = 1) && bit (m.words 52).toNat 1) := by
-      rw [show set (m.get 52 (by decide)) 2 = bit (m.words 52).toNat 1 from set_eq 1 rfl]
+    have b3 : decide ((if m.get 53 (by decide) = 1 ∧ (set (m.get 52 (by decide)) 1 = true ∨
+        set (m.get 52 (by decide)) 2 = true) then (1 : UInt64) else 0) = 1) =
+        (decide (m.words 53 = 1) && (bit (m.words 52).toNat 0 || bit (m.words 52).toNat 1)) := by
+      rw [show set (m.get 52 (by decide)) 1 = bit (m.words 52).toNat 0 from set_eq 0 rfl,
+        show set (m.get 52 (by decide)) 2 = bit (m.words 52).toNat 1 from set_eq 1 rfl]
       show decide ((if m.words 53 = 1 ∧ _ then (1 : UInt64) else 0) = 1) = _
-      by_cases c : m.words 53 = 1 <;> cases bit (m.words 52).toNat 1 <;> simp [c]
-    simp only [b1, b2, b3]
+      by_cases c : m.words 53 = 1 <;> cases bit (m.words 52).toNat 0 <;> cases bit (m.words 52).toNat 1 <;> simp [c]
+    have b4 : decide ((if set (m.get 52 (by decide)) 2 = true then (1 : UInt64) else 0) = 1) =
+        bit (m.words 52).toNat 1 := by
+      rw [show set (m.get 52 (by decide)) 2 = bit (m.words 52).toNat 1 from set_eq 1 rfl]
+      cases bit (m.words 52).toNat 1 <;> rfl
+    simp only [b1, b2, b3, b4]
     rfl
   exact ⟨fun _ w => (both w).1, fun _ w => (both w).2⟩
 

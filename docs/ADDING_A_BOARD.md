@@ -16,7 +16,8 @@ For the SD card driver it is a `Board` of `odo-drive-sd`, which is data:
 | `reach` | how many bits of an address the controller can really use: 64, or 32 for those of the [list](SOURCES.md) that lose the rest |
 
 Whether the slot can be switched is not in it. The caller says so with a `Slot`, because it is the one that switches. A new
-board needs the two switches in its caller: that for the power, and that for signals at 1.8 volts.
+board needs the two switches in its caller: that for the power, and that for signals at 1.8 volts. That some
+controllers take only words of 32 bits, or lose a write that comes too soon, needs no setting: the driver minds both everywhere.
 
 If there are `writes`, the board part also names these registers, with a `Layout` of its own. They are not the
 controller's registers and have another type. An action for one cannot reach the other, so no board part can give the
@@ -57,17 +58,17 @@ For the Ethernet driver it is a `Board` of `odo-drive-net`, which is data too:
    `xtask/src/machines.rs`, `user.rs` or `network.rs` if QEMU has it.
 6. Name it in [`HANDOVER.md`](HANDOVER.md), with how it was tested.
 
-## Shown on two machines
+## Shown on several machines
 
-| | Raspberry Pi 5 | Xilinx Versal |
-|---|---|---|
-| Controller | `brcm,bcm2712-sdhci` | `xlnx,versal-8.9a`, by Arasan |
-| Board part | the module `bcm2712`: a clock and two registers | `PLAIN` |
-| Lines of code for it | 40 | 0 |
-| Lines of proof for it | 0 | 0 |
-| In the test program | its addresses, its interrupt and the two pins of its slot | its addresses and its interrupt: the controller switches the slot |
+| | Raspberry Pi 5 | Raspberry Pi 4 | Xilinx Versal |
+|---|---|---|---|
+| Controller | `brcm,bcm2712-sdhci` | `brcm,bcm2711-emmc2` | `xlnx,versal-8.9a`, by Arasan |
+| Board part | the module `bcm2712`: a clock and two registers | the module `bcm2711`: addresses of 32 bits | `PLAIN` |
+| Lines of code for it | 40 | 7 | 0 |
+| Lines of proof for it | 0 | 0 | 0 |
+| In the test program | its addresses, its interrupt and the two pins of its slot | the same, with the firmware between it and the pins | its addresses and its interrupt: the controller switches the slot |
 
-Both run the same program, byte for byte, with the same driver in it: `cargo xtask machines`.
+All run the same program, byte for byte, with the same driver in it: `cargo xtask machines`.
 
 | USB | QEMU's `virt` | Xilinx Versal | Raspberry Pi 5 |
 |---|---|---|---|

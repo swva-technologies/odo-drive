@@ -2,14 +2,15 @@
 # odo-drive
 
 Proved device drivers for [Odo](https://github.com/swva-technologies/odo), a virtual machine monitor
-for the seLe4n microkernel. Version `0.1.14`, MIT license.
+for the seLe4n microkernel. Version `0.1.15`, MIT license.
 
 **Status: the drivers for SD cards, for USB hubs, keyboards and mice, and for Ethernet are proved, and each runs on two
-emulated machines or more, one of them a Raspberry Pi 5. None has run on a real board.**
+emulated machines or more, one of them a Raspberry Pi 5. That for SD cards also runs on an emulated Raspberry Pi 4. None has run
+on a real board.**
 
 | Driver | Controllers | First board |
 |---|---|---|
-| SD card | those that follow the SDHCI standard, at 3.3 volts, and at 1.8 volts up to SDR104 | Raspberry Pi 5, its own controller |
+| SD card | those that follow the SDHCI standard, at 3.3 volts, and at 1.8 volts up to SDR104 | Raspberry Pi 5, its own controller, and Raspberry Pi 4 |
 | USB hubs, keyboards and mice | those that follow the xHCI standard | Raspberry Pi 5, the two in RP1 |
 | Ethernet | the Cadence GEM family | Raspberry Pi 5, the one in RP1 |
 
@@ -41,7 +42,7 @@ was given for that device, whatever the device, the cable, the card or the netwo
 | [`docs/HANDOVER.md`](docs/HANDOVER.md) | for Odo: what to pin, which theorems to import, and what is not proved |
 | [`docs/LEAN_LAYOUT.md`](docs/LEAN_LAYOUT.md) | how the Lean files are laid out, and where a new declaration goes |
 | [`docs/ADDING_A_BOARD.md`](docs/ADDING_A_BOARD.md) | how to serve another board |
-| [`docs/BOARD_TEST.md`](docs/BOARD_TEST.md) | the tests on a real Raspberry Pi 5 |
+| [`docs/BOARD_TEST.md`](docs/BOARD_TEST.md) | the tests on a real Raspberry Pi 5 or 4 |
 | [`docs/SOURCES.md`](docs/SOURCES.md) | what the models of the controllers were compared with |
 | [`docs/DECISIONS.md`](docs/DECISIONS.md) | decisions and their reasons |
 | [`CLAUDE.md`](CLAUDE.md) | the rules, for people and agents |

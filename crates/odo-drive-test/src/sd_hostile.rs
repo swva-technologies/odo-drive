@@ -69,7 +69,13 @@ struct Controller {
     base: u64,
     table: [u32; TABLE as usize / 4],
     /// What the registers hold that say where to go.
-    registers: [u32; 0x60 / 2],
+    registers: [u32; 0x60 / 4],
+    /// Whether time was let pass since the last write to them.
+    paused: bool,
+    /// How many microseconds passed in this way since the last look.
+    waited: u32,
+    /// Whether it was told to reset itself, and did not say yet that it has.
+    resetting: bool,
     /// The interrupt status, and the number of the last command.
     status: u32,
     index: u32,
@@ -103,16 +109,13 @@ struct Controller {
     wrong: Option<&'static str>,
 }
 
-/// What a register may be and what a value may have, by the layout of the real registers.
-fn fits(register: u32, value: u32) -> bool {
-    Sdhci.place(register).is_some_and(|place| {
-        let most = match place.width {
-            Width::Byte => 0xff,
-            Width::Half => 0xffff,
-            Width::Word => u32::MAX,
-        };
-        value <= most && place.offset == register as usize
-    })
+/// Whether this is a register that the driver may use, by the layout of the real registers: a whole word, because some
+/// controllers take nothing else.
+fn fits(register: u32) -> bool {
+    Sdhci
+        .place(register)
+        .is_some_and(|place| place.width == Width::Word && place.offset == register as usize)
+        && register.is_multiple_of(4)
 }
 
 impl Controller {
@@ -134,11 +137,14 @@ impl Controller {
             line: dice.one_of([0, 64]),
             base,
             table: [0; TABLE as usize / 4],
-            registers: [0; 0x60 / 2],
+            registers: [0; 0x60 / 4],
+            paused: true,
+            waited: 0,
+            resetting: false,
             status: 0,
             index: 0,
             port: 0,
-            modes: dice.one_of([0, 2, 7, 7, 7, 7]) as u32,
+            modes: dice.one_of([0, 5, 5, 7, 7, 7]) as u32,
             clock: 1 + dice.below(200) as u32,
             slot: if dice.rarely(6) {
                 Slot::Fixed
@@ -177,12 +183,29 @@ impl Controller {
     }
 
     fn register(&self, register: u32) -> u32 {
-        self.registers[register as usize / 2]
+        self.registers[register as usize / 4]
+    }
+
+    /// Host Control 2: at which level and speed the signals are.
+    fn signals(&self) -> u32 {
+        self.register(0x3c) >> 16
+    }
+
+    /// By how much the clock is divided, or `None` if the card has none.
+    fn divisor(&self) -> Option<u32> {
+        let clock = self.register(0x2c);
+        let half = clock >> 8 & 0xff | (clock >> 6 & 3) << 8;
+        (clock & 5 == 5).then_some(if half == 0 { 1 } else { 2 * half })
+    }
+
+    /// Whether the card's clock is above 400 kHz. If it is not, a write needs time.
+    fn fast(&self) -> bool {
+        self.divisor().is_some_and(|by| 10 * self.clock > 4 * by)
     }
 
     /// Whether every command finds the card with power, and both ends of the wires at one level and not too fast.
     fn supplied(&mut self) {
-        let control = self.register(0x3e);
+        let control = self.signals();
         let low = control >> 3 & 1 == 1;
         let right = match self.supply {
             Supply::Off => false,
@@ -194,17 +217,14 @@ impl Controller {
             (false, _, 0) | (true, 0, _) => 25,
             (false, ..) | (true, 1, _) => 50,
             (true, 2, _) => 100,
-            (true, 3, _) => 208,
+            // Only if it has SDR104.
+            (true, 3, _) if self.modes & 2 != 0 => 208,
             _ => 0,
         };
-        let clock = self.register(0x2c);
-        let half = clock >> 8 | (clock >> 6 & 3) << 8;
-        let within = if half == 0 {
-            self.clock <= most
-        } else {
-            self.clock <= 2 * half * most
-        };
-        self.blame(within && clock & 5 == 5, "a clock that is off or too fast");
+        let within = self.divisor().is_some_and(|by| self.clock <= by * most);
+        self.blame(within, "a clock that is off or too fast");
+        let power = self.register(0x28) >> 8 & 0xf;
+        self.blame(power == 0xf, "a command without power");
     }
 
     /// Where the controller goes with an address: it loses the bits that it cannot use.
@@ -269,7 +289,9 @@ impl Controller {
     /// A command that moves blocks by way of the table.
     fn transfer(&mut self) {
         let bytes = self.walk();
-        let blocks = u64::from(self.register(0x06));
+        let (size, blocks) = (self.register(0x04) & 0xffff, self.register(0x04) >> 16);
+        let blocks = u64::from(blocks);
+        self.blame(size == 512, "blocks of another size");
         self.blame(bytes.is_some(), ASTRAY);
         self.blame(
             bytes == Some(512 * blocks),
@@ -287,19 +309,18 @@ impl Controller {
         }
         self.moving = true;
         self.transfers += 1;
-        self.lowered += usize::from(self.register(0x3e) & 0x8a == 0x8a);
+        self.lowered += usize::from(self.signals() & 0x8a == 0x8a);
     }
 
     /// What a card that works says.
     fn good(&mut self, register: u32) -> u32 {
         match (register, self.index) {
-            (0x2f, _) => 0,
             (0x2c, _) => self.register(0x2c) | 2,
             (0x30, _) => self.status,
             // After command 11 the card holds the lines low until its clock runs again.
             (0x24, 11) if self.register(0x2c) & 4 == 0 => 0x0f_0000,
             (0x24, _) => 0xff_0000,
-            (0x3e, _) => self.register(0x3e),
+            (0x3c, _) => self.register(0x3c),
             (0x20, _) => {
                 self.port += 1;
                 // All were fetched.
@@ -358,29 +379,35 @@ impl Machine for Controller {
     fn write(&mut self, register: u32, value: u32) -> Result<(), Fault> {
         self.steps += 1;
         self.blame(
-            fits(register, value),
-            "a register or value that does not fit",
+            fits(register),
+            "a register that is not there, or not a whole word",
         );
+        self.blame(
+            self.fast() || self.paused,
+            "a write that came too soon after another",
+        );
+        self.paused = false;
         match register {
-            0x2f => {
-                self.registers = [0; 0x60 / 2];
+            0x2c if value & 1 << 24 != 0 => {
+                self.registers = [0; 0x60 / 4];
                 self.status = 0;
+                self.resetting = true;
             }
             0x30 => self.status &= !value,
-            _ => self.registers[register as usize / 2] = value,
+            _ => self.registers[register as usize / 4] = value,
         }
-        if register == 0x0e {
+        if register == 0x0c {
             self.supplied();
-            self.index = value >> 8 & 0x3f;
+            self.index = value >> 24 & 0x3f;
             self.port = 0;
-            let data = value & 0x20 != 0;
-            if data && self.register(0x0c) & 1 != 0 {
+            let data = value & 1 << 21 != 0;
+            if data && value & 1 != 0 {
                 self.transfer();
             }
             if self.index == 19 {
                 self.tuned += 1;
                 if self.tuned >= self.blocks {
-                    self.registers[0x3e / 2] = self.register(0x3e) & !0x40 | 0x80;
+                    self.registers[0x3c / 4] = self.register(0x3c) & !0x40_0000 | 0x80_0000;
                 }
             } else {
                 self.tuned = 0;
@@ -394,7 +421,10 @@ impl Machine for Controller {
 
     fn read(&mut self, register: u32) -> Result<u32, Fault> {
         self.steps += 1;
-        self.blame(fits(register, 0), "a register that is not there");
+        self.blame(
+            fits(register),
+            "a register that is not there, or not a whole word",
+        );
         self.until = self.until.saturating_sub(1);
         if self.until == 0 {
             self.manner = [
@@ -414,12 +444,12 @@ impl Machine for Controller {
         let good = match register {
             0x40 => 0x112900b2 + (self.clock << 8),
             0x44 => self.modes,
-            0xfe => 2,
+            0xfc => 2 << 16,
             _ => self.good(register),
         };
         let word = self.dice.next() as u32;
         let value = match self.manner {
-            _ if matches!(register, 0x40 | 0x44 | 0xfe) => good,
+            _ if matches!(register, 0x40 | 0x44 | 0xfc) => good,
             Manner::Good => good,
             Manner::Odd if self.dice.below(20) != 0 => good,
             // One thing went wrong, or a word that means nothing.
@@ -428,19 +458,25 @@ impl Machine for Controller {
             Manner::Silent => 0,
             Manner::Gone => u32::MAX,
         };
-        let value = match Sdhci.place(register).map(|place| place.width) {
-            Some(Width::Byte) => value & 0xff,
-            Some(Width::Half) => value & 0xffff,
-            _ => value,
-        };
         if matches!((register, self.index), (0x1c, 18 | 25) | (0x10, 13)) {
             self.answered = value;
         }
         // When it says so, it is done with the buffers: assumption A3 of `docs/THREAT_MODEL.md`.
-        if register == 0x2f && value & 1 == 0 || register == 0x30 && value & 2 != 0 {
+        let reset = register == 0x2c && self.resetting && value & 1 << 24 == 0;
+        if reset {
+            self.resetting = false;
+        }
+        if reset || register == 0x30 && value & 2 != 0 {
             self.moving = false;
         }
         Ok(value)
+    }
+
+    fn pause(&mut self, microseconds: u32) -> Result<(), Fault> {
+        // Four periods of 400 kHz.
+        self.paused |= microseconds >= 10;
+        self.waited += microseconds;
+        Ok(())
     }
 
     fn board(&mut self, _: u32, _: u32) -> Result<(), Fault> {
@@ -517,6 +553,9 @@ impl Machine for Watched<'_> {
     fn read(&mut self, register: u32) -> Result<u32, Fault> {
         self.0.borrow_mut().read(register)
     }
+    fn pause(&mut self, microseconds: u32) -> Result<(), Fault> {
+        self.0.borrow_mut().pause(microseconds)
+    }
     fn board(&mut self, register: u32, value: u32) -> Result<(), Fault> {
         self.0.borrow_mut().board(register, value)
     }
@@ -569,6 +608,8 @@ struct Seen {
     /// Cards that can be used at 3.3 volts, although all could do 1.8.
     fell: usize,
     most_steps: usize,
+    /// How long the driver paused in one call at most, in microseconds.
+    longest_wait: u32,
 }
 
 /// What a caller knows of its request.
@@ -776,6 +817,8 @@ fn life(seed: u64, told: Option<u64>, memory: &mut Memory, seen: &mut Seen) -> R
         ensure(!late, "it asks to be called after a request's time", at)?;
         seen.most_steps = seen.most_steps.max(machine.steps);
         machine.steps = 0;
+        seen.longest_wait = seen.longest_wait.max(machine.waited);
+        machine.waited = 0;
         if let Some(what) = machine.wrong {
             return Err(Failure(what, at));
         }
@@ -790,7 +833,7 @@ fn switch(machine: &mut Controller, supply: Supply) -> Result<(), &'static str> 
     if machine.supply == Supply::Low && supply == Supply::High {
         return Err("signals went back to 3.3 volts without a cut");
     }
-    let able = machine.slot == Slot::Switched && machine.modes & 2 != 0;
+    let able = machine.slot == Slot::Switched && machine.modes & 3 != 0;
     if !able && supply != Supply::High {
         return Err("a slot has to do what it or the controller cannot");
     }
@@ -883,6 +926,9 @@ fn judges(memory: &mut Memory) -> Result<(), Failure> {
         fn read(&mut self, register: u32) -> Result<u32, Fault> {
             Ok(if register == 0x40 { self.0 } else { self.1 })
         }
+        fn pause(&mut self, _: u32) -> Result<(), Fault> {
+            Ok(())
+        }
         fn write(&mut self, register: u32, _: u32) -> Result<(), Fault> {
             Err(Fault::Register(register))
         }
@@ -913,25 +959,32 @@ fn judges(memory: &mut Memory) -> Result<(), Failure> {
     let table = |address, length| Buffer { address, length };
     let good = table(0x1000, 1536);
     let cases = [
-        (0x112964b2, 2, good, 40, 64, None),
-        (0x112964b2, 1, good, 40, 64, Some(Refusal::Version)),
-        (0x112164b2, 2, good, 40, 64, Some(Refusal::Descriptors)),
-        (0x102964b2, 2, good, 40, 64, Some(Refusal::Voltage)),
-        (0x112900b2, 2, good, 40, 64, Some(Refusal::Clock)),
-        (0x012964b2, 2, good, 40, 64, Some(Refusal::Reach)),
-        (0x012964b2, 2, good, 32, 64, None),
+        (0x112964b2, 2 << 16, good, 40, 64, None),
+        (0x112964b2, 1 << 16, good, 40, 64, Some(Refusal::Version)),
+        (
+            0x112164b2,
+            2 << 16,
+            good,
+            40,
+            64,
+            Some(Refusal::Descriptors),
+        ),
+        (0x102964b2, 2 << 16, good, 40, 64, Some(Refusal::Voltage)),
+        (0x112900b2, 2 << 16, good, 40, 64, Some(Refusal::Clock)),
+        (0x012964b2, 2 << 16, good, 40, 64, Some(Refusal::Reach)),
+        (0x012964b2, 2 << 16, good, 32, 64, None),
         // It says that it takes long addresses, and the board knows better.
-        (0x112964b2, 2, good, 40, 39, Some(Refusal::Reach)),
-        (0x112964b2, 2, good, 40, 32, Some(Refusal::Reach)),
-        (0x112964b2, 2, good, 33, 32, Some(Refusal::Reach)),
-        (0x112964b2, 2, good, 32, 32, None),
-        (0x112964b2, 2, good, 32, 31, Some(Refusal::Reach)),
-        (0x112964b2, 2, good, 40, 40, None),
-        (0x112964b2, 2, good, 65, 64, Some(Refusal::Reach)),
-        (0x112964b2, 2, good, 65, 100, Some(Refusal::Memory)),
+        (0x112964b2, 2 << 16, good, 40, 39, Some(Refusal::Reach)),
+        (0x112964b2, 2 << 16, good, 40, 32, Some(Refusal::Reach)),
+        (0x112964b2, 2 << 16, good, 33, 32, Some(Refusal::Reach)),
+        (0x112964b2, 2 << 16, good, 32, 32, None),
+        (0x112964b2, 2 << 16, good, 32, 31, Some(Refusal::Reach)),
+        (0x112964b2, 2 << 16, good, 40, 40, None),
+        (0x112964b2, 2 << 16, good, 65, 64, Some(Refusal::Reach)),
+        (0x112964b2, 2 << 16, good, 65, 100, Some(Refusal::Memory)),
         (
             0x112964b2,
-            2,
+            2 << 16,
             table(1 << 40, 1536),
             40,
             64,
@@ -939,7 +992,7 @@ fn judges(memory: &mut Memory) -> Result<(), Failure> {
         ),
         (
             0x112964b2,
-            2,
+            2 << 16,
             table(0x1000, 11),
             40,
             64,
@@ -947,7 +1000,7 @@ fn judges(memory: &mut Memory) -> Result<(), Failure> {
         ),
         (
             0x112964b2,
-            2,
+            2 << 16,
             table(0x1004, 1536),
             40,
             64,
@@ -1011,5 +1064,7 @@ pub(crate) fn check() -> Result<(), Failure> {
         && seen.to_end >= 20;
     ensure(enough, "too little happened", seen.good)?;
     // A table of 128 entries with 3 words each, and 128 buffers to clean and to refresh.
-    ensure(seen.most_steps < 700, "a call was long", seen.most_steps)
+    ensure(seen.most_steps < 700, "a call was long", seen.most_steps)?;
+    let waited = seen.longest_wait as usize;
+    ensure(waited <= 100, "a call paused for long", waited)
 }

@@ -82,6 +82,10 @@ impl<L: Layout> Machine for Constant<'_, L> {
         self.device.write(register, value)
     }
     #[inline]
+    fn pause(&mut self, microseconds: u32) -> Result<(), Fault> {
+        self.device.pause(microseconds)
+    }
+    #[inline]
     fn read(&mut self, register: u32) -> Result<u32, Fault> {
         self.reads.read(register)
     }
@@ -136,7 +140,7 @@ pub(crate) unsafe fn constant<'a, L: Layout>(
     let [writes, reads] = layouts;
     Some(Constant {
         device: Device {
-            registers: Registers::new(Parts::at(parts, 1), PART, writes),
+            registers: Registers::new(Parts::at(parts, 1), PART, writes).with_pause(|_| {}),
             board: BoardRegisters::none(),
             descriptors: Region::new(Parts::at(parts, 2), RINGS, 1536)?,
             rings: Same,

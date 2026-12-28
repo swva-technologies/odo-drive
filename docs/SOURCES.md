@@ -11,6 +11,7 @@ with sources that this project did not write.
 |---|---|
 | Linux 6.18: `sdhci.h`, `sdhci.c`, `sd.c`, `mmc.h`, `sd.h`, the drivers `sdhci-of-*`; `macb.h`, `macb_main.c`; `xhci*.h`, `xhci*.c`, `core.h` of `dwc3`; `ch9.h`, `ch11.h`, `hid.h` | all three controllers, the card's commands and USB's requests |
 | Linux 7.4: `xhci*.c`, `xhci*.h`, `sdhci*.c`, `sdhci*.h` | the list of controllers at the end |
+| Linux 6.18: `sdhci-iproc.c`, `gpio-raspberrypi-exp.c`, `bcm2835-mailbox.c`, `bcm2711*.dts*` | the Raspberry Pi 4, on 28 December 2026 |
 | Raspberry Pi's Linux, branch `rpi-6.18.y`: `sdhci-brcmstb.c`, `rp1.dtsi` and what they use | the board parts |
 | QEMU at the commit that `rpi5_machine` pins: `sdhci.c`, `sd.c`, `cadence_gem.c`, `hcd-xhci.c`, `dev-hub.c`, `dev-hid.c` | in what order a controller reads, and what it writes back |
 | AMD's list of registers for the Zynq UltraScale+ | the design register of the GEM |
@@ -31,7 +32,7 @@ was not taken as a source. Neither the xHCI standard nor a full manual of the GE
 ## Controllers that do not follow their standard
 
 Linux has special cases for some controllers. For those that concern memory, `lean/OdoDrive/Hardware/` says what they do, and the main
-theorem holds for them with the right setting (decisions D65 to D67). **None is on a board that has a board part here,** and none was tested on
+theorem holds for them with the right setting (decisions D65 to D69). **Only the BCM2711 is on a board that has a board part here,** and none was tested on
 real hardware: only stand-ins that do the same. The drivers cannot tell them apart by their registers, so whoever adds a board has to
 look. This list is what was found in Linux 6.18 and 7.4, and it is not complete.
 
@@ -43,6 +44,7 @@ look. This list is what was found in Linux 6.18 and 7.4, and it is not complete.
 | xHCI: VIA VL805, as on the Raspberry Pi 4 | uses 36 bits of an address, and says that it takes 64 (Linux 7.4; 6.18 does not have it) | say `Chip::VL805`. The driver then takes only memory below 64 GiB |
 | xHCI: Renesas uPD720201 and uPD720202 (PCI devices 0014 and 0015) | keeps the upper halves of addresses over a reset, and mixes them with new ones | say `Chip::UPD72020X`, and keep duty C12 of [`CALLER.md`](CALLER.md): nobody gave it an address of 4 GiB or above since it last had no power |
 | xHCI: the VL805 again, and Zhaoxin 9202 and 9203 | reads up to 4 entries ahead, past the end of a ring | nothing. Every controller may do that in the model, up to 256 entries |
+| SDHCI: Broadcom BCM2711, the Raspberry Pi 4 | takes only accesses of 32 bits, and loses a write that comes within two periods of the card's clock after another to the same register | nothing beside a pause (duty C14): the driver does so on every controller (decisions D68 and D69) |
 | SDHCI: NXP eSDHC on i.MX, Samsung S3C, TI OMAP, Nvidia Tegra | some take the length zero for nothing, where the standard has 65,536 bytes | use buffers shorter than 64 KiB, or requests fail |
 
 **What the settings do not cover.** Linux notes that the uPD72020x can make further accesses when its registers are changed while it

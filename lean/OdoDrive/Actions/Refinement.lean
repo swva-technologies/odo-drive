@@ -38,7 +38,7 @@ theorem decode_encode (a : Action) (h : Fits a) (rest : List Nat) :
     unfold mostLoaded at h1
     obtain ⟨e1, e2, e3⟩ := first_parts (kind := 4) (small := f) (big := count) (by decide) (by omega)
     simp only [encode, List.cons_append, List.nil_append, decode, e1, e2, e3]
-  | write r _ | read r | board r _ =>
+  | write r _ | read r | board r _ | paced r _ _ =>
     simp [encode, decode, first, Nat.add_mul_div_left,
       show ∀ k n, k < 2 ^ 8 → (k + 2 ^ 32 * n) % 2 ^ 8 = k by omega]
   | clean _ | refresh _ => simp [encode, decode, first]
@@ -116,6 +116,7 @@ def view (m : Mem size) : Found × Nat :=
     | 5 => (.action (.board big a), here)
     | 6 => (.action (.clean ⟨a, b⟩), here)
     | 7 => (.action (.refresh ⟨a, b⟩), here)
+    | 8 => (.action (.paced big a b), here)
     | _ => (.bad, here)
 
 /-- The reader as a core: its configuration is the size of the memory, and its input what the memory holds. -/
@@ -141,7 +142,7 @@ theorem words_leave (m : Mem size) (h : 8 ≤ size.toNat) (kind small big a b ow
       if j = 0 then past else if j = 7 then own else if j = 6 then b else if j = 5 then a
       else if j = 4 then big else if j = 3 then small else if j = 2 then kind else m.words j := rfl
 
-theorem sub_pred_lt {k : UInt64} : k - 1 < 7 ↔ 1 ≤ k.toNat ∧ k.toNat ≤ 7 := by
+theorem sub_pred_lt {k : UInt64} : k - 1 < 8 ↔ 1 ≤ k.toNat ∧ k.toNat ≤ 8 := by
   have := k.toNat_lt
   rw [UInt64.lt_iff_toNat_lt, UInt64.toNat_sub]
   simp only [UInt64.reduceToNat]
@@ -262,7 +263,7 @@ theorem next_eq (size : UInt64) (m : Mem size) :
       rfl
   · have hk' := mt k3.mpr hk
     rw [ite_eq_right hk]
-    by_cases h7 : (w &&& 0xff) - 1 < 7
+    by_cases h7 : (w &&& 0xff) - 1 < 8
     · rw [ite_eq_left h7]
       rw [sub_pred_lt, p1] at h7
       refine ⟨?_, lr _ _, lf _ _⟩
@@ -270,9 +271,9 @@ theorem next_eq (size : UInt64) (m : Mem size) :
       simp only [ite_eq_right hsize, words_leave, Nat.reduceEqDiff, ite_true, ite_false, p1, p2, p3, a3,
         ]
       have : w.toNat % 2 ^ 8 = 1 ∨ w.toNat % 2 ^ 8 = 2 ∨ w.toNat % 2 ^ 8 = 4 ∨ w.toNat % 2 ^ 8 = 5 ∨
-        w.toNat % 2 ^ 8 = 6 ∨ w.toNat % 2 ^ 8 = 7 := by omega
+        w.toNat % 2 ^ 8 = 6 ∨ w.toNat % 2 ^ 8 = 7 ∨ w.toNat % 2 ^ 8 = 8 := by omega
       have pl : e.toNat - (between m.words (i.toNat + 3) e.toNat).length = i.toNat + 3 := by omega
-      rcases this with h | h | h | h | h | h <;> simp only [h, pl]
+      rcases this with h | h | h | h | h | h | h <;> simp only [h, pl]
     · rw [ite_eq_right h7]
       rw [sub_pred_lt, p1] at h7
       refine ⟨(bad 255 (.inr rfl) _).trans ?_, rfl, same _ _⟩
@@ -418,6 +419,12 @@ theorem clean_adds (m : Mem size) (a n : UInt64) (h : Room m 3) :
     Adds m (clean m a n h) (.clean ⟨a.toNat, n.toNat⟩) :=
   push_adds m _ _ _ 0 h _ ⟨a.toNat_lt, n.toNat_lt⟩
     (congrArg (fun l => _ :: _ :: _ :: l) (between_self _ _).symm)
+
+theorem paced_adds (m : Mem size) (r v pause : UInt64) (h : Room m 3) (hr : r.toNat < 2 ^ 32)
+    (hv : v.toNat < 2 ^ 32) : Adds m (paced m r v pause h) (.paced r.toNat v.toNat pause.toNat) := by
+  refine push_adds m _ _ _ 0 h _ ⟨hr, hv, pause.toNat_lt⟩ ?_
+  rw [(toNat_first (small := 0) (by decide) (by decide) hr).2]
+  exact congrArg (fun l => _ :: _ :: _ :: l) (between_self _ _).symm
 
 theorem refresh_adds (m : Mem size) (a n : UInt64) (h : Room m 3) :
     Adds m (refresh m a n h) (.refresh ⟨a.toNat, n.toNat⟩) :=

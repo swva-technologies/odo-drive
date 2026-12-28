@@ -39,7 +39,7 @@ fn ready(line: u64) -> Memory {
         (11, 40),
         (14, 1_000_000),
         (48, 0x1129_64b2),
-        (49, 2),
+        (49, 2 << 16),
         (54, 64),
         (64, 0x1000),
         (65, 1536),
@@ -231,10 +231,9 @@ fn accesses(machine: &mut impl Machine) -> Result<(), Fault> {
     for (register, value) in [
         (0x58, 0x1000),
         (0x5c, 0),
-        (0x06, 8),
+        (0x04, 0x8_0200),
         (0x08, 77),
-        (0x0c, 0x37),
-        (0x0e, 0x123a),
+        (0x0c, 0x123a_0037),
     ] {
         machine.writes_first();
         machine.write(register, value)?;

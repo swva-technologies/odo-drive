@@ -61,6 +61,15 @@ pub enum Action<'a> {
         /// The value.
         value: u32,
     },
+    /// Write a register of the controller, and do nothing more for a while.
+    Paced {
+        /// Its number.
+        register: u32,
+        /// The value.
+        value: u32,
+        /// How long, in microseconds.
+        pause: u32,
+    },
     /// Make what the processor wrote to a buffer visible to the device.
     Clean(Buffer),
     /// Make what the device wrote to a buffer visible to the processor.
@@ -158,6 +167,11 @@ fn view(memory: &[u64], [kind, small, big, a, b, own]: [u64; 6]) -> Option<Actio
         },
         6 => Action::Clean(buffer),
         7 => Action::Refresh(buffer),
+        8 => Action::Paced {
+            register: register()?,
+            value: value()?,
+            pause: u32::try_from(b).ok()?,
+        },
         _ => return None,
     })
 }

@@ -22,7 +22,8 @@ pub(crate) fn list(memory: &mut [u64], script: usize, count: usize) -> Option<()
             3 => push(3 + (d << 8) + (b << 32), a, 0, usize::try_from(b).ok()?)?,
             4 => push(4 + (d << 8) + (b << 32), a, 0, 0)?,
             6 | 7 => push(what, a, b, 0)?,
-            8 => *memory.get_mut(end + 3 + usize::try_from(a).ok()?)? = b,
+            8 => push(8 + (a << 32), b, d, 0)?,
+            9 => *memory.get_mut(end + 3 + usize::try_from(a).ok()?)? = b,
             _ => {}
         }
     }
@@ -56,7 +57,7 @@ fn read(memory: &mut [u64]) -> Option<Action<'_>> {
     let big = u32::try_from(head >> 32).ok()?;
     let count = usize::try_from(big).ok()?;
     let more = if kind == 3 { count } else { 0 };
-    if here < 8 || !(1..=7).contains(&kind) || more > rest.len() {
+    if here < 8 || !(1..=8).contains(&kind) || more > rest.len() {
         return None;
     }
     let own = here + 3;
@@ -86,6 +87,11 @@ fn read(memory: &mut [u64]) -> Option<Action<'_>> {
             value: u32::try_from(a).ok()?,
         },
         6 => Action::Clean(buffer),
+        8 => Action::Paced {
+            register: big,
+            value: u32::try_from(a).ok()?,
+            pause: u32::try_from(b).ok()?,
+        },
         _ => Action::Refresh(buffer),
     })
 }

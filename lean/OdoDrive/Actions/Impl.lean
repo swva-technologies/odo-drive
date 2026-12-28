@@ -86,6 +86,10 @@ theorem toNat_after {e k : UInt64} {n : Nat} (h : e.toNat + n ≤ size.toNat) (h
 @[inline] def refresh (m : Mem size) (address length : UInt64) (h : Room m 3) : Mem size :=
   push m 7 address length 0 h
 
+/-- Asks for a value to be written to a register of the controller, and for a pause after it. -/
+@[inline] def paced (m : Mem size) (register value pause : UInt64) (h : Room m 3) : Mem size :=
+  push m ((8 : UInt64) + (register <<< 32)) value pause 0 h
+
 /-! ## Reading -/
 
 /-- Leaves an action in parts in words 2 to 7, and goes on to the place `past`. -/
@@ -126,7 +130,7 @@ def next (size : UInt64) (m : Mem size) : Mem size :=
       if kind = 3 then
         if big ≤ e - i - 3 then leave m h kind small big a b (i + 3) (i + 3 + big)
         else m.set 2 255 (lt_size h (by decide))
-      else if kind - 1 < 7 then leave m h kind small big a b (i + 3) (i + 3)
+      else if kind - 1 < 8 then leave m h kind small big a b (i + 3) (i + 3)
       else m.set 2 255 (lt_size h (by decide))
     else m.set 2 255 (lt_size h (by decide))
   else m

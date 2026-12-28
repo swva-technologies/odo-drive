@@ -14,61 +14,54 @@ itself; the driver never uses it, so here it means "anywhere".
 
 namespace OdoDrive.Sdhci
 
-/-! ## Registers, by their offset -/
+/-! ## Registers, by their offset
 
-/-- Transfer Mode: bit 0 is DMA, bit 4 is card to memory. -/
-def transferMode : Nat := 0x0c
-/-- Command: bits 8 to 13 are the command's number, bit 5 says that data follow. -/
-def command : Nat := 0x0e
-/-- Block Count. -/
-def blockCount : Nat := 0x06
+The standard's registers have 8, 16, 32 or 64 bits. Here they are the words of 32 bits that hold them, because the driver
+reads and writes nothing smaller: some controllers take no other access. A write to a word writes every register in it, so
+there is nothing to say of what the others in it keep. A number of a bit is that in the word. -/
+
+/-- Block Size in bits 0 to 11, and Block Count in bits 16 to 31. Bits 12 to 14 hold the boundary at which SDMA stops, which
+is not used. -/
+def block : Nat := 0x04
 /-- Argument. -/
 def argument : Nat := 0x08
-/-- Host Control 1: bits 3 and 4 select the kind of DMA. -/
+/-- Transfer Mode in the lower half: bit 0 is DMA, bit 1 many blocks, bit 4 card to memory. Command in the upper: bit 21 says
+that data follow, and bits 24 to 29 are the command's number. Writing it sends the command. -/
+def command : Nat := 0x0c
+/-- Host Control 1 in bits 0 to 7: bits 3 and 4 select the kind of DMA. Power Control, the supply of the card, in bits 8
+to 15. -/
 def hostControl : Nat := 0x28
-/-- Software Reset: bit 0 is everything, bit 2 is the data line and its DMA. -/
-def softwareReset : Nat := 0x2f
-/-- Normal Interrupt Status: bit 1 is Transfer Complete. -/
+/-- Clock Control in the lower half: bit 0 turns the clock on, bit 1 says that it is stable, bit 2 gives it to the card, and
+bits 6 to 15 divide it. Timeout Control, how long the controller waits for data, in bits 16 to 19. Software Reset in the
+last 8: bit 24 is everything, bit 26 the data line and its DMA. -/
+def clockControl : Nat := 0x2c
+/-- Normal Interrupt Status in the lower half: bit 1 is Transfer Complete. Writing a one clears a bit. Error Interrupt Status
+in the upper. -/
 def status : Nat := 0x30
-/-- Host Control 2: bit 12 turns on version 4 mode, bit 10 longer descriptor lengths. -/
-def hostControl2 : Nat := 0x3e
+/-- Which events and errors `status` shows. -/
+def statusEnable : Nat := 0x34
+/-- Which of them raise an interrupt. -/
+def signals : Nat := 0x38
+/-- Host Control 2 in the upper half: bit 28 turns on version 4 mode, bit 26 longer descriptor lengths. The lower half is
+only read. -/
+def hostControl2 : Nat := 0x3c
 /-- ADMA System Address, low half. -/
 def tableLow : Nat := 0x58
 /-- ADMA System Address, high half. -/
 def tableHigh : Nat := 0x5c
 
-/-! These say nothing about memory. Block Size holds the boundary at which SDMA stops, which is not used. -/
-
-/-- Block Size: how many bytes a block has. -/
-def blockSize : Nat := 0x04
-/-- Power Control: the supply of the card. -/
-def power : Nat := 0x29
-/-- Clock Control: bit 0 turns the clock on, bit 1 says that it is stable, bit 2 gives it to the card. -/
-def clockControl : Nat := 0x2c
-/-- Timeout Control: how long the controller waits for data. -/
-def timeout : Nat := 0x2e
-/-- Which events `status` shows. -/
-def statusEnable : Nat := 0x34
-/-- Which errors it shows. -/
-def errorEnable : Nat := 0x36
-/-- Which events raise an interrupt. -/
-def signals : Nat := 0x38
-/-- Which errors do. -/
-def errorSignals : Nat := 0x3a
-
 /-- The registers whose part in this is known. The address for SDMA, at 0, is not among them. -/
 def registers : List Nat :=
-  [transferMode, command, blockCount, argument, hostControl, softwareReset, status, hostControl2, tableLow, tableHigh,
-    blockSize, power, clockControl, timeout, statusEnable, errorEnable, signals, errorSignals]
+  [block, argument, command, hostControl, clockControl, status, statusEnable, signals, hostControl2, tableLow, tableHigh]
 
 /-- A reset of everything puts every register back to zero. -/
 def resets : Event → Bool
-  | .write 0x2f v => bit v 0
+  | .write 0x2c v => bit v 24
   | _ => false
 
 /-- The registers that the controller moves on by itself while it carries out a command with data: how
 many blocks are left, and where in the table it is. -/
-def moving : List Nat := [blockCount, tableLow, tableHigh]
+def moving : List Nat := [block, tableLow, tableHigh]
 
 /-- What a register may hold: what was last written, if anything was. Nothing is known at the start, nor
 of a register in `moving` once a command with data was sent. -/
@@ -79,7 +72,7 @@ def Register : Trace → (register value : Nat) → Prop
     else match e with
       | .write r' v' =>
         if r' = r then v = v'
-        else if r' = command ∧ bit v' 5 ∧ r ∈ moving then True
+        else if r' = command ∧ bit v' 21 ∧ r ∈ moving then True
         else Register t r v
       | _ => Register t r v
 
@@ -112,13 +105,13 @@ def Unbroken (s : Span) : Prop := s.start % stretch + s.length ≤ stretch
 def Over (e : Event) (t : Trace) : Prop :=
   -- Transfer Complete, which was cleared after the command before this one.
   (∃ v, e = .read status v ∧ bit v 1 ∧ ∃ before c since, t = since ++ .write command c :: before ∧
-    bit c 5 ∧ (∀ e ∈ since, ∀ c', e ≠ .write command c') ∧
+    bit c 21 ∧ (∀ e ∈ since, ∀ c', e ≠ .write command c') ∧
     ∃ older v' between, before = between ++ .write status v' :: older ∧ bit v' 1 ∧
       ∀ e ∈ between, ∀ c', e ≠ .write command c') ∨
   -- Or a reset that has ended, of everything or of the data line.
-  ∃ v v' since before n, (n = 0 ∨ n = 2) ∧ e = .read softwareReset v ∧ ¬ bit v n ∧
-    t = since ++ .write softwareReset v' :: before ∧ bit v' n ∧
-    ∀ e ∈ since, ∀ c', e ≠ .write command c'
+  ∃ v v' since before n, (n = 24 ∨ n = 26) ∧ e = .read clockControl v ∧ ¬ bit v n ∧
+    t = since ++ .write clockControl v' :: before ∧ bit v' n ∧
+    ∀ e ∈ since, ∀ c', e ≠ .write command c' ∧ e ≠ .write clockControl c'
 
 /-- What the controller reads or writes at an entry of the table. -/
 def Moved (t : Trace) (p : Place) (s : Span) : Prop :=
@@ -131,14 +124,13 @@ def Moved (t : Trace) (p : Place) (s : Span) : Prop :=
 registers that they take long addresses. -/
 def hardware (reach : Nat) : Hardware where
   Place := Place
-  Begins t p := ∃ c mode control control2 low high rest,
-    t = .write command c :: rest ∧ bit c 5 ∧
-    Register rest transferMode mode ∧ bit mode 0 ∧
+  Begins t p := ∃ c control control2 low high rest,
+    t = .write command c :: rest ∧ bit c 21 ∧ bit c 0 ∧
     Register rest hostControl control ∧ Register rest hostControl2 control2 ∧
     Register rest tableLow low ∧ Register rest tableHigh high ∧
     -- Any way but the two kinds of ADMA2 may begin anywhere.
     -- So may long descriptors in a controller that cannot use long addresses.
-    (bits control 3 2 < 2 ∨ bits control 3 2 = 3 ∧ reach ≤ 32 ∨ bit control2 12 ∨ bit control2 10 ∨
+    (bits control 3 2 < 2 ∨ bits control 3 2 = 3 ∧ reach ≤ 32 ∨ bit control2 28 ∨ bit control2 26 ∨
       bits control 3 2 = 2 ∧ p = ⟨low, false⟩ ∨
       bits control 3 2 = 3 ∧ p = ⟨OdoDrive.wide low high, true⟩)
   Moves t p q := ∃ word address, p.Reads t word address ∧ q.wide = p.wide ∧

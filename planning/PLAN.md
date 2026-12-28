@@ -1,11 +1,11 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Plan
 
-The order of work for version 0.1.14 and after. Steps run in order, and each starts when the one before is
+The order of work for version 0.1.15 and after. Steps run in order, and each starts when the one before is
 merged. The numbers are the order.
 
-**Status: step 9 and the plan for the Raspberry Pi family are merged, and step 10 is under review. All three drivers are proved, and each runs on at least two emulated machines and on the
-emulated Raspberry Pi 5. None has run on a real board.**
+**Status: step 10 is merged, and step 11 is under review. All three drivers are proved, and each runs on at least two emulated
+machines and on the emulated Raspberry Pi 5. That for SD cards also runs on an emulated Raspberry Pi 4. None has run on a real board.**
 
 | Step | Result | Status |
 |---|---|---|
@@ -18,8 +18,8 @@ emulated Raspberry Pi 5. None has run on a real board.**
 | 7 | The modes of SD cards at 1.8 volts (decision D32) | merged |
 | 8 | Three gaps in the shared statements: stores under the controller's eyes, a context at zero, unknown registers | merged |
 | 9 | The models compared with Linux and QEMU, and the multiple of 128 MiB | merged |
-| 10 | The chips of [`docs/SOURCES.md`](../docs/SOURCES.md) that do not follow their standard, as proved settings | in review |
-| 11 | Raspberry Pi 4: SD card. The steps from here on are in [`RASPBERRY_PI.md`](RASPBERRY_PI.md) | next |
+| 10 | The chips of [`docs/SOURCES.md`](../docs/SOURCES.md) that do not follow their standard, as proved settings | merged |
+| 11 | Raspberry Pi 4: SD card. The steps from here on are in [`RASPBERRY_PI.md`](RASPBERRY_PI.md) | in review |
 | 12 | Raspberry Pi 4: USB | planned |
 | 13 | Raspberry Pi 4: Ethernet, a new driver for Broadcom's GENET | planned |
 | 14 | SD cards without DMA, for the Pi 3 and older | planned |
@@ -357,7 +357,7 @@ Each driver has at least two. All exist, so nothing has to be left out of the br
 
 | Driver | First machine | Second machine | Seen |
 |---|---|---|---|
-| SD card | `raspi5b` of `swva-technologies/rpi5_machine` | `xlnx-versal-virt` of the same QEMU, SDHCI version 3 with ADMA2 and long addresses | both, with this driver |
+| SD card | `raspi5b` of `swva-technologies/rpi5_machine` | `xlnx-versal-virt` of the same QEMU, SDHCI version 3 with ADMA2 and long addresses | both, with this driver. Also on `raspi4b`, a Raspberry Pi 4 whose controller takes only words of 32 bits, has short addresses and no SDR104, and loses writes that come too soon |
 | USB | `virt` with `qemu-xhci` on PCI | `xlnx-versal-virt`, an xHCI inside a DWC3 as in RP1 | both, with this driver. Also on `raspi5b`, with each of the two controllers in its chip RP1 |
 | Ethernet | `xlnx-versal-virt`, GEM with two queues and long addresses | `xlnx-zcu102`, another revision of it, on Cortex-A53 | both, with this driver. Also on `raspi5b`, in its chip RP1 |
 

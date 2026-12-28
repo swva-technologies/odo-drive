@@ -6,7 +6,7 @@ Ethernet.
 
 ## What to pin
 
-The commit on `main` that merges version 0.1.14. Lean 4.37.1, Rust 1.94.1, no dependencies. It holds the drivers for SD
+The commit on `main` that merges version 0.1.15. Lean 4.37.1, Rust 1.94.1, no dependencies. It holds the drivers for SD
 cards, USB and Ethernet.
 
 | | |
@@ -59,6 +59,33 @@ All in the module `OdoDrive.Sdhci.Driver.Theorems.Promises`, unless another is n
 All of these use only `propext`, `Classical.choice` and `Quot.sound`. The list with their exact statements is
 `lean/OdoDriveAudit/Kept.lean`, and the words they use are defined in `lean/OdoDrive/Promises/Spec.lean`.
 
+## New in 0.1.15
+
+**The SD card driver serves the Raspberry Pi 4** (decisions D68 to D70). The Rust interface changed in one place:
+
+- The registers that are handed to the SD card driver need a pause: `Registers::new(…).with_pause(pause)`, duty C14 of
+  [`CALLER.md`](CALLER.md). Without it `Driver::new` answers `Refused::Fault(Fault::Pause)`. `pause` is a `fn(u32)`, and gets microseconds. A
+  `Machine` of the caller's own implements `pause`. The USB and Ethernet drivers never ask for it.
+
+What a caller sees beside that: the driver uses only words of 32 bits, on every controller. A program that passes accesses on, or gives out
+rights to single registers, has to know that. On a controller with SDR50 and without SDR104, a card in a `Slot::Switched` now runs at
+1.8 volts.
+
+**`Promises/Spec.lean` and `Hardware/Sdhci/` changed,** and no promise was dropped:
+
+| What | Now |
+|---|---|
+| `Action` | has a new kind, `paced`: a write to a register and then a pause. A proof that goes through all kinds has one more case |
+| `Sdhci.hardware` and its registers | speak of whole words. `command` has Transfer Mode in its lower half, `block` the size and the count, `clockControl` the reset |
+| `Sdhci.Card.Promise.commands_inside` | says the same, of the new words |
+| `Sdhci.Card.Promise.writes_paced` | new: without a pause the driver writes only while the card's clock is above 400 kHz |
+| `Sdhci.Config` | has the field `top`: the controller has SDR104. `low` now means SDR50 or SDR104, with a slot that can be switched |
+
+New to assume is A9 of the [threat model](THREAT_MODEL.md): with these pauses no write is lost.
+
+The linked code of the SD card driver changed. A read of 4 KiB takes 1,564 instructions by the whole driver, and took 1,845. The linked code of
+the other two did not change.
+
 ## New in 0.1.14
 
 **Chips that do otherwise than they say are settings** (decisions D65 to D67). The Rust interface changed in two places:
@@ -103,14 +130,15 @@ A proof that builds a `Hardware` or a `Driver.Promise` of its own has to fill th
 
 ## What Odo has to do
 
-[`CALLER.md`](CALLER.md), duties C1 to C13 and the section on each driver. In short: its own memory for the
-device with true bus addresses, cache operations or uncached memory, interrupts, the time, and the switches of the SD card's slot.
+[`CALLER.md`](CALLER.md), duties C1 to C14 and the section on each driver. In short: its own memory for the
+device with true bus addresses, cache operations or uncached memory, interrupts, the time, a pause, and the switches of the SD card's slot.
 
 ## What works, and how it was tested
 
 | Controller | Board | Tested |
 |---|---|---|
-| SDHCI 3.00 or later with ADMA2 | Raspberry Pi 5, `brcm,bcm2712-sdhci` | on the emulated board of `rpi5_machine` at commit `bd38aa3`. **Not on a real one** |
+| SDHCI 3.00 or later with ADMA2 | Raspberry Pi 5, `brcm,bcm2712-sdhci` | on the emulated board of `rpi5_machine` at commit `38a9344`. **Not on a real one** |
+| the same | Raspberry Pi 4, `brcm,bcm2711-emmc2` | on the emulated `raspi4b` of the same QEMU, which has this controller's limits. **Not on a real one** |
 | the same | Xilinx Versal | on QEMU's `xlnx-versal-virt`, by the same QEMU. Not on a real one |
 | xHCI, at the speeds of USB 1 and 2 | none | on QEMU's `virt` with `qemu-xhci`, version 8.2.2 |
 | the same, inside a DWC3 | Xilinx Versal | on QEMU's `xlnx-versal-virt`. Not on a real one |
@@ -130,16 +158,16 @@ and the clock of the link chip, the pins, caches, or a write that comes late.
 **SD.** Cards of the kinds SDHC and SDXC, with four wires. At 3.3 volts up to 50 MHz, and with `Slot::Switched` at 1.8 volts up
 to 208 MHz, in the modes SDR104 and SDR50. **Nothing at 1.8 volts was ever run on a real board.** The emulated card and controller
 follow the standard's steps, and refuse a wrong order. They have no wires, so they say nothing about the timing. If in doubt, use
-`Slot::Fixed`, which is as the driver was before 0.1.10. On both machines, with long addresses at 3.3 volts and with short ones
-at 1.8:
+`Slot::Fixed`, which is as the driver was before 0.1.10. On all three machines, with long addresses at 3.3 volts where there are any, and with short ones
+at 1.8. The Raspberry Pi 4 runs in SDR50 there, and the others in SDR104:
 
 - reads and writes of 1 to 256 blocks in 1 to 128 buffers, with a flush after each write, compared with the card from
   outside;
 - requests that must be refused; a card taken out and put back; reads stopped halfway.
 
-Beside that, 9,970 answers of the specification were compared with the linked code, and 700 controllers that lie, stall or
+Beside that, 11,470 answers of the specification were compared with the linked code, and 700 controllers that lie, stall or
 go away were played against the whole driver. Every address that they got was compared with what was lent,
-and every command had to find the slot at the level of the controller.
+every command had to find the slot at the level of the controller, and every write had to come in time.
 
 **USB.** Hubs, up to five in a row, and keyboards and mice with the boot protocol. Two devices at one Versal controller,
 up to 32 at others. On both machines a script typed, held keys together, moved the mouse, and took out and put back
@@ -167,7 +195,7 @@ In [the plan](../planning/PLAN.md), steps 3 to 7. They are instruction counts an
 
 ## What is trusted or not proved
 
-- **Assumptions A1 to A8** of the [threat model](THREAT_MODEL.md). The one to know: when the controller says that it is
+- **Assumptions A1 to A9** of the [threat model](THREAT_MODEL.md). The one to know: when the controller says that it is
   done, it is (A3).
 - **That the files say what the standard means:** `lean/OdoDrive/Hardware/Sdhci/Spec.lean`, the same for
   `Xhci` and `Gem`, and the specifications.

@@ -51,11 +51,13 @@ def Holds (c : Config) (t : Trace) (i : Nat) (ws : List Nat) : Prop :=
 /-- The cells of the event ring. -/
 def Ring (i : Nat) : Prop := 160 ≤ i ∧ i < 192
 
-/-- An action that the driver may take while the controller runs, if it writes only these cells. -/
+/-- An action that the driver may take while the controller runs, if it writes only these cells. It has no use
+for a pause. -/
 def Fine (c : Config) (P : Nat → Prop) : Action → Prop
   | .write r v => (r ≠ usbCommand ∧ ¬ OfTable r) ∧ Aim c r v
   | .store at_ ws last => last = 3 ∧ ∃ i a b d e, i < c.cells ∧ at_ = c.base + 16 * i ∧
       ws = [a, b, d, e] ∧ Okay c i a b d e ∧ P i ∧ ¬ Ring i
+  | .paced .. => False
   | _ => True
 
 /-- What stays as it was. -/
@@ -113,6 +115,7 @@ theorem keeps_action {c : Config} {P : Nat → Prop} {t : Trace} {a : Action} (h
   | board r v =>
     exact ⟨List.suffix_cons _ _, fun k => ⟨trivial, k⟩, Told.more, fun _ => register_board.mp,
       fun _ => id, fun _ _ _ h => h.more (by simp), fun _ _ _ _ => id⟩
+  | paced => exact h.elim
   | read | load | clean | refresh => exact .rfl
 
 theorem keeps_actions {c : Config} {P : Nat → Prop} {t : Trace} {l : List Action} (h : ∀ a ∈ l, Fine c P a) :

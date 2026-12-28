@@ -11,8 +11,8 @@ links it, and nothing is proved of it: of the writers it uses, `OdoDrive.Actions
 proof.
 
 The script lies in the same memory. Each step has four words: what to do, and up to three numbers. The
-first seven are the kinds of action, with their fields in the order of `Action`, but for a store,
-which has the number of its words in place of them. 8 puts word `k` of the next store in its place.
+first eight are the kinds of action, with their fields in the order of `Action`, but for a store,
+which has the number of its words in place of them. 9 puts word `k` of the next store in its place.
 -/
 
 namespace OdoDrive.Test
@@ -64,7 +64,8 @@ variable {size : UInt64}
   else if what = 5 then withRoom m 3 fun h => Actions.board m a b h
   else if what = 6 then withRoom m 3 fun h => Actions.clean m a b h
   else if what = 7 then withRoom m 3 fun h => Actions.refresh m a b h
-  else if what = 8 then withWord m a b
+  else if what = 8 then withRoom m 3 fun h => Actions.paced m a b d h
+  else if what = 9 then withWord m a b
   else m
 
 /-- Writes the list that the `count` steps from word `script` on ask for. -/

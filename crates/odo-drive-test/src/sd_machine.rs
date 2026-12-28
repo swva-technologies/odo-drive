@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! The whole SD card driver on the emulated machines, with a real card behind it.
 //!
-//! The same program runs on both. It gets the name of the machine from its command line, and only [`run`]
+//! The same program runs on all of them. It gets the name of the machine from its command line, and only [`run`]
 //! depends on it: the rest is what any caller does. Like a caller, it calls the driver only when
 //! the controller raises its interrupt or when the time comes that the driver named.
 //!
@@ -17,11 +17,12 @@ use core::ptr::NonNull;
 
 use odo_drive_core::{BoardRegisters, Buffer, Cache, Device, Layout, Machine, Region, Registers};
 use odo_drive_sd::{
-    bcm2712, Board, Card, Driver, Job, Sdhci, Slot, Submitted, Supply, LENGTH, MOST_BUFFERS, PLAIN,
-    ROOM,
+    bcm2711, bcm2712, Board, Card, Driver, Job, Sdhci, Slot, Submitted, Supply, LENGTH,
+    MOST_BUFFERS, PLAIN, ROOM,
 };
 
 use crate::vectors::{ensure, Failure};
+use crate::{pi4, tree};
 
 /// How long a request may take, in microseconds.
 const LIMIT: u64 = 2_000_000;
@@ -47,13 +48,15 @@ struct Place {
     pending: (usize, u32),
     /// How many bits an address has for the device.
     bits: u64,
+    /// How far the device's addresses of the memory are above the processor's.
+    above: u64,
     /// Gives the slot what the driver says.
-    slot: fn(Supply),
+    slot: fn(Supply) -> Result<(), Failure>,
 }
 
 /// The slot of a Raspberry Pi 5 hangs on two pins of the chip's own: pin 4 of the block `gio_aon` gives it power, and
 /// pin 3 changes the signals from 3.3 to 1.8 volts, as the board's device tree says.
-fn pins(supply: Supply) {
+fn pins(supply: Supply) -> Result<(), Failure> {
     /// The levels of the pins, and which are not driven.
     const DATA: usize = 0x10_7d51_7c04;
     const INPUTS: usize = 0x10_7d51_7c08;
@@ -67,6 +70,7 @@ fn pins(supply: Supply) {
         // SAFETY: only this function uses these registers, and the two pins lead to nothing but the slot.
         unsafe { register.write_volatile(register.read_volatile() & !(3 << 3) | bits) };
     }
+    Ok(())
 }
 
 /// The register that shows interrupt `number` of the devices, counted from 0.
@@ -81,14 +85,15 @@ pub(crate) const fn raised(number: usize) -> (usize, u32) {
     (0x1f_0010_8108 + number / 32 * 4, 1 << (number % 32))
 }
 
-/// Runs everything on the machine with this name. `false` if it has no controller that is known here.
-pub(crate) fn run(name: &str, out: &mut impl Write) -> Result<bool, Failure> {
+/// Runs everything on the machine with this name, and with this device tree if it is a real board. `false` if it has no controller that is known here.
+pub(crate) fn run(name: &str, tree: Option<&[u8]>, out: &mut impl Write) -> Result<bool, Failure> {
     // The Raspberry Pi 5 of `rpi5_machine`, with the board part of its chip.
     if name.contains("raspi5b") {
         let place = Place {
             registers: 0x10_00ff_f000,
             pending: pending(0x10_7fff_9000, 273),
             bits: 40,
+            above: 0,
             slot: pins,
         };
         // SAFETY: these are the chip's own registers beside its SD controller, and no other part of this
@@ -107,13 +112,32 @@ pub(crate) fn run(name: &str, out: &mut impl Write) -> Result<bool, Failure> {
             };
             ensure(found == value, "the board part was not written", offset)?;
         }
+    } else if name.contains("raspi4b") {
+        // On most of these chips the controller finds the memory at 0xc0000000. The firmware changes the tree on the others.
+        // The emulated one is of those, and gets no tree.
+        let none = Failure(
+            "no device tree says where the controller finds the memory",
+            0,
+        );
+        let above = tree.map_or(Some(0), |tree| tree::above(tree, b"emmc2bus"));
+        let above = above.ok_or(none)?;
+        let _ = writeln!(out, "the controller finds the memory at {above:#x}");
+        let place = Place {
+            registers: 0xfe34_0000,
+            pending: pending(0xff84_1000, 126),
+            bits: 32,
+            above,
+            slot: pi4::slot,
+        };
+        on(&place, &bcm2711::BOARD, BoardRegisters::none, out)?;
     } else if name.contains("versal") {
         let place = Place {
             registers: 0xf104_0000,
             pending: pending(0xf900_0000, 126),
             bits: 44,
+            above: 0,
             // The controller's own registers do it.
-            slot: |_| {},
+            slot: |_| Ok(()),
         };
         on(&place, &PLAIN, BoardRegisters::none, out)?;
     } else {
@@ -155,8 +179,16 @@ pub(crate) fn now() -> u64 {
     (u128::from(count) * 1_000_000 / u128::from(frequency.max(1))) as u64
 }
 
-/// Everything on one machine: with descriptors that have long addresses and signals at 3.3 volts, and with those that
-/// have short ones and signals at 1.8.
+/// Returns after at least so many microseconds: duty C14 of `docs/CALLER.md`.
+fn pause(microseconds: u32) {
+    // SAFETY: a barrier changes nothing. What was written to the device is on its way before the time is taken.
+    unsafe { asm!("dsb sy", options(nostack, preserves_flags)) };
+    let since = now();
+    while now() - since <= microseconds.into() {}
+}
+
+/// Everything on one machine: with signals at 3.3 volts, and with signals at 1.8. In the first round the descriptors have
+/// long addresses if the machine has any, and in the second they have short ones.
 fn on<B: Layout>(
     place: &Place,
     board: &Board,
@@ -170,28 +202,34 @@ fn on<B: Layout>(
         NonNull::from(&mut table.0).cast::<u8>(),
         NonNull::from(&mut data.0).cast::<u8>(),
     );
+    // A slow computer can hide that nothing pauses for 10 microseconds, but not for a hundredth of a second.
+    let since = now();
+    pause(10_000);
+    ensure(now() - since >= 10_000, "a pause took no time", 0)?;
     // Whoever used the card before may have left its signals at 1.8 volts.
     for supply in [Supply::Off, Supply::High] {
-        (place.slot)(supply);
+        (place.slot)(supply)?;
         let since = now();
         while now() - since < 50_000 {}
     }
-    for (bits, limit, slot) in [
-        (place.bits, LIMIT, Slot::Fixed),
-        (32, LIMIT, Slot::Switched),
-        (place.bits, 0, Slot::Switched),
+    for (round, bits, limit, slot) in [
+        (0, place.bits, LIMIT, Slot::Fixed),
+        (1, 32, LIMIT, Slot::Switched),
+        (2, place.bits, 0, Slot::Switched),
     ] {
         let bytes = core::cell::Cell::new([0; 2]);
         // SAFETY: the registers are those of a controller of the kind that `Sdhci` describes, which is quiet
         // after the machine's start or after the driver before was idle. Both parts of the memory live as
-        // long as the device, are used by nothing else in that time but by `Lender`, and have the same
-        // addresses for the device as here.
+        // long as the device, are used by nothing else in that time but by `Lender`, and the device finds
+        // them so far above the addresses that they have here.
         let device = unsafe {
             let region = |start: NonNull<u8>, length| {
-                Region::new(start, start.addr().get() as u64, length).ok_or(Failure("no region", 0))
+                Region::new(start, start.addr().get() as u64 + place.above, length)
+                    .ok_or(Failure("no region", 0))
             };
             Device {
-                registers: Registers::new(address(place.registers), LENGTH, Sdhci),
+                registers: Registers::new(address(place.registers), LENGTH, Sdhci)
+                    .with_pause(pause),
                 board: cfg(),
                 descriptors: region(table_at, 12 * MOST_BUFFERS)?,
                 rings: Counting(&bytes),
@@ -199,16 +237,20 @@ fn on<B: Layout>(
                 data: Counting(&bytes),
             }
         };
-        let lender = Lender(data_at);
+        let lender = Lender {
+            start: data_at,
+            above: place.above,
+        };
         let driver = Driver::new(&mut memory, device, board, bits, limit, slot)
             .map_err(|_| Failure("the controller was refused", bits as usize))?;
         let mut caller = Caller {
             driver,
             pending: place.pending,
             slot: place.slot,
+            given: None,
             calls: 0,
         };
-        caller.switch();
+        caller.switch()?;
         let card = caller.card()?;
         let _ = writeln!(
             out,
@@ -221,8 +263,8 @@ fn on<B: Layout>(
             stopped(&mut caller, &lender, out)?;
             continue;
         }
-        requests(&mut caller, &lender, card, &bytes, bits)?;
-        if bits == 32 {
+        requests(&mut caller, &lender, card, &bytes, (round, bits))?;
+        if round == 1 {
             pulled(&mut caller, &lender, out)?;
         }
     }
@@ -233,9 +275,10 @@ fn on<B: Layout>(
 fn speed<M: Machine>(place: &Place, caller: &mut Caller<'_, M>, out: &mut impl Write) {
     // SAFETY: reading this register changes nothing.
     let control = unsafe {
-        address(place.registers + 0x3e)
-            .cast::<u16>()
+        address(place.registers + 0x3c)
+            .cast::<u32>()
             .read_volatile()
+            >> 16
     };
     let _ = match (caller.driver.supply(), control & 0x8f) {
         (Supply::High, 0) => writeln!(out, "its signals are at 3.3 volts"),
@@ -344,13 +387,17 @@ fn pulled<M: Machine>(
 }
 
 /// Reaches the buffers while they are not lent.
-struct Lender(NonNull<u8>);
+struct Lender {
+    start: NonNull<u8>,
+    /// How far the device's addresses are above those here.
+    above: u64,
+}
 
 impl Lender {
     /// A buffer in one of the two ranges.
     fn buffer(&self, range: usize, offset: usize, length: usize) -> Buffer {
         Buffer {
-            address: (self.0.addr().get() + range * RANGE + offset) as u64,
+            address: (self.start.addr().get() + range * RANGE + offset) as u64 + self.above,
             length: length as u64,
         }
     }
@@ -361,7 +408,7 @@ impl Lender {
             .iter()
             .flat_map(|b| (b.address..b.address + b.length).step_by(8));
         for (i, at) in words.enumerate() {
-            each(i, address(at as usize).cast());
+            each(i, address((at - self.above) as usize).cast());
         }
     }
 
@@ -389,24 +436,30 @@ fn fresh(first: u64) -> impl Fn(usize) -> u64 {
     move |i| first * (BLOCK as u64 / 8) + i as u64
 }
 
-/// What this program writes, another pattern for short and for long addresses. `xtask/src/machines.rs` knows it
-/// too.
+/// What this program writes, another pattern in each round. `xtask/src/machines.rs` knows it too.
 fn written(first: u64, round: u64) -> impl Fn(usize) -> u64 {
-    move |i| !(first * (BLOCK as u64 / 8) + i as u64) ^ u64::from(round == 32) << 32
+    move |i| !(first * (BLOCK as u64 / 8) + i as u64) ^ round << 32
 }
 
 /// The caller's loop.
 struct Caller<'a, M> {
     driver: Driver<'a, M>,
     pending: (usize, u32),
-    slot: fn(Supply),
+    slot: fn(Supply) -> Result<(), Failure>,
+    /// What the slot has now.
+    given: Option<Supply>,
     calls: usize,
 }
 
 impl<M: Machine> Caller<'_, M> {
     /// Duty C11 of `docs/CALLER.md`, after each call.
-    fn switch(&mut self) {
-        (self.slot)(self.driver.supply());
+    fn switch(&mut self) -> Result<(), Failure> {
+        let supply = self.driver.supply();
+        if self.given != Some(supply) {
+            (self.slot)(supply)?;
+            self.given = Some(supply);
+        }
+        Ok(())
     }
 
     /// Waits for a reason to call, and calls.
@@ -423,7 +476,7 @@ impl<M: Machine> Caller<'_, M> {
         }
         self.calls += 1;
         let heard = self.driver.poll(time);
-        self.switch();
+        self.switch()?;
         heard.map_err(|_| Failure("a fault", self.calls))
     }
 
@@ -448,7 +501,7 @@ impl<M: Machine> Caller<'_, M> {
     fn after(&mut self, wait: u64, job: Job<'_>) -> Result<Option<u64>, Failure> {
         let since = now();
         let submitted = self.driver.submit(since, job);
-        self.switch();
+        self.switch()?;
         let submitted = submitted.map_err(|_| Failure("a fault while submitting", self.calls))?;
         let Submitted::Accepted(ticket) = submitted else {
             return Ok(None);
@@ -477,7 +530,7 @@ fn requests<M: Machine>(
     lender: &Lender,
     card: Card,
     bytes: &core::cell::Cell<[usize; 2]>,
-    round: u64,
+    (round, bits): (u64, u64),
 ) -> Result<(), Failure> {
     // Up to the most that one request can have here: 128 buffers.
     let mut many = [lender.buffer(0, 0, BLOCK); MOST_BUFFERS];
@@ -497,7 +550,7 @@ fn requests<M: Machine>(
         lender.buffer(1, 0x1000, BLOCK),
     ];
     // Each shape has places of its own, and each round. The last is the end of the part that is used.
-    let place = |number: u64| 8192 * (2 * number + u64::from(round == 32)) + 5;
+    let place = |number: u64| 8192 * (2 * number + round) + 5;
     let end = BLOCKS - 128;
     let shapes: [(&[Buffer], u64, u64); 5] = [
         (&one, 1, place(0)),
@@ -524,14 +577,14 @@ fn requests<M: Machine>(
         bytes.set([0; 2]);
         ensure(caller.does(read)? == Some(all), "nothing was read", at)?;
         // The buffers once each way, and the table in front of its last word and after it.
-        let table = buffers.len() * if round > 32 { 24 } else { 16 };
+        let table = buffers.len() * if bits > 32 { 24 } else { 16 };
         ensure(
             bytes.get() == [all as usize + table, all as usize],
             "other bytes were cleaned or refreshed",
             bytes.get()[0],
         )?;
         // This one was written in the round before.
-        let before = first == end && round == 32 || lender.hold(buffers, fresh(first));
+        let before = first == end && round == 1 || lender.hold(buffers, fresh(first));
         ensure(before, "other blocks were read", at)?;
         // Something else.
         lender.fill(buffers, written(first, round));

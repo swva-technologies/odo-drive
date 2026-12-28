@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
-//! Runs the drivers on emulated machines. That for SD cards runs on two, each with a card of its own. This takes the card
+//! Runs the drivers on emulated machines. That for SD cards runs on three, each with a card of its own. This takes the card
 //! out while it runs, and compares it with what had to come of it. `user.rs` does the same for USB, and `network.rs` for
 //! Ethernet. It also makes what
-//! the tests on a real board need, and runs the one for the SD card on the emulated board first.
+//! the tests on a real board need, and runs the one for the SD card on the emulated boards first.
 //!
-//! One is the `xlnx-versal-virt` of QEMU. The other is a Raspberry Pi 5, which only the QEMU of
-//! `swva-technologies/rpi5_machine` has. `cargo xtask emulator` builds that from one pinned commit. Only its card can
-//! take signals at 1.8 volts, so both machines of the SD card driver are run by it.
+//! One is the `xlnx-versal-virt` of QEMU. The others are a Raspberry Pi 5 and the slot of a Raspberry Pi 4, which only the
+//! QEMU of `swva-technologies/rpi5_machine` has. `cargo xtask emulator` builds that from one pinned commit. Only its card can
+//! take signals at 1.8 volts, so all machines of the SD card driver are run by it.
 
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
@@ -17,17 +17,17 @@ use std::process::{Command, Stdio};
 
 use crate::{root, TARGET};
 
-/// Where the Raspberry Pi 5 is from.
+/// Where both of them are from.
 const REPOSITORY: &str = "https://github.com/swva-technologies/rpi5_machine";
 /// Which one.
-const COMMIT: &str = "bd38aa35d759cdec6edc5fb002e9669438ff3329";
+const COMMIT: &str = "38a93449258eef6551042b6fb73a61aa9464a64f";
 /// The emulated Raspberry Pi 5, for QEMU. It starts as the firmware leaves a real one with `pciex4_reset=0`: with the
 /// way to the chip RP1 open.
 pub(crate) const PI: &str = "-machine raspi5b,pcie2-preinit=on -m 4G";
 /// What that QEMU has: the machines, the device that loads a program, what every build of it needs, and what the user of USB
 /// puts in.
 const DEVICES: &str =
-    "CONFIG_RASPI5=y\nCONFIG_XLNX_VERSAL=y\nCONFIG_XILINX_AXI=y\nCONFIG_SPLIT_IRQ=y\n\
+    "CONFIG_RASPI5=y\nCONFIG_RASPI=y\nCONFIG_XLNX_VERSAL=y\nCONFIG_XILINX_AXI=y\nCONFIG_SPLIT_IRQ=y\n\
      CONFIG_SSI_M25P80=y\nCONFIG_GENERIC_LOADER=y\nCONFIG_ARM_GICV5=y\n\
      CONFIG_USB_HID=y\nCONFIG_USB_HUB=y\n";
 /// How it is configured: nothing that the test does not use.
@@ -52,7 +52,7 @@ pub(crate) fn emulator() -> bool {
     let stamp = home.join("built");
     let wanted = format!("{COMMIT}\n{DEVICES}{CONFIGURE}\n");
     if fs::read_to_string(&stamp).is_ok_and(|built| built == wanted) {
-        println!("the emulated Raspberry Pi 5 is there");
+        println!("the emulated Raspberry Pis are there");
         return true;
     }
     // Another commit changes other files of QEMU, and would not go over what the one before left there.
@@ -228,22 +228,25 @@ pub(crate) fn both(root: &Path) -> bool {
     let (Some(program), Some(kernel)) = (program(root, None), program(root, Some("board"))) else {
         return false;
     };
+    let run = |name, machine, program, real| Run {
+        name,
+        machine,
+        program,
+        real,
+    };
     let machines = [
-        ("raspi5b", "raspi5b", raspi5b(), &program, false),
-        (
-            "xlnx-versal-virt",
-            "xlnx-versal-virt",
-            raspi5b(),
-            &program,
-            false,
-        ),
-        ("as on a board", "raspi5b", raspi5b(), &kernel, true),
+        run("raspi5b", "raspi5b", &program, false),
+        run("raspi4b", "raspi4b", &program, false),
+        run("xlnx-versal-virt", "xlnx-versal-virt", &program, false),
+        run("as on a Pi 5", "raspi5b", &kernel, true),
+        run("as on a Pi 4", "raspi4b", &kernel, true),
     ];
     let good = std::thread::scope(|scope| {
-        let runs = machines.map(|(name, machine, qemu, program, real)| {
+        let runs = machines.map(|run| {
+            let name = run.name;
             let work = work.join(name.replace(' ', "-"));
             scope.spawn(move || {
-                let result = one(name, machine, &qemu, program, real, &work);
+                let result = one(&run, &work);
                 match &result {
                     Ok(()) => println!("{name}: the card holds what it has to"),
                     Err(why) => eprintln!("{name}: {why}"),
@@ -252,7 +255,7 @@ pub(crate) fn both(root: &Path) -> bool {
             })
         });
         // All are waited for.
-        runs.map(|run| run.join().unwrap_or(false)) == [true; 3]
+        runs.map(|run| run.join().unwrap_or(false)) == [true; 5]
     });
     // After those, because here a user waits for answers.
     let good = crate::user::all(&program, &work) && good;
@@ -261,29 +264,91 @@ pub(crate) fn both(root: &Path) -> bool {
     good
 }
 
-/// Runs a program on one machine. It says when the card has to be taken out and put back.
-fn one(
-    name: &str,
-    machine: &str,
-    qemu: &Path,
-    program: &Path,
+/// Where [`firmware_of_a_pi4`] lies.
+const FIRMWARE: u32 = 0x1f_0000;
+
+/// What a Raspberry Pi 4's firmware leaves behind, as far as the program sees it: a few instructions that start the program with the
+/// address of a device tree, and that tree. It says that the SD card's controller finds the memory where the processor does,
+/// as on the newest stepping, which the emulated one is.
+fn firmware_of_a_pi4() -> Vec<u8> {
+    let text = |text: &[u8; 4]| u32::from_be_bytes(*text);
+    // Put 0x1f0010 into x0 and 0x200000 into x1, and go there.
+    let code = [0xd2a0_03e0, 0xf280_0200, 0xd2a0_0401, 0xd61f_0020_u32];
+    let structure = [
+        // The root, and the bus in it.
+        [1, 0, 1, text(b"emmc"), text(b"2bus"), 0].as_slice(),
+        // Its first property, with 20 bytes: from address 0 there to address 0 here, for 1 GiB.
+        &[3, 20, 0, 0, 0, 0, 0, 0x4000_0000],
+        // The end of both, and of all.
+        &[2, 2, 9],
+    ]
+    .concat();
+    let names = [text(b"dma-"), text(b"rang"), text(b"es\0\0")];
+    let begin = 40;
+    let after = begin + 4 * structure.len() as u32;
+    let length = after + 4 * names.len() as u32;
+    let head = [0xd00d_feed, length, begin, after, 0, 17, 16, 0, 0, 0];
+    let tree = [&head, structure.as_slice(), &names].concat();
+    let code = code.into_iter().flat_map(u32::to_le_bytes);
+    code.chain(tree.into_iter().flat_map(u32::to_be_bytes))
+        .collect()
+}
+
+/// A run of the test program on one machine.
+struct Run<'a> {
+    /// What it is called here.
+    name: &'static str,
+    machine: &'static str,
+    program: &'a Path,
+    /// Whether the program is the one for a real board.
     real: bool,
-    work: &Path,
-) -> Result<(), String> {
+}
+
+/// Runs a program on one machine. It says when the card has to be taken out and put back.
+fn one(run: &Run<'_>, work: &Path) -> Result<(), String> {
+    /// How the program says at which speed the card runs. Some controllers have only the lower one.
+    const TUNED: &str = "its signals are at 1.8 volts, tuned for ";
+    let &Run {
+        name,
+        machine,
+        program,
+        real,
+    } = run;
+    // A Raspberry Pi 4 has no other size here.
+    let pi4 = machine == "raspi4b";
+    let (memory, speed) = if pi4 {
+        ("2G", "SDR50")
+    } else {
+        ("4G", "SDR104")
+    };
+    let qemu = raspi5b();
     let said = |error: std::io::Error| error.to_string();
-    let (card, monitor) = (work.join("card"), work.join("monitor"));
+    let (card, monitor, log) = (work.join("card"), work.join("monitor"), work.join("log"));
     fs::create_dir_all(work).map_err(said)?;
     make(&card).map_err(said)?;
     let room = fs::metadata(&card).map_err(said)?.blocks();
     let program = program.display();
     let mut command = Command::new("timeout");
-    command.arg("60").arg(qemu);
-    command.args(["-machine", machine, "-m", "4G", "-display", "none"]);
+    command.arg("60").arg(&qemu);
+    command.args(["-machine", machine, "-m", memory, "-display", "none"]);
     command.args(["-chardev", "stdio,id=out", "-monitor"]);
     command.arg(format!("unix:{},server=on,wait=off", monitor.display()));
     command.args(["-global", "sd-card.uhs-i=on", "-drive"]);
     command.arg(format!("if=sd,id=card,format=raw,file={}", card.display()));
-    if real {
+    command.args(["-d", "guest_errors", "-D"]).arg(&log);
+    if real && pi4 {
+        // QEMU would put a kernel elsewhere than the firmware does. So this does what the firmware does.
+        let firmware = work.join("firmware");
+        fs::write(&firmware, firmware_of_a_pi4()).map_err(said)?;
+        command.args(["-serial", "chardev:out"]);
+        for part in [
+            format!("addr={FIRMWARE:#x},cpu-num=0,file={}", firmware.display()),
+            format!("addr=0x200000,file={program}"),
+        ] {
+            command.arg("-device");
+            command.arg(format!("loader,force-raw=on,{part}"));
+        }
+    } else if real {
         command.args(["-serial", "chardev:out", "-kernel"]);
         command.arg(program.to_string());
     } else {
@@ -311,7 +376,7 @@ fn one(
                 order(&monitor, &change).map_err(said)?;
             }
             "the card was found again, Low" => again = true,
-            "its signals are at 1.8 volts, tuned for SDR104" => fast += 1,
+            tuned if tuned.strip_prefix(TUNED) == Some(speed) => fast += 1,
             // On a board, nothing else says that it is over.
             end @ ("all is well" | "it failed") => {
                 well = end == "all is well";
@@ -321,11 +386,17 @@ fn one(
         }
     }
     let status = child.wait().map_err(said)?;
+    // The Raspberry Pi 4's controller loses a write that comes too soon, and the emulator says so. This comes first,
+    // because a card may then never start.
+    let errors = fs::read_to_string(&log).map_err(said)?;
+    if let Some(lost) = errors.lines().find(|line| line.contains(" lost: ")) {
+        return Err(format!("a write was lost: {lost}"));
+    }
     if !status.success() || !again || real && !well {
         return Err(format!("the program failed: {status}"));
     }
     if fast != 2 {
-        return Err(format!("{fast} of 2 starts reached SDR104"));
+        return Err(format!("{fast} of 2 starts reached {speed}"));
     }
     look(&card, room).map_err(said)?.map_or(Ok(()), Err)
 }

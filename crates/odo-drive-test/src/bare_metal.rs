@@ -2,7 +2,7 @@
 //! The bare-metal form: entry, a register that changes at each read, and instruction counts.
 //!
 //! It runs alone with the MMU off. Its way to the outside is semihosting, on emulated machines, or with the
-//! feature `board` the serial port of a real Raspberry Pi 5. On QEMU's `virt` machine it counts instructions,
+//! feature `board` the serial port of a real Raspberry Pi 4 or 5. On QEMU's `virt` machine it counts instructions,
 //! and the counts are exact when QEMU runs with `-icount`.
 
 #![allow(unsafe_code)]
@@ -43,14 +43,14 @@ global_asm!(
     run = sym run,
 );
 
-/// Runs everything and stops the machine with the result.
-extern "C" fn run() -> ! {
+/// Runs everything and stops the machine with the result. The firmware of a real board says where its device tree is.
+extern "C" fn run(tree: *const u8) -> ! {
     let mut out = Console;
     let mut line = [0; 256];
     // Without a command line, or on a board, everything else runs first.
     if outside::EMULATED {
         let name = outside::machine(&mut line);
-        match machine(name, &mut out) {
+        match machine(name, None, &mut out) {
             Ok(false) => {}
             result => finish(result.map(|_| ())),
         }
@@ -65,7 +65,8 @@ extern "C" fn run() -> ! {
             "hostile devices, registers and shared memory: as they should be"
         );
         if !outside::EMULATED {
-            return machine(outside::machine(&mut line), &mut out).map(|_| ());
+            let known = machine(outside::machine(&mut line), Some(described(tree)), &mut out)?;
+            return ensure(known, "this test is not for this board", 0);
         }
         measure(&mut out)?;
         crate::sd_measure::measure(&mut out, retired)?;
@@ -75,14 +76,28 @@ extern "C" fn run() -> ! {
     finish(result)
 }
 
-/// Runs a driver on the machine with this name. `false` if it is not known.
-fn machine(name: &str, out: &mut Console) -> Result<bool, Failure> {
+/// The device tree that begins here, or nothing if none does.
+fn described<'a>(tree: *const u8) -> &'a [u8] {
+    if tree.is_null() || !tree.addr().is_multiple_of(8) {
+        return &[];
+    }
+    // SAFETY: the firmware put a tree here or left an address of memory, and nothing writes there. The tree says itself how
+    // long it is.
+    unsafe {
+        let length = u32::from_be(tree.cast::<u32>().add(1).read()) as usize;
+        let known = tree.cast::<u32>().read() == u32::from_be(0xd00d_feed);
+        core::slice::from_raw_parts(tree, if known { length } else { 0 })
+    }
+}
+
+/// Runs a driver on the machine with this name, and with this device tree if it is a real board. `false` if it is not known.
+fn machine(name: &str, tree: Option<&[u8]>, out: &mut Console) -> Result<bool, Failure> {
     let mut known = crate::net_machine::run(name, out);
     if known == Ok(false) {
         known = crate::usb_machine::run(name, out);
     }
     if known == Ok(false) {
-        known = crate::sd_machine::run(name, out);
+        known = crate::sd_machine::run(name, tree, out);
     }
     known
 }
@@ -159,10 +174,10 @@ const MEASURED: [(&str, u64, &[[u64; 4]]); 3] = [
 
 /// A descriptor of four words.
 const DESCRIPTOR: [[u64; 4]; 5] = [
-    [8, 0, 1, 0],
-    [8, 1, 2, 0],
-    [8, 2, 3, 0],
-    [8, 3, 4, 0],
+    [9, 0, 1, 0],
+    [9, 1, 2, 0],
+    [9, 2, 3, 0],
+    [9, 3, 4, 0],
     [3, 0x1000, 4, 3],
 ];
 

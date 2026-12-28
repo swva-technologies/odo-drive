@@ -3,7 +3,8 @@
 
 QEMU shows that the driver talks to a controller as the standard says. It cannot show timing, the electrical
 side, caches, or a write that comes late. These tests are for a Raspberry Pi 5, and nobody has run them yet.
-There is one for the SD card, one for USB and one for Ethernet.
+There is one for the SD card, one for USB and one for Ethernet. That for the SD card also runs on a Raspberry Pi 4: see
+[below](#the-sd-card-on-a-raspberry-pi-4).
 
 ## The SD card
 
@@ -80,6 +81,33 @@ The program does not do these. They need the caches on, and a caller.
 Write what was seen into [`HANDOVER.md`](HANDOVER.md), with the board's revision, the firmware's version and the
 card's name.
 
+## The SD card on a Raspberry Pi 4
+
+The same program, and the same loss of the card's first 4 GiB. It finds out by itself on which board it runs.
+
+What is needed is a Raspberry Pi 4 B that can start from a USB stick, and a serial cable for the pins 8 (it sends) and 10 (it
+hears) of the header, with 3.3 volts and never 5, and pin 6 for ground.
+
+1. Prepare the card and the stick as above. On the stick there also have to be `start4.elf`, `fixup4.dat`, the board's device tree `bcm2711-rpi-4-b.dtb`
+   and `overlays/disable-bt.dtbo` of the firmware's files.
+2. Add one line to the `config.txt`: `dtoverlay=disable-bt`. It puts the serial port that the program uses on the pins. Without it that port belongs to
+   Bluetooth, and nothing is seen.
+3. Turn the Pi on. The lines are those of the table above, but for these:
+
+| Line | Means |
+|---|---|
+| `the controller finds the memory at 0xc0000000` | an older stepping of the chip. On the newest it is `0x0`. The firmware's device tree says which. **Write it down** |
+| `no device tree says where …` | the file is missing on the stick, or the firmware did not hand it over. The program stops |
+| `the firmware does not answer`, `the firmware refused a pin` | the slot cannot be switched in this way. Everything about 1.8 volts then waits for the maintainer |
+| `a card with …, with addresses of 32 bits`, in every round | this controller has no longer ones |
+| `its signals are at 1.8 volts, tuned for SDR50` | right for this board, which has no SDR104. **`High` or 3.3 volts here** means the same as above |
+
+A real Raspberry Pi 4 is the only one that can show whether the pauses suffice (decision D69). If they do not, the card does not start, or starts
+only at times. On either board it also shows whether the controller takes words of 32 bits everywhere (decision D68). The Raspberry Pi 5's Linux
+does not use it so.
+
+The programs for USB and Ethernet refuse to run on a Raspberry Pi 4.
+
 ## USB
 
 This one loses nothing. It needs the serial cable, a USB keyboard, a USB mouse, and one or two hubs. The Pi has to start
@@ -129,7 +157,7 @@ whoever gave it, and 200 requests for an address to everybody.
 Try it at 1000, 100 and 10 Mbit/s, if there is a switch that can be set. Still to measure, with a caller that has interrupts and
 caches: the time and the processor load of frames of 60 and of 1,514 bytes in each direction, and how many are lost.
 
-## What is not known of this board
+## What is not known of these boards
 
 Read in Raspberry Pi's Linux and not seen: that the controller says the same of itself as in QEMU's model, that its clock
 runs at 200 MHz when the firmware is done, that interrupt 273 shows as pending to a program at EL2, that the
@@ -137,3 +165,7 @@ slot has power without anybody asking for it, and that pins 3 and 4 of `gio_aon`
 to RP1 open, that the registers are at `0x1f00200000`, that RP1 finds the main memory at `0x1000000000`, and that each
 controller has its two ports for USB 2 before the one for USB 3. For Ethernet: that the registers are at `0x1f00100000`, that the link chip is out of its reset, how many
 queues the controller has, and how it shows that receiving has stopped.
+
+For the Raspberry Pi 4, read in Linux and not seen: that the clock of the controller runs at 100 MHz when the firmware is done, that interrupt 126
+shows as pending to a program at EL2, that the firmware lets this program switch the slot, and that its memory at `0x100000` is free for
+the questions to the firmware.

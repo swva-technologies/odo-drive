@@ -69,81 +69,75 @@ theorem capacity_known {s : State} (h : 1 ≤ capacityOf s) :
 
 /-! ## What is sent -/
 
-theorem register_past {t : Trace} {r' v' r v : Nat} (h : r' ≠ softwareReset ∧ r' ≠ r ∧ r' ≠ command) :
+theorem register_past {t : Trace} {r' v' r v : Nat} (h : r' ≠ clockControl ∧ r' ≠ r ∧ r' ≠ command) :
     Register (.write r' v' :: t) r v ↔ Register t r v := by
   rw [register_write h.1, ite_eq_right h.2.1, ite_eq_right fun e => h.2.2 e.1]
 
-theorem move_trace (c : Config) (first count mode code : Nat) (buffers : List Span) (t : Trace) :
-    added (move c first count mode code buffers) ++ t =
-      .write command code :: before c first count mode buffers t := by
+theorem move_trace (c : Config) (first count code : Nat) (buffers : List Span) (t : Trace) :
+    added (move c first count code buffers) ++ t =
+      .write command code :: before c first count buffers t := by
   unfold move
   rw [List.cons_append, added_cons, added_append, (care_events c buffers).2]
   rfl
 
-theorem before_registers (c : Config) (first count mode : Nat) (buffers : List Span) (t : Trace) :
-    let b := before c first count mode buffers t
-    Register b argument first ∧ Register b blockCount count ∧ (∀ v, Register b transferMode v → v = mode) := by
-  refine ⟨?_, ?_, fun v h => (register_same (by decide)).mp h⟩
-  · exact (register_other (by decide)).mpr ((register_same (by decide)).mpr rfl)
-  · exact (register_past (by decide)).mpr ((register_past (by decide)).mpr
-      ((register_same (by decide)).mpr rfl))
+theorem before_registers (c : Config) (first count : Nat) (buffers : List Span) (t : Trace) :
+    let b := before c first count buffers t
+    Register b argument first ∧ Register b block (512 + 65536 * count) :=
+  ⟨(register_same (by decide)).mpr rfl, (register_past (by decide)).mpr ((register_same (by decide)).mpr rfl)⟩
 
-theorem before_aimed {c : Config} {first count mode : Nat} {buffers : List Span} {t : Trace} (w : Wired c t) :
-    Wired c (before c first count mode buffers t) ∧ Aimed c (before c first count mode buffers t) := by
+theorem before_aimed {c : Config} {first count : Nat} {buffers : List Span} {t : Trace} (w : Wired c t) :
+    Wired c (before c first count buffers t) ∧ Aimed c (before c first count buffers t) := by
   have k : ∀ r v, r = hostControl ∨ r = hostControl2 →
-      Register (before c first count mode buffers t) r v → Register t r v := by
+      Register (before c first count buffers t) r v → Register t r v := by
     rintro r v (rfl | rfl) h
     all_goals
       exact register_store.mp ((register_other (by decide)).mp ((register_other (by decide)).mp
-        ((register_other (by decide)).mp ((register_other (by decide)).mp
-          ((register_other (by decide)).mp h)))))
+        ((register_other (by decide)).mp ((register_other (by decide)).mp h))))
   have h1 : ∀ v, _ := fun v h => w.1 v (k _ v (.inl rfl) h)
   have h2 : ∀ v, _ := fun v h => w.2 v (k _ v (.inr rfl) h)
   refine ⟨⟨h1, h2⟩, h1, h2, fun v h => ?_, fun v h => ?_⟩
   · exact (register_same (by decide)).mp ((register_past (by decide)).mp ((register_past (by decide)).mp
-      ((register_past (by decide)).mp ((register_past (by decide)).mp h))))
-  · exact (register_same (by decide)).mp ((register_past (by decide)).mp ((register_past (by decide)).mp
       ((register_past (by decide)).mp h)))
+  · exact (register_same (by decide)).mp ((register_past (by decide)).mp ((register_past (by decide)).mp h))
 
 /-- The command goes out with a table that names nothing but the request's buffers. -/
-theorem move_kept {c : Config} {first count mode code : Nat} {buffers : List Span} {t : Trace}
+theorem move_kept {c : Config} {first count code : Nat} {buffers : List Span} {t : Trace}
     (named : ∀ b ∈ buffers, Named c b) (h0 : buffers ≠ []) (hl : buffers.length ≤ c.entries)
     (w : Wired c t) (k : t.Kept (allows c)) :
-    (added (move c first count mode code buffers) ++ t).Kept (allows c) := by
+    (added (move c first count code buffers) ++ t).Kept (allows c) := by
   have e := entries_stored (t := t) (last := 0) h0 hl named
   have other : ∀ r v (t : Trace), r ≠ command → allows c (.write r v) t := fun _ _ _ h h' => absurd h' h
   rw [move_trace]
   refine ⟨fun _ _ => .inr ⟨(before_aimed w).2, buffers.length, ?_⟩, other _ _ _ (by decide), other _ _ _ (by decide),
-    other _ _ _ (by decide), other _ _ _ (by decide), other _ _ _ (by decide), ⟨rfl, _, h0, hl, rfl, named⟩, k⟩
+    other _ _ _ (by decide), other _ _ _ (by decide), ⟨rfl, _, h0, hl, rfl, named⟩, k⟩
   have no : ∀ r v a ws l, Event.write r v ≠ .store a ws l := by intros; simp
-  exact entries_kept (no _ _) (entries_kept (no _ _) (entries_kept (no _ _)
-    (entries_kept (no _ _) (entries_kept (no _ _) e))))
+  exact entries_kept (no _ _) (entries_kept (no _ _) (entries_kept (no _ _) (entries_kept (no _ _) e)))
 
-theorem move_traced {c : Config} {first count mode code : Nat} {buffers : List Span} {t0 t : Trace}
-    (hc : bit code 5 = true) (w : Wired c t) (hclear : Cleared t) (ht : t0 <:+ t) :
-    Traced c .moving t0 (added (move c first count mode code buffers) ++ t) := by
+theorem move_traced {c : Config} {first count code : Nat} {buffers : List Span} {t0 t : Trace}
+    (hc : bit code 21 = true) (w : Wired c t) (hclear : Cleared t) (ht : t0 <:+ t) :
+    Traced c .moving t0 (added (move c first count code buffers) ++ t) := by
   rw [move_trace]
-  have hb : t <:+ before c first count mode buffers t := ⟨[_, _, _, _, _, _], rfl⟩
-  have cl : Cleared (before c first count mode buffers t) := by
+  have hb : t <:+ before c first count buffers t := ⟨[_, _, _, _, _], rfl⟩
+  have cl : Cleared (before c first count buffers t) := by
     unfold before
     exact Cleared.cons (by intro v h; cases h) <| Cleared.cons (by intro v h; cases h) <|
       Cleared.cons (by intro v h; cases h) <| Cleared.cons (by intro v h; cases h) <|
-      Cleared.cons (by intro v h; cases h) <| Cleared.cons (by intro v h; cases h) hclear
+      Cleared.cons (by intro v h; cases h) hclear
   refine ⟨(ht.trans hb).trans (List.suffix_cons _ _), fun _ _ => ?_, by simp, by simp,
     fun _ => ⟨[], code, _, rfl, hc, noCommand_nil, cl, ht.trans hb⟩, by simp⟩
-  have w' := (before_aimed (first := first) (count := count) (mode := mode) (buffers := buffers) w).1
+  have w' := (before_aimed (first := first) (count := count) (buffers := buffers) w).1
   exact ⟨fun v h => w'.1 v ((register_other (by decide)).mp h),
     fun v h => w'.2 v ((register_other (by decide)).mp h)⟩
 
-theorem move_asks (c : Config) (first count mode code : Nat) (buffers : List Span) :
-    ∀ a ∈ move c first count mode code buffers, a.asks = false := by
+theorem move_asks (c : Config) (first count code : Nat) (buffers : List Span) :
+    ∀ a ∈ move c first count code buffers, a.asks = false := by
   intro a ha
   unfold move at ha
   rcases List.mem_append.mp ha with ha | ha
   · rcases List.mem_cons.mp ha with rfl | ha
     · rfl
     · obtain ⟨b, rfl⟩ := mem_care ha; rfl
-  · simp at ha; rcases ha with rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+  · simp at ha; rcases ha with rfl | rfl | rfl | rfl | rfl <;> rfl
 
 theorem submit_takes {c : Config} (valid : c.Valid) {s : State} {t : Trace} {job : Job}
     (h : Traced c s.phase [] t) (ht : taken c s job = true) : Takes c s t job (submit c s job) := by
@@ -152,42 +146,44 @@ theorem submit_takes {c : Config} (valid : c.Valid) {s : State} {t : Trace} {job
   have w := h.wired (by rw [hp]; decide) (by rw [hp]; decide)
   have cl := h.cleared (by simp [hp])
   -- Blocks: both directions are alike.
-  have moved : ∀ first count buffers mode code, job.buffers = buffers → job ≠ .flush →
-      movable c s first count buffers = true → bit code 5 = true → bits code 8 6 ∈ allowed →
-      Ordered code (before c first count mode buffers t) job →
+  have moved : ∀ first count buffers code, job.buffers = buffers → job ≠ .flush →
+      movable c s first count buffers = true → bit code 21 = true → bits code 24 6 ∈ allowed →
+      Ordered code (before c first count buffers t) job →
       Takes c s t job ({ s with
           next := s.next + 1, loan := some job, due := later s.now c.limit
-          wake := later s.now c.limit, phase := .moving }, move c first count mode code buffers,
+          wake := later s.now c.limit, phase := .moving }, move c first count code buffers,
         [.accepted (s.next + 1 - 1) job]) := by
-    intro first count buffers mode code hj hf hm hc ha ho
+    intro first count buffers code hj hf hm hc ha ho
     obtain ⟨-, -, h0, hl, hn, -, -, -⟩ := movable_fits valid hm
     refine ⟨rfl, rfl, rfl, rfl, rfl, sane_moving (.inl rfl) rfl hf fit.whole, rfl,
       fun t0 h0 => move_traced hc w cl h0, move_kept hn h0 hl w,
-      fun a ha => move_asks _ _ _ _ _ _ a (List.dropLast_subset _ ha), ?_⟩
+      fun a ha => move_asks _ _ _ _ _ a (List.dropLast_subset _ ha), ?_⟩
     intro v t1 hv
     rw [move_trace] at hv
     rcases List.suffix_cons_iff.mp hv with e | hv
     · cases e
-      exact .inr ⟨ha, fun _ => ⟨⟨[_, _, _, _, _, _], rfl⟩, ho⟩⟩
+      exact .inr ⟨ha, fun _ => ⟨⟨[_, _, _, _, _], rfl⟩, ho⟩⟩
     · refine .inl ?_
       unfold before at hv
-      iterate 6
+      iterate 5
         rcases List.suffix_cons_iff.mp hv with e | hv
         · cases e
       exact hv
+  have short : ∀ {first count buffers}, movable c s first count buffers = true → count < 65536 := fun h => by
+    simp only [movable, Bool.and_eq_true, decide_eq_true_eq] at h; omega
   unfold submit
   rw [ite_eq_left ht]
   cases job with
   | read first count buffers =>
     simp only [taken, Bool.and_eq_true] at ht
-    refine moved _ _ _ 0x37 0x123a rfl (by simp) ht.2 (by decide) (by decide) ?_
-    have r := before_registers c first count 0x37 buffers t
-    exact ⟨first, count, by decide, r.1, r.2.1, fun m hm => by rw [r.2.2 m hm]; decide, .inl ⟨by decide, _, rfl⟩⟩
+    refine moved _ _ _ 0x123a0037 rfl (by simp) ht.2 (by decide) (by decide) ?_
+    have r := before_registers c first count buffers t
+    exact ⟨first, count, by decide, r.1, short ht.2, r.2, by decide, .inl ⟨by decide, _, rfl⟩⟩
   | write first count buffers =>
     simp only [taken, Bool.and_eq_true] at ht
-    refine moved _ _ _ 0x27 0x193a rfl (by simp) ht.2 (by decide) (by decide) ?_
-    have r := before_registers c first count 0x27 buffers t
-    exact ⟨first, count, by decide, r.1, r.2.1, fun m hm => by rw [r.2.2 m hm]; decide, .inr ⟨by decide, _, rfl⟩⟩
+    refine moved _ _ _ 0x193a0027 rfl (by simp) ht.2 (by decide) (by decide) ?_
+    have r := before_registers c first count buffers t
+    exact ⟨first, count, by decide, r.1, short ht.2, r.2, by decide, .inr ⟨by decide, _, rfl⟩⟩
   | flush =>
     have d := fun t0 (h0 : t0 <:+ t) => did_issue (c := c)
       { s with next := s.next + 1, loan := some .flush, due := later s.now c.limit, wake := later s.now c.limit }

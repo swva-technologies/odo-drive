@@ -55,7 +55,7 @@ technical choice made while planning; the maintainer can change any of them. Num
 | D47 | The Ethernet driver is tested in QEMU's own network, by addresses that it hands out and pings that it answers. The same program works at any home network with a real board | Default |
 | D48 | The xHCI driver writes the address of its table of events twice: before the table has a segment, and after. This one order is right for every controller, so the configuration has no field for a DWC3 | Default |
 | D49 | The modes of SD cards at 1.8 volts are tested in QEMU, whose card learns them in `rpi5_machine`. The whole driver then runs in them on two machines. A real board shows the rest | Maintainer |
-| D50 | The caller says whether its slot can be switched (`Slot`). Without that, or if the controller has no SDR104, all stays as before: 3.3 volts, up to 50 MHz | Default |
+| D50 | The caller says whether its slot can be switched (`Slot`). Without that, or if the controller has neither SDR104 nor SDR50, all stays as before: 3.3 volts, up to 50 MHz (until D70, a controller had to have SDR104) | Default |
 | D51 | The driver says after each call what the slot has to give (`supply`), and the caller switches. The switches are no part of the controller, and which they are depends on the board | Default |
 | D52 | With such a slot, every start of a card begins with 50 milliseconds without power. A card leaves 1.8 volts in no other way | Default |
 | D53 | Of the modes at 1.8 volts, the driver takes SDR104, and SDR50 if the card has no SDR104. Not DDR50, and it asks for no more than the current that every card may draw | Default |
@@ -70,6 +70,12 @@ technical choice made while planning; the maintainer can change any of them. Num
 | D62 | The SD card driver refuses a buffer that lies across a multiple of 128 MiB, for every controller. The caller cuts it | Maintainer |
 | D63 | After the Raspberry Pi 5 come the Pi 4 and then every other 64-bit Raspberry Pi, in the order of [the plan for the family](../planning/RASPBERRY_PI.md). The 32-bit ones are not served | Maintainer |
 | D64 | The wired network of the Pi 2 and Pi 3, which is a USB device, is served as the last of these steps. USB then has more than hubs, keyboards and mice | Maintainer |
+| D65 | How many bits of an address a chip can really use is a setting of the SD card and USB drivers | Default |
+| D66 | That a USB controller's chip keeps the upper halves of old addresses is a setting, with a duty of the caller | Default |
+| D67 | In the model every xHCI may read a page past the end of a ring. That needs no setting | Default |
+| D68 | The SD card driver writes and reads registers only as words of 32 bits, on every controller. Registers that share a word are written together. The configuration has no field for it | Default |
+| D69 | While the card's clock is off or at most 400 kHz, a pause of 10 microseconds follows each write to a register, on every controller. The caller supplies the pause (duty C14) | Default |
+| D70 | Where a controller has SDR50 and no SDR104, the card is asked for SDR50. This changes D50 | Default |
 
 ## D7: a core that lists actions
 
@@ -272,3 +278,39 @@ was ever given before a new lower one, or a zero. Without the duty nothing is pr
 The VL805 and two chips of Zhaoxin read up to 4 entries past the end of a ring. This needed no setting. In the model every xHCI now reads
 up to 256 entries, which is a page, after the one where it is. Behind each ring of the driver lies at least that much of the memory for
 rings already, so nothing changed in the driver, and a caller cannot forget it. It is as with the GEM (decision D48).
+
+## D68: whole words
+
+The controller of the Raspberry Pi 4 takes only accesses of 32 bits. The plan had a field of the configuration that says so, set by the
+board part. Then the driver would have had two ways to write each register, with a proof for each, and a wrong field would show only
+on the board. With words everywhere there is one way, one proof, and nothing that a caller can forget. A request also has one write less.
+
+One write now sets two registers, such as Transfer Mode and Command. The model says what each half does. `writes_known` speaks of
+words, and `commands_inside` takes the kind of a transfer from the same word as its command. The main theorem and all other promises say what they
+said before.
+
+Linux drives the Raspberry Pi 4's controller in this way, and some others. **It does not do so with the one of the
+Raspberry Pi 5,** for which it uses the width of each register. Both emulated controllers take the words. Only the
+[test on the board](BOARD_TEST.md) can show that a real Raspberry Pi 5 does. What the standard says of the width of an access was not found
+in the parts of it that could be read.
+
+## D69: a pause after a write
+
+The same controller can lose a write that follows another to the same register within two periods of the card's clock. Linux then waits for four, 10
+microseconds at 400 kHz, after each write while the clock is that slow. A lost write is no small matter: the
+driver would believe that the controller has an address or a kind of descriptors that it does not have. The model assumes that a write
+arrives, which is A9 of the [threat model](THREAT_MODEL.md), and the promise `writes_paced` says that the driver does its part.
+
+So `Action` has a new kind, a write and then a pause. All writes of a card's start are of that kind, and no write of a request is, because
+the clock is fast then. It holds for every controller, for the reasons of D68. The Raspberry Pi 5's Linux also avoids a clock below 400 kHz, because
+writes may get lost there.
+
+**The pause is a wait without an interrupt,** which the rules allow only with a limit. This one has a fixed length, and a call of the driver has
+a few of them at most, so it stays below a tenth of a millisecond. Going back to the caller for each would have made the start of a card a list of 60
+more states. The caller supplies the pause, because only it has a clock. A driver without one is refused when it is made, and not later.
+
+## D70: SDR50 alone
+
+The way to 1.8 volts is the same for SDR50 and SDR104: only the speed that the card is asked for first differs. Up to 0.1.14 the driver
+went that way only for SDR104. Now it reads both bits, and asks for the faster one that the controller has. The controller is tuned for SDR50 also
+where it says that this is not needed, which does no harm.
