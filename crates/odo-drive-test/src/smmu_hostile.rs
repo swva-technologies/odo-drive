@@ -725,8 +725,8 @@ impl Caller<'_> {
             let guard = self.guard.borrow();
             let whole = |r: &Buffer| {
                 let offset = r.address.checked_sub(guard.devices.address);
-                r.address % PAGE == 0
-                    && r.length % PAGE == 0
+                r.address.is_multiple_of(PAGE)
+                    && r.length.is_multiple_of(PAGE)
                     && r.length != 0
                     && offset.is_some_and(|offset| offset + r.length <= guard.devices.length)
             };
@@ -960,11 +960,6 @@ pub(crate) fn check() -> Result<(), Failure> {
     for seed in 0..LIVES {
         life(seed, &mut memory, &mut seen).map_err(|what| Failure(what, seed as usize))?;
     }
-    #[cfg(not(target_os = "none"))]
-    println!(
-        "DBG {:?} {} {} {:?} {}",
-        seen.counts, seen.accepted, seen.refused, seen.ends, seen.most_steps
-    );
     // A life in which nothing happens would show nothing.
     let enough = [
         (seen.accepted, 5),
@@ -984,7 +979,7 @@ pub(crate) fn check() -> Result<(), Failure> {
     }
     ensure(seen.ends[1] != 0, "nothing ever failed", 0)?;
     ensure(
-        seen.most_steps <= 40,
+        seen.most_steps <= 20,
         "a call does too much",
         seen.most_steps,
     )

@@ -5,12 +5,12 @@
 //!
 //! * replays what the specification of the action lists says against the linked cores (`lists`);
 //! * does the same for the drivers of SD cards (`sd`), of USB (`usb`), of Ethernet (`net`) and of NVMe disks
-//!   (`nvme`), with their judges, and for the windows of a bridge (`bridge`);
+//!   (`nvme`), with their judges, for the windows of a bridge (`bridge`) and for an SMMU (`smmu`);
 //! * carries out lists on a machine that answers each read with another value, and checks each step
 //!   (`hostile`);
 //! * runs the whole SD card driver with controllers and cards that lie, stall and go away (`sd_hostile`);
 //! * does the same with the whole USB driver, controllers and devices (`usb_hostile`), with the whole Ethernet driver
-//!   (`net_hostile`) and with the whole NVMe driver (`nvme_hostile`);
+//!   (`net_hostile`), the whole NVMe driver (`nvme_hostile`) and the whole driver of an SMMU (`smmu_hostile`);
 //! * uses registers and shared memory in ordinary memory, and outside of it (`memory`);
 //! * reads a small device tree (`tree`).
 //!
@@ -55,6 +55,7 @@ mod smmu;
 mod smmu_hostile;
 #[cfg(target_os = "none")]
 mod smmu_machine;
+mod smmu_measure;
 mod tree;
 mod usb;
 mod usb_hostile;
@@ -66,8 +67,8 @@ mod vectors;
 mod written;
 
 /// Runs everything that both forms do. The answer is how many vectors agreed: of lists, of the SD card driver, of
-/// the driver of an xHCI controller, of USB devices, of the Ethernet driver, of the NVMe driver and of the
-/// windows of a bridge.
+/// the driver of an xHCI controller, of USB devices, of the Ethernet driver, of the NVMe driver, of the
+/// windows of a bridge and of the driver of an SMMU.
 fn all() -> Result<[usize; 8], vectors::Failure> {
     let agreed = lists::replay::<lists::Linked>()?;
     lists::replay::<lists::Written>()?;
@@ -119,6 +120,7 @@ fn main() -> Result<(), vectors::Failure> {
     net_measure::measure(&mut String::new(), || 0)?;
     nvme_measure::measure(&mut String::new(), || 0)?;
     bridge::measure(&mut String::new(), || 0)?;
+    smmu_measure::measure(&mut String::new(), || 0)?;
     println!("hostile devices, registers and shared memory: as they should be");
     Ok(())
 }

@@ -573,4 +573,36 @@ example (plan : Nat → Span → Span → Bool × List Action) (hp : Bridge.Prom
     ¬ Bridge.Reaches (Bridge.after registers (plan above ⟨above, 0⟩ ⟨above, 0⟩).2) bus main :=
   hp.cut_off _ _ _ _ _ _ (.inr ⟨rfl, rfl⟩)
 
+/-! ## What an SMMU follows, and what it keeps -/
+
+/-- An SMMU that is told to translate, and not where its table of streams is. Then it may be at any address. -/
+example : ¬ (Smmu.hardware ⟨44, false⟩).Confined grant [.write Smmu.control 1] := fun h =>
+  absurd (h ⟨0, 64⟩ ⟨.streams 0 1, .begins (.streams (v := 1) (low := 0) (high := 0) (size := 0) (by simp [Trace.Register, Smmu.control]) (by decide)
+    (by simp [Trace.Register, Smmu.control, Smmu.streamsLow]) (by simp [Trace.Register, Smmu.control, Smmu.streamsHigh])
+    (by simp [Trace.Register, Smmu.control, Smmu.streamsSize])), .inl rfl⟩) (by decide)
+
+/-- If devices may say that they have translated an address already, and the SMMU was not told to check that, they are free. -/
+example (t : Trace) (h : Smmu.Register t Smmu.control 9) (g : Grant) (s : Span) (hs : ¬ g.Covers s) :
+    ¬ (Smmu.hardware ⟨44, true⟩).Confined g t := fun c =>
+  hs (c s ⟨.page 0 0 s.start s.length, .begins (.strange (.inl ⟨9, h, by decide, .inr (.inr ⟨by decide, rfl, by decide⟩)⟩)), .inl rfl⟩)
+
+/-- A word that was changed counts with both of its values, until the SMMU has shown that it forgot the old one. -/
+example : Smmu.Held [.store 4096 [12] 0, .store 4096 [13] 0] 4096 12 ∧ Smmu.Held [.store 4096 [12] 0, .store 4096 [13] 0] 4096 13 :=
+  ⟨.inl (by simp [Trace.Word]), .inr ⟨nofun, .inl (by simp [Trace.Word])⟩⟩
+
+/-- What the SMMU says of its orders is no such sign if none were given. -/
+example (v : Nat) : ¬ Smmu.Flushes (.read Smmu.ordersDone v) [.store 4096 [12] 0, .store 4096 [13] 0] := by
+  rintro ⟨new, -, old, l, t, base, h, -⟩
+  have : Event.write Smmu.ordersEnd new ∈ ([.store 4096 [12] 0, .store 4096 [13] 0] : Trace) := h ▸ by simp
+  simp at this
+
+-- How many bytes one descriptor is for, at each level.
+#guard [1, 2, 3].map Smmu.span = [2 ^ 30, 2 ^ 21, 4096]
+-- A flush has the entries forgotten first, then the addresses, and each time says when that is done, as Linux does it.
+#guard [0, 4, 8, 12].map (Smmu.flush.getD · 0) = [4, 0x46, 0x30, 0x46]
+
+/-- An SMMU that is off and lets every request pass is not taken. -/
+example (c : Smmu.Config) (registers : Nat → Nat) (h : registers Smmu.bypass = 0) : ¬ c.Agrees registers := fun a =>
+  absurd a.2.2.2.2.2.1 (by rw [h]; decide)
+
 end OdoDriveAudit

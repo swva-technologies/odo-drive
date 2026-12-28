@@ -180,17 +180,19 @@ pub(crate) fn look(
     Ok(other.then(|| "something was written elsewhere".to_owned()))
 }
 
-/// Builds the test program, and says where it is. The one for a real board has a directory of its own, because
-/// both have the same name.
-fn program(root: &Path, real: Option<&str>) -> Option<PathBuf> {
+/// Builds the test program, and says where it is. Those for real boards have a directory of their own, and so has the one with the feature `high`,
+/// because all have the same name.
+fn program(root: &Path, feature: Option<&str>) -> Option<PathBuf> {
     let build = format!("build --locked --release -p odo-drive-test --target {TARGET}");
     let mut build: Vec<&str> = build.split(' ').collect();
-    let target = if let Some(feature) = real {
-        build.extend(["--features", feature, "--target-dir", "target/board"]);
-        "target/board"
-    } else {
-        "target"
+    let target = match feature {
+        None => "target",
+        Some("high") => "target/high",
+        Some(_) => "target/board",
     };
+    if let Some(feature) = feature {
+        build.extend(["--features", feature, "--target-dir", target]);
+    }
     let program = root.join(format!("{target}/{TARGET}/release/odo-drive-test"));
     crate::run(root, "cargo", &build).then_some(program)
 }
@@ -262,7 +264,11 @@ pub(crate) fn both(root: &Path) -> bool {
     let (Some(net), Some(nvme)) = (net, nvme) else {
         return false;
     };
-    let (Some(program), Some(kernel)) = (program(root, None), program(root, Some("board"))) else {
+    let (Some(high), Some(program), Some(kernel)) = (
+        program(root, Some("high")),
+        program(root, None),
+        program(root, Some("board")),
+    ) else {
         return false;
     };
     let run = |name, machine, program, real| Run {
@@ -297,7 +303,7 @@ pub(crate) fn both(root: &Path) -> bool {
     // After those, because here a user waits for answers.
     let good = crate::user::all(&program, &work) && good;
     let good = crate::network::all(&program, &net, &work) && good;
-    let good = crate::disks::all(&program, &nvme, &work) && good;
+    let good = crate::disks::all(&program, &nvme, &high, &work) && good;
     let _ = fs::remove_dir_all(&work);
     good
 }
