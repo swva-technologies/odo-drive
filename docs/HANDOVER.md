@@ -267,7 +267,7 @@ device with true bus addresses, cache operations or uncached memory, interrupts,
 | xHCI, at the speeds of USB 1 and 2 | none | on QEMU's `virt` with `qemu-xhci`, version 8.2.2 |
 | the same, inside a DWC3 | Xilinx Versal | on QEMU's `xlnx-versal-virt`. Not on a real one |
 | the same | Raspberry Pi 5, the two in RP1 | on the emulated board of `rpi5_machine`. **Not on a real one** |
-| USB disks with the protocol bulk only | on all four controllers above | with QEMU's `usb-storage`, at the speeds of USB 3 and USB 1, by the QEMU of `rpi5_machine` for the Raspberry Pi 5 and by version 8.2.2 for the others. **With no real disk** |
+| USB disks with the protocol bulk only | on all four controllers above | with QEMU's `usb-storage`, at the speeds of USB 3 and USB 1, by the QEMU of `rpi5_machine` for the Raspberry Pi 5 and Versal and by version 8.2.2 for `virt`. **With no real disk** |
 | Cadence GEM with up to 8 queues | Xilinx Versal, Xilinx ZynqMP | on QEMU's `xlnx-versal-virt` and `xlnx-zcu102`, version 8.2.2. Not on real ones |
 | the same | Raspberry Pi 5, the one in RP1 | on the emulated board of `rpi5_machine`, also with the program for a real board. **Not on a real one** |
 | NVM Express over PCI Express | none | on QEMU's `virt`, by the QEMU of `rpi5_machine`, with blocks of 512 bytes |

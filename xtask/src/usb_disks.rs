@@ -6,6 +6,7 @@
 //! takes only two devices, and both controllers of the emulated Raspberry Pi 5. The disk is QEMU's `usb-storage` on all of them. In a port of
 //! the controller it runs at the speed of USB 3, and behind the emulated hub at that of USB 1.
 
+use std::cell::Cell;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -34,8 +35,9 @@ struct Machine {
     name: &'static str,
     /// What QEMU gets for it, without the program.
     arguments: &'static str,
-    /// Whether it is the emulated Raspberry Pi 5, which no other QEMU has.
-    pi: bool,
+    /// Whether it runs with the QEMU that is built here. Only that one has a Raspberry Pi 5, and only that one lets a disk on USB
+    /// have blocks of 4096 bytes: version 8.2.2 takes the order for it and gives the disk 512.
+    built: bool,
     /// Whether the program is a kernel there. Otherwise a device loads it.
     kernel: bool,
     /// How large the blocks of the first disk are.
@@ -51,7 +53,7 @@ const MACHINES: [Machine; 4] = [
     Machine {
         name: "usb-virt-disks",
         arguments: "-machine virt,highmem=off -cpu cortex-a76 -m 128M -nic none -device qemu-xhci,id=x,addr=1",
-        pi: false,
+        built: false,
         kernel: true,
         block: 512,
         bus: "x.0",
@@ -61,7 +63,7 @@ const MACHINES: [Machine; 4] = [
     Machine {
         name: "usb-versal-disks",
         arguments: "-machine xlnx-versal-virt -m 2G",
-        pi: false,
+        built: true,
         kernel: false,
         block: 4096,
         bus: "usb-bus.0",
@@ -71,7 +73,7 @@ const MACHINES: [Machine; 4] = [
     Machine {
         name: "usb-rp1-emulated-first-disks",
         arguments: PI,
-        pi: true,
+        built: true,
         kernel: false,
         block: 4096,
         bus: "usb-bus.0",
@@ -81,7 +83,7 @@ const MACHINES: [Machine; 4] = [
     Machine {
         name: "usb-rp1-emulated-second-disks",
         arguments: PI,
-        pi: true,
+        built: true,
         kernel: false,
         block: 512,
         bus: "usb-bus.1",
@@ -129,7 +131,7 @@ fn run(machine: &Machine, program: &Path, work: &Path) -> Result<(), String> {
     large.set_len(LARGE).map_err(said)?;
     let room = fs::metadata(&one).map_err(said)?;
     let mut command = Command::new("timeout");
-    command.arg("60").arg(if machine.pi {
+    command.arg("60").arg(if machine.built {
         raspi5b()
     } else {
         "qemu-system-aarch64".into()
@@ -156,6 +158,8 @@ fn run(machine: &Machine, program: &Path, work: &Path) -> Result<(), String> {
     } else {
         command.args(["-device", &format!("loader,cpu-num=0,file={program}")]);
     }
+    let size = format!(" blocks of {} bytes,", machine.block);
+    let right = Cell::new(false);
     converse(name, false, command, work, |line| match line {
         "take the disk out" => vec!["device_del stick-one".to_owned()],
         "put the disk in behind a hub" => vec![
@@ -175,8 +179,14 @@ fn run(machine: &Machine, program: &Path, work: &Path) -> Result<(), String> {
                 device("other", machine.other, 512)
             )]
         }
-        _ => Vec::new(),
+        _ => {
+            right.set(right.get() || line.contains(&size));
+            Vec::new()
+        }
     })?;
+    if !right.get() {
+        return Err(format!("no disk had{size} as it was to have"));
+    }
     let first = look(&one, Some(&room), |part| expected(&ONE, part)).map_err(said)?;
     let near = look(&other, None, |part| expected(&OTHER, part)).map_err(said)?;
     let far = far(&other).map_err(said)?;

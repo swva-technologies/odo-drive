@@ -121,9 +121,9 @@ pub(crate) fn run(name: &str, out: &mut impl Write) -> Result<bool, Failure> {
     if name.contains("disks") {
         // Fewer devices, because each has a buffer of 64 KiB.
         let board = if name.contains("versal") {
-            // Those for USB 3 come after four for USB 2, and there are only two slots.
+            // Those for USB 3 come first in the QEMU that this runs with, and there are only two slots.
             Board {
-                ports: &[5, 6],
+                ports: &[1, 2],
                 devices: 1,
             }
         } else if name.contains("rp1") {

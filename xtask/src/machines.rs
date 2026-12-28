@@ -452,11 +452,15 @@ fn one(run: &Run<'_>, work: &Path) -> Result<(), String> {
 pub(crate) fn order(monitor: &Path, order: &str) -> std::io::Result<()> {
     let mut monitor = UnixStream::connect(monitor)?;
     writeln!(monitor, "{order}")?;
-    let mut answer = Vec::new();
-    let mut byte = [0];
-    while answer.windows(7).filter(|w| w == b"(qemu) ").count() < 2 {
+    // The monitor repeats the whole order for each letter of it, so only the end of what it says is looked at.
+    let (mut prompts, mut last, mut byte) = (0, [0; 7], [0]);
+    while prompts < 2 {
         match monitor.read(&mut byte) {
-            Ok(1) => answer.push(byte[0]),
+            Ok(1) => {
+                last.rotate_left(1);
+                last[6] = byte[0];
+                prompts += u8::from(&last == b"(qemu) ");
+            }
             _ => break,
         }
     }
