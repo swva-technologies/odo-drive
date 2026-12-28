@@ -43,6 +43,7 @@ import OdoDrive.Hardware.Gem.Spec
 import OdoDrive.Hardware.Nvme.Spec
 import OdoDrive.Hardware.Sdhci.Spec
 import OdoDrive.Hardware.Smmu.Spec
+import OdoDrive.Hardware.Storage.Spec
 import OdoDrive.Hardware.Xhci.Spec
 import OdoDrive.Memory.Impl
 import OdoDrive.Memory.Refinement
@@ -130,6 +131,13 @@ import OdoDrive.Usb.Devices.Theorems.Quiet
 import OdoDrive.Usb.Devices.Theorems.Round
 import OdoDrive.Usb.Devices.Theorems.Rules
 import OdoDrive.Usb.Devices.Theorems.Steps
+import OdoDrive.Usb.Disk.Impl
+import OdoDrive.Usb.Disk.Refinement
+import OdoDrive.Usb.Disk.Spec
+import OdoDrive.Usb.Pipes.Impl
+import OdoDrive.Usb.Pipes.Refinement
+import OdoDrive.Usb.Pipes.Spec
+import OdoDrive.Usb.Pipes.Theorems
 import OdoDrive.Usb.Report.Impl
 import OdoDrive.Usb.Report.Refinement
 import OdoDrive.Usb.Report.Spec

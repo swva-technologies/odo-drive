@@ -9,7 +9,7 @@ use core::cell::{Cell, RefCell};
 use core::fmt::Write;
 
 use odo_drive_core::{Buffer, Fault, Lines, Machine};
-use odo_drive_usb::{Chip, Driver, Event, Memory};
+use odo_drive_usb::{Board, Chip, Driver, Event, Memory};
 
 use crate::usb_hostile::{Controller, Watched, LIMITS};
 use crate::vectors::{ensure, Failure};
@@ -165,10 +165,13 @@ pub(crate) fn measure(out: &mut impl Write, retired: fn() -> u64) -> Result<(), 
     let before = retired();
     let driver = Driver::new(
         &mut memory,
+        &mut [],
         machine,
         Chip::STANDARD,
-        &[1, 2, 3],
-        4,
+        &Board {
+            ports: &[1, 2, 3],
+            devices: 4,
+        },
         40,
         LIMITS,
     )

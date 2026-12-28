@@ -242,7 +242,7 @@ theorem bury_good (r : Rules perPort limit s) {q : UInt64} (hq : q = s 2) (hl : 
   · refine Good.ite (fun _ => ?_) fun _ => g.put (by decide)
     exact Good.stay (Good.of_mild r ((Mild.rfl.command lt 10 q false).busied lt rfl (.inl rfl)) lt)
   · dsimp only
-    generalize hb : (if (decide (of s q Of.id ≠ 0) && has (get s At.failed) q || has (get s At.back) q) &&
+    generalize hb : (if (decide (of s q Of.id ≠ 0) && has (get s At.failed) q) &&
       decide (of s q Of.above &&& get s At.gone = one q) then drop (get s At.back) q ||| one q else drop (get s At.back) q) = back
     generalize hu : give (put (if get s At.cur = q % 32 + 1 then put s At.cur 0 else s) At.back back) q Of.id 0 = u
     have eq0 : (place q Of.id).toNat = 128 + 24 * q.toNat := by rw [place_toNat q (by decide), mq]; rfl
@@ -260,8 +260,8 @@ theorem bury_good (r : Rules perPort limit s) {q : UInt64} (hq : q = s 2) (hl : 
           rcases x with x | x
           · exact .inl ⟨x.2, x.1⟩
           · refine .inr ⟨x, ?_, fun c' hc y z => ?_⟩
-            · rw [Bool.and_eq_true, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq, has_iff, has_iff, of_id, mq] at c
-              exact c.1.elim (fun h => .inl h.1) .inr
+            · rw [Bool.and_eq_true, Bool.and_eq_true, decide_eq_true_eq, of_id, mq] at c
+              exact .inl c.1.1
             · rw [Bool.and_eq_true, decide_eq_true_eq, of_above, mq] at c
               have := on_and.mpr ⟨y, z⟩
               rw [show s 1 = get s At.gone from rfl, c.2, on_one, mq] at this

@@ -71,12 +71,7 @@ theorem Same.explained (h : Same m s n) : Same (explained m) (OdoDrive.Usb.Disk.
   obtain ⟨rfl, r⟩ := h
   have h : Same m m.words n := ⟨rfl, r⟩
   unfold Disk.explained OdoDrive.Usb.Disk.explained
-  dsimp only
-  have g := Same.ite (p := decide (word m 9 = 6) = true ∧ word m 18 / 65536 % 16 ≠ 2 ∧ word m 18 / 65536 % 16 ≠ 6)
-    (q := OdoDrive.Usb.Disk.get m.words 9 = 6 ∧ word m 18 / 65536 % 16 ≠ 2 ∧ word m 18 / 65536 % 16 ≠ 6)
-    (and_congr_left' decide_eq_true_iff) (fun _ => h.put 4 0 (by decide))
-    fun _ => h.retry (if word m 18 / 65536 % 16 = 6 then 100000 else 1000000)
-  exact Same.ite decide_eq_true_iff (fun _ => g.answer ..) fun _ => g
+  exact Same.ite Iff.rfl (fun _ => Same.ite Iff.rfl (fun _ => (h.retry _).answer ..) fun _ => (h.put ..).answer ..) fun _ => h.retry _
 
 theorem Same.concluded (h : Same m s n) (f w : Bool) : Same (concluded m f w) (OdoDrive.Usb.Disk.concluded s f w) n := by
   obtain ⟨rfl, r⟩ := h

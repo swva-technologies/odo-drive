@@ -73,6 +73,11 @@ pub trait Machine {
     fn take(&mut self, address: u64) -> Result<u32, Fault> {
         Err(Fault::Address(address))
     }
+    /// Writes a word of a buffer that the device does not have. Only a driver that says something to its devices by itself asks
+    /// for this.
+    fn fill(&mut self, address: u64, _word: u32) -> Result<(), Fault> {
+        Err(Fault::Address(address))
+    }
     /// Lets at least so many microseconds pass after the last write to a register. Only a driver
     /// whose controllers can lose a write asks for this.
     fn pause(&mut self, _microseconds: u32) -> Result<(), Fault> {

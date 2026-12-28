@@ -64,19 +64,15 @@ theorem Good.only {T : Nat} (r : Rules perPort limit s) (o : Only i s t) (hi : i
     exact this.2.2.1 T (hv this.2.1)
 
 theorem find_cases (s : Words) (p parent port : UInt64) :
-    ((find s p parent port).toNat < 32 ∧ (find s p parent port) / get s At.perPort = p ∧ Firm s (find s p parent port).toNat ∧
-      ¬ Gone s (find s p parent port).toNat ∧ Pa s (find s p parent port).toNat = parent) ∨ find s p parent port = 32 := by
+    ((find s p parent port).toNat < 32 ∧ (find s p parent port) / get s At.perPort = p ∧
+      Pa s (find s p parent port).toNat = parent) ∨ find s p parent port = 32 := by
   unfold find
-  have F := search_cases (fun i => i / get s At.perPort = p && (used s i && (!dying s i && (of s i Of.parent = parent && of s i Of.port = port))))
+  have F := search_cases (fun i => i / get s At.perPort = p && (used s i && (of s i Of.parent = parent && of s i Of.port = port)))
   generalize search _ = c at F ⊢
   rcases F with ⟨h, g⟩ | ⟨h, _⟩
   · left
-    simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq, not_dying, of_parent, Nat.mod_eq_of_lt h] at g
-    obtain ⟨g1, g2, g3, g4, _⟩ := g
-    refine ⟨h, g1, ⟨?_, fun b _ o g => g3 ⟨b, o, g⟩⟩, g3, g4⟩
-    unfold used at g2
-    rw [Bool.or_eq_true, decide_eq_true_eq, has_iff, of_id, Nat.mod_eq_of_lt h] at g2
-    exact g2
+    simp only [Bool.and_eq_true, decide_eq_true_eq, of_parent, Nat.mod_eq_of_lt h] at g
+    exact ⟨h, g.1, g.2.2.1⟩
   · exact .inr h
 
 theorem unused_cases (s : Words) (p : UInt64) :
@@ -124,10 +120,10 @@ theorem heard_good (r : Rules perPort limit s) {h : UInt64} (hh : h.toNat < 32) 
   have g : Good perPort limit (Under s h.toNat) (Under s h.toNat) s s' := (Good.rfl r).mild m hh own
   have L : c < 32 → Good perPort limit (Under s h.toNat) (Under s h.toNat) s (lose s' c) := fun lt => by
     have hc : c.toNat < 32 := by simpa using UInt64.lt_iff_toNat_lt.mp lt
-    rcases F with ⟨_, _, f3, _, f5⟩ | f
+    rcases F with ⟨_, _, f5⟩ | f
     · refine g.mark (lose_marked g.rules c) fun k hk lk _ o => ?_
       rw [m.ab hk, Nat.mod_eq_of_lt hc] at o
-      exact (r.up hk lk o).2.2.1 _ ((r.shape _ hc f3).under r (by rw [f5, place1 hh]) l hh)
+      exact (r.up hk lk o).2.2.1 _ ((r.shape _ hc (r.up hk lk o).2.1.firm).under r (by rw [f5, place1 hh]) l hh)
     · subst f; simp at hc
   have G : ∀ {t}, Good perPort limit (Under s h.toNat) (Under s h.toNat) s t → ∀ {f v : UInt64}, 3 ≤ f.toNat ∧ f.toNat < 24 →
       Good perPort limit (Under s h.toNat) (Under s h.toNat) s (give t h f v) := fun g _ _ hf => g.mild (Mild.rfl.give hf hq) hh own
@@ -141,7 +137,7 @@ theorem heard_good (r : Rules perPort limit s) {h : UInt64} (hh : h.toNat < 32) 
   refine Good.ite (fun _ => ?_) fun _ => ?_
   · exact S (Good.ite L fun _ => g) _
   refine Good.ite (fun c => ?_) fun _ => ?_
-  · exact Good.ite (fun _ => L c) fun _ => S g _
+  · exact Good.ite (fun _ => L c.1) fun _ => S g _
   refine Good.ite (fun _ => g) fun g0 => ?_
   refine Good.ite (fun _ => S g _) fun room => ?_
   have g0 : s' 1 = 0 := Classical.not_not.mp g0

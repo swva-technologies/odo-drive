@@ -95,7 +95,7 @@ def fail (m : M) (i : UInt64) : M :=
 def find (m : M) (p parent port : UInt64) : M :=
   loop (fun _ _ _ _ => True) 32 0 0 0 m trivial
     (fun _ i _ _ m _ _ =>
-      if i / word m 12 = p && (used m i && (!dying m i && (of m i 2 = parent && of m i 3 = port))) then .stop (put m 41 i)
+      if i / word m 12 = p && (used m i && (of m i 2 = parent && of m i 3 = port)) then .stop (put m 41 i)
       else .again (i + 1) 0 0 m trivial)
     (fun _ _ _ m _ => put m 41 32)
 
@@ -345,7 +345,7 @@ def heard (m : M) (h moved : UInt64) : M :=
     let m := if change % 2 = 1 ∧ child < 32 then lose m child else m
     give m h 23 (port + 256 * (16 + lowest change))
   else if w % 2 = 0 then seen (if child < 32 then lose m child else m) h port
-  else if child < 32 then
+  else if child < 32 ∧ dying m child = false then
     let stage := of m child 4
     if 3 ≤ stage ∧ stage ≤ 15 ∧ w / 2 % 2 = 0 then lose m child else seen m h port
   else if word m 1 ≠ 0 then m
@@ -485,7 +485,7 @@ def bury (m : M) (i : UInt64) : M :=
     -- The controller gets the slot back as soon as it can take work.
     if word m 4 = 0 ∧ word m 9 = 2 then stay (busied (command m 10 i false) 4 i) else put m 30 0
   else
-    let again := of m i 0 ≠ 0 && has (word m 10) i || has (word m 16) i
+    let again := of m i 0 ≠ 0 && has (word m 10) i
     let back := if again && of m i 1 &&& word m 1 = one i then drop (word m 16) i ||| one i
       else drop (word m 16) i
     let m := if word m 6 = i % 32 + 1 then put m 6 0 else m

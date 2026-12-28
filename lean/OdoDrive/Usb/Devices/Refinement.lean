@@ -153,7 +153,7 @@ theorem search_does (m : M) (p : UInt64 → Bool) (r : M) (q : UInt64 → M → 
 
 theorem find_does (m : M) (p parent port : UInt64) : Same (find m p parent port)
     (OdoDrive.Usb.Devices.put m.words 41 (OdoDrive.Usb.Devices.find m.words p parent port)) (m.rounds + 32) :=
-  search_does m _ _ (fun i m => i / word m 12 = p && (used m i && (!dying m i && (of m i 2 = parent && of m i 3 = port))))
+  search_does m _ _ (fun i m => i / word m 12 = p && (used m i && (of m i 2 = parent && of m i 3 = port)))
     (fun i m' e => by obtain ⟨w, _⟩ := m'; obtain rfl : w = m.words := e; rfl) rfl
 
 theorem unused_does (m : M) (p : UInt64) : Same (unused m p)

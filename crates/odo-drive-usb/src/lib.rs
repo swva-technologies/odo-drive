@@ -21,12 +21,15 @@
 
 mod board;
 pub mod cores;
+mod disk;
 mod driver;
 mod registers;
 
 pub use board::{dwc3, Board, Chip};
-pub use cores::Memory;
+pub use cores::{Disk, Memory};
+pub use disk::{DiskNews, Failure, Job, Submitted, MOST};
 pub use driver::{
-    data_length, rings_length, Act, Button, Driver, Event, Limits, Refusal, Refused, CALLS,
+    data_length, data_length_with_disks, rings_length, Act, Button, Driver, Event, Limits, Refusal,
+    Refused, CALLS,
 };
 pub use registers::{registers, Xhci};

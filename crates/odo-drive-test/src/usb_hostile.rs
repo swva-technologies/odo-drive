@@ -13,7 +13,8 @@ use core::cell::RefCell;
 
 use odo_drive_core::{Buffer, Fault, Lines, Machine};
 use odo_drive_usb::{
-    data_length, rings_length, Act, Button, Chip, Driver, Event, Limits, Memory, Refusal, Refused,
+    data_length, rings_length, Act, Board, Button, Chip, Driver, Event, Limits, Memory, Refusal,
+    Refused,
 };
 
 use crate::dice::Dice;
@@ -73,6 +74,8 @@ struct Lane {
     next: u64,
     cycle: u32,
     transfer: Option<Transfer>,
+    /// It was told to stop, and no doorbell rang since.
+    stopped: bool,
 }
 
 /// A slot of the controller.
@@ -447,7 +450,10 @@ impl Controller {
         }
         for slot in 1..=MOST {
             for lane in 0..3 {
-                if self.slots[slot].lanes[lane].transfer.is_some() && self.dice.rarely(2) {
+                let Lane {
+                    transfer, stopped, ..
+                } = self.slots[slot].lanes[lane];
+                if transfer.is_some() && !stopped && self.dice.rarely(2) {
                     self.transferred(slot, lane);
                 }
             }
@@ -516,7 +522,15 @@ impl Controller {
                 }
                 None => answer.0 = 9,
             },
-            10 if known => {}
+            10 if known => {
+                let mut lanes = self.slots[slot].lanes.iter();
+                let works = lanes.any(|lane| lane.transfer.is_some() && !lane.stopped);
+                self.blame(
+                    !works,
+                    "a slot was given back while an endpoint was at work",
+                );
+            }
+            15 if known => answer.0 = self.halted(slot, last >> 16 & 0x1f),
             11 if known => match self.addressed(slot, input) {
                 Some(code) => answer.0 = code,
                 // The device does not answer, and the command stays open.
@@ -524,7 +538,7 @@ impl Controller {
             },
             12 | 13 if known => self.configured(slot, input, last >> 10 & 0x3f == 12),
             // It names a slot that is not in use.
-            10..=13 => answer.0 = 11,
+            10..=13 | 15 => answer.0 = 11,
             _ => self.blame(false, "an unknown command"),
         }
         if self.lying && self.dice.rarely(30) {
@@ -542,6 +556,23 @@ impl Controller {
         }
     }
 
+    /// An endpoint has to stop. What it was doing stays open, and an event says how far it is.
+    fn halted(&mut self, slot: usize, number: u32) -> u32 {
+        let mut lanes = self.slots[slot].lanes.iter_mut();
+        let Some(lane) = lanes.find(|lane| lane.number == number && number != 0) else {
+            // There is no such endpoint.
+            return 12;
+        };
+        if core::mem::replace(&mut lane.stopped, true) {
+            return 19;
+        }
+        if let Some(transfer) = lane.transfer {
+            let last = 32 << 10 | (slot as u32) << 24 | number << 16;
+            self.say(transfer.end, 26, 0, last);
+        }
+        1
+    }
+
     /// The ring that an endpoint's context names.
     fn ring(&mut self, context: u64, number: u32) -> Lane {
         let next = self.pair(context + 8);
@@ -552,6 +583,7 @@ impl Controller {
             next: next & !0xf,
             cycle: next as u32 & 1,
             transfer: None,
+            stopped: false,
         }
     }
 
@@ -658,6 +690,7 @@ impl Controller {
                 self.seen.transfers += 1;
                 let into = &mut self.slots[slot].lanes[lane];
                 (into.next, into.cycle, into.transfer) = (next, cycle, Some(found));
+                into.stopped = false;
                 return;
             }
         }
@@ -1123,6 +1156,8 @@ impl Caller {
                 down
             }
             Act::Moved(x, y) => (x, y) != (0, 0),
+            // No driver here has a place for one.
+            Act::Disk(_) => false,
         };
         if !right {
             self.wrong = Some("something went down twice, or up without being down");
@@ -1165,6 +1200,7 @@ const MOST_STEPS: usize = 20_000;
 pub(crate) const LIMITS: Limits = Limits {
     answer: 1_000_000,
     device: 5_000_000,
+    disk: 1_000_000,
 };
 
 /// One life of a driver. `lied` is a chip that the driver takes for a standard one.
@@ -1183,7 +1219,6 @@ fn life(
     } else {
         37
     };
-    let ports = [1, 2, 3];
     let chip = match lied {
         Some(chip) => {
             controller.borrow_mut().chip = chip;
@@ -1193,10 +1228,13 @@ fn life(
     };
     let driver = Driver::new(
         memory,
+        &mut [],
         Watched(&controller),
         chip,
-        &ports,
-        each as u8,
+        &Board {
+            ports: &[1, 2, 3],
+            devices: each as u8,
+        },
         bits,
         LIMITS,
     );
@@ -1326,10 +1364,13 @@ fn judges(memory: &mut Memory) -> Result<(), Failure> {
     for (i, (chip, ports, each, bits, refusal)) in cases.into_iter().enumerate() {
         let answer = Driver::new(
             memory,
+            &mut [],
             Watched(&controller),
             chip,
-            ports,
-            each,
+            &Board {
+                ports,
+                devices: each,
+            },
             bits,
             LIMITS,
         );

@@ -380,7 +380,7 @@ theorem rested_send (z : c.Sizes) (sounds : Sounds c t) (hp : s.phase = running)
             obtain ⟨a1, a2⟩ := stops h15
             refine ⟨a1, a2, s.cycle, hc, ?_⟩
             have : s.target = (s.lanes (4 * s.slot + s.cleared)).door := by
-              unfold State.target; rw [ite_eq_left h15]; exact Nat.mod_eq_of_lt ((doors _ (by omega)).1)
+              unfold State.target; rw [ite_eq_left h15, Nat.mod_eq_of_lt (show s.cleared < 4 by omega)]; exact Nat.mod_eq_of_lt (doors _ (by omega)).1
             show Trace.Wrote _ _ (last 15 0 s.cycle + 2 ^ 16 * (s.lanes (4 * s.slot + s.cleared)).door + 2 ^ 24 * s.slot)
             rw [← this, ← h15, hx, wrote_write]
             refine wrote_stored ?_

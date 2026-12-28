@@ -33,7 +33,19 @@ const REPORT: core::Module = core::Module {
     calls: &[],
 };
 
-/// Hubs, keyboards and mice.
+/// What a configuration says of a disk.
+const PIPES: core::Module = core::Module {
+    name: "OdoDrive.Usb.Pipes.Impl",
+    calls: &[],
+};
+
+/// One disk.
+const DISK: core::Module = core::Module {
+    name: "OdoDrive.Usb.Disk.Impl",
+    calls: &[("odo_drive_usb_disk_step", RUST, C)],
+};
+
+/// Hubs, keyboards, mice and disks, as devices.
 const DEVICES: core::Module = core::Module {
     name: "OdoDrive.Usb.Devices.Impl",
     calls: &[("odo_drive_usb_step", RUST, C)],
@@ -42,12 +54,22 @@ const DEVICES: core::Module = core::Module {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     core::Core {
         name: "odo_drive_usb",
-        modules: &[CONTROLLER, JUDGE, CONFIGURATION, REPORT, DEVICES],
+        modules: &[
+            CONTROLLER,
+            JUDGE,
+            CONFIGURATION,
+            REPORT,
+            PIPES,
+            DEVICES,
+            DISK,
+        ],
         proofs: &[
             "OdoDrive.Xhci.Driver.Refinement",
             "OdoDrive.Xhci.Judge.Refinement",
             "OdoDrive.Usb.Configuration.Refinement",
+            "OdoDrive.Usb.Pipes.Refinement",
             "OdoDrive.Usb.Devices.Refinement",
+            "OdoDrive.Usb.Disk.Refinement",
         ],
     }
     .link()

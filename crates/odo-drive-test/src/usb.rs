@@ -130,29 +130,57 @@ pub(crate) fn controller() -> Result<usize, Failure> {
     Ok(vectors.agreed)
 }
 
-/// Replays every vector of the devices' core, and says how many calls there were. All of its words are compared.
+/// Replays every vector of the devices' core, and says how many calls there were.
 pub(crate) fn devices() -> Result<usize, Failure> {
-    let mut words = [0; 1056];
-    let mut vectors = Vectors::usb();
     let mut acts = 0;
+    let agreed = whole(Vectors::usb(), &mut [0; 1056], |words| {
+        cores::devices(words);
+        acts += words[32];
+    })?;
+    ensure(acts >= 200, "there are too few acts", agreed)?;
+    Ok(agreed)
+}
+
+/// Replays every vector of the core for one disk, and says how many calls there were.
+pub(crate) fn disk() -> Result<usize, Failure> {
+    let mut news = [0; 7];
+    let agreed = whole(Vectors::disk(), &mut [0; 80], |words| {
+        cores::disk(words);
+        if let Some(count) = news.get_mut(words[24] as usize) {
+            *count += 1;
+        }
+    })?;
+    ensure(
+        news.iter().all(|&count| count >= 100),
+        "something was said too rarely",
+        agreed,
+    )?;
+    Ok(agreed)
+}
+
+/// Replays the vectors of a core with this memory. All of its words are compared.
+fn whole<const N: usize>(
+    mut vectors: Vectors,
+    words: &mut [u64; N],
+    mut core: impl FnMut(&mut [u64; N]),
+) -> Result<usize, Failure> {
     while let Some(empty) = vectors.first()? {
         if empty == 1 {
             words.fill(0);
         }
-        vectors.put(&mut words)?;
-        let mut expected = words;
+        vectors.put(words)?;
+        let mut expected = *words;
         vectors.put(&mut expected)?;
-        cores::devices(&mut words);
+        core(words);
         ensure(
-            words == expected,
-            "the devices' core left something else",
+            *words == expected,
+            "a core left something else",
             vectors.agreed,
         )?;
-        acts += words[32];
         vectors.agreed += 1;
     }
     ensure(
-        vectors.agreed >= 10_000 && acts >= 200,
+        vectors.agreed >= 10_000,
         "there are too few vectors",
         vectors.agreed,
     )?;

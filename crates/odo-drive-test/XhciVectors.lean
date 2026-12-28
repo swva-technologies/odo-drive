@@ -24,11 +24,14 @@ open OdoDrive OdoDrive.Xhci OdoDriveTest
 /-- The words of a memory. -/
 def OdoDriveTest.Sparse.all (m : Sparse) : Array Nat := m.onto (Array.replicate room 0)
 
+/-- What a word says of an endpoint, beside its number and interval. -/
+def more (e : Endpoint) : Nat := e.packet + 65536 * e.type + 16777216 * e.burst
+
 /-- The fields of the state in the order of their words, without the lanes. -/
 def fields (s : State) : List Nat :=
   let q := s.shape
   [s.phase, s.step, s.now, s.rest, s.work, s.due, s.kind, s.slot, s.ticket, s.cleared, q.slot.1, q.slot.2.1, q.slot.2.2,
-    q.packet, q.first.number, q.first.interval, q.first.packet, q.second.number, q.second.interval, q.second.packet,
+    q.packet, q.first.number, q.first.interval, more q.first, q.second.number, q.second.interval, more q.second,
     s.cycle, s.turn, s.lap, s.batch, s.look, s.serial, s.given, s.port, s.status]
 
 /-- The numbers of a lane, in the order of its words. -/
@@ -66,10 +69,11 @@ def given : Dice Sparse := do
   let pads ← oneOf [0, 0, 1, 31, 33, 128]
   let gap ← oneOf [1, 1, 2]
   let keeps ← oneOf [0, 0, 1, 2 ^ 40]
+  let large ← oneOf [0, 0, 1, 2 ^ 40]
   let mut m : Sparse :=
     [(8, top + 0x100000), (9, 4096 * page * pads + (slots + 1) * 6144), (10, ← oneOf [0, 0, 64]), (11, ← oneOf [0, 0, 64, 128]),
       (12, bits), (15, ports), (16, perPort), (20, ← oneOf [1000, 1000000, 2 ^ 63]), (53, ← oneOf [64, 64, bits, bits]),
-      (54, if bits = 32 then keeps else 0), (21, top + 0x8000000), (22, 0x8400),
+      (54, if bits = 32 then keeps else 0), (21, top + 0x8000000), (22, if large = 0 then 0x8400 else (slots + 1) * 65536), (55, large),
       (72, (← oneOf [slots, 32, 64, 255]) + 256 + 2 ^ 24 * (← oneOf [ports * gap, 255])),
       (73, 2 ^ 21 * (pads / 32) + 2 ^ 27 * (pads % 32)), (74, 1 + 4 * (← below 2) + 2 ^ 16 * (← below 9)), (75, page)]
   for i in List.range (min ports 32) do
@@ -80,7 +84,7 @@ def given : Dice Sparse := do
     m := m ++ one
   else if ← rarely 3 then
     -- Something is wrong.
-    let at_ ← oneOf [8, 9, 10, 11, 12, 15, 16, 21, 22, 53, 54, 72, 73, 74, 75, 96, 97]
+    let at_ ← oneOf [8, 9, 10, 11, 12, 15, 16, 21, 22, 53, 54, 55, 72, 73, 74, 75, 96, 97]
     let v ← match ← below 5 with
       | 0 => full
       | 1 => below 256
@@ -126,7 +130,8 @@ def happens (c : Config) (s : State) : Dice (List Nat) := do
   else return event 0 0 34 0
 
 /-- An endpoint for a command. -/
-def endpoint (number : Nat) : Dice (List Nat) := do return [number, 6, ← oneOf [8, 8, 4, 64, 2047]]
+def endpoint (number : Nat) : Dice (List Nat) := do 
+  return [number, 6, (← oneOf [8, 8, 4, 64, 2047]) + 65536 * (← oneOf [7, 7, 2, 6]) + 16777216 * (← oneOf [0, 0, 15, 16])]
 
 /-- Work that makes sense, mostly. -/
 def request (c : Config) (s : State) : Dice (List Nat) := do
@@ -146,9 +151,10 @@ def request (c : Config) (s : State) : Dice (List Nat) := do
   else if ← rarely 6 then return [4, 13, slot] ++ (← shape)
   else
     let lane ← below 3
-    let share := c.share slot lane
+    let share := c.place slot lane (if ← rarely 2 then 65536 else 1)
     let length ← if ← rarely 15 then oneOf [0, share.length + 1, 2 ^ 64 - 1] else pure (1 + (← below share.length))
-    let start ← if ← rarely 20 then oneOf [share.start + 1, c.base, 0] else pure share.start
+    let start := (c.place slot lane length).start
+    let start ← if ← rarely 20 then oneOf [start + 1, c.base, 0] else pure start
     if lane ≠ 0 then return [7, slot, lane, 0, start, length]
     else if ← rarely 3 then return [5, slot, lane, ← full]
     else return [6, slot, lane, ← full, start, length]
@@ -217,7 +223,7 @@ def anything : Dice (List (List Nat)) := do
   let mut m : Sparse := [(8, 0x100000), (9, 0x100000), (12, 32), (14, slots), (15, ports), (16, 1), (17, ← oneOf [32, 64]), (18, 4096),
     (19, 1), (20, 1000), (21, 0x8000000), (22, 0x8400), (23, 0x101000), (24, ← oneOf [0, 1, 2, 3, 4, 5, 5, 5, 5]), (25, ← below 130),
     (26, 1000), (27, 2000), (28, ← oneOf [0, 0, 0, 0, 1, 2, 3, 4, 5, 6]), (29, ← oneOf [500, 3000]), (30, kind), (31, slot), (32, 256 * 7), (33, ← oneOf [0, 31, 32]),
-    (37, 8), (38, 3), (39, 6), (40, 8), (41, ← oneOf [0, 5]), (44, ← below 2), (45, ← oneOf [0, 30, 31]), (46, ← below 2),
+    (37, 8), (38, 3), (39, 6), (40, 8 + 65536 * (← oneOf [2, 6, 7])), (55, ← oneOf [0, 1]), (41, ← oneOf [0, 5]), (44, ← below 2), (45, ← oneOf [0, 30, 31]), (46, ← below 2),
     (47, ← oneOf [1, 2, 32]), (48, ← below 5), (49, 9), (50, 1), (96, 1), (97, 2), (98, 3), (99, 4)]
   for k in List.range 4 do
     m := m ++ [(128 + 5 * (4 * slot + k), ← if k = 3 then oneOf [1, 1, 1, 0] else oneOf [0, 1, 1, 2, 2, 3, 4, 5]), (129 + 5 * (4 * slot + k), ← below 2), (130 + 5 * (4 * slot + k), 256 * k + 4 * slot + k),
@@ -233,8 +239,9 @@ def anything : Dice (List (List Nat)) := do
       | _ => below 40
     -- What the driver keeps in a few bits, and the lists that the specification would make very long.
     let few := at_ ∈ [44, 46] ∨ 128 ≤ at_ ∧ (at_ - 128) % 5 = 1
+    let long := at_ = 40 ∨ at_ = 43
     let short := at_ = 15 ∨ at_ = 45 ∨ 128 ≤ at_ ∧ (at_ - 128) % 5 = 4
-    m := m ++ [(at_, if few then v % 2 else if short then v % 32 else v)]
+    m := m ++ [(at_, if few then v % 2 else if long then v % 2 ^ 32 else if short then v % 32 else v)]
   let all := m.all
   let (c, s) := (configOf (words all), stateOf (words all))
   let last ← oneOf [0, 1, 2, 3, 4, 5, 6]

@@ -239,7 +239,7 @@ def search (p : UInt64 → Bool) : UInt64 := (((List.range 32).find? fun i => p 
 
 /-- The place of the device at a port of a hub, or at port `p` of the controller, or 32. -/
 def find (s : Words) (p parent port : UInt64) : UInt64 :=
-  search fun i => i / get s At.perPort = p && (used s i && (!dying s i && (of s i Of.parent = parent && of s i Of.port = port)))
+  search fun i => i / get s At.perPort = p && (used s i && (of s i Of.parent = parent && of s i Of.port = port))
 
 /-- A free place of a port of the controller, or 32. -/
 def unused (s : Words) (p : UInt64) : UInt64 := search fun i => i / get s At.perPort = p && !used s i
@@ -479,7 +479,7 @@ def heard (s : Words) (h moved : UInt64) : Words :=
     let s := if change % 2 = 1 ∧ child < 32 then lose s child else s
     give s h Of.look (port + 256 * (16 + lowest change))
   else if w % 2 = 0 then seen (if child < 32 then lose s child else s) h port
-  else if child < 32 then
+  else if child < 32 ∧ dying s child = false then
     let stage := of s child Of.stage
     if 3 ≤ stage ∧ stage ≤ 15 ∧ w / 2 % 2 = 0 then lose s child else seen s h port
   else if get s At.gone ≠ 0 then s
@@ -621,7 +621,7 @@ def bury (s : Words) (i : UInt64) : Words :=
     -- The controller gets the slot back as soon as it can take work.
     if get s At.busy = 0 ∧ get s At.up = 2 then stay (busied (command s 10 i false) 4 i) else put s At.again 0
   else
-    let again := of s i Of.id ≠ 0 && has (get s At.failed) i || has (get s At.back) i
+    let again := of s i Of.id ≠ 0 && has (get s At.failed) i
     let back := if again && of s i Of.above &&& get s At.gone = one i then drop (get s At.back) i ||| one i
       else drop (get s At.back) i
     let s := if get s At.cur = i % 32 + 1 then put s At.cur 0 else s

@@ -171,7 +171,7 @@ pub(crate) fn plug_in_at(configuration: usize, window: u32) {
 }
 
 /// Everything on one machine.
-fn on(place: &Place, board: &Board, out: &mut impl Write) -> Result<(), Failure> {
+fn on(place: &Place, board: &Board<'_>, out: &mut impl Write) -> Result<(), Failure> {
     let mut rings = Rings([0; rings_length(DEVICES, 0, PAGE)]);
     let mut data = Lent([0; data_length(DEVICES) + 1024]);
     let mut memory = Memory::EMPTY;
@@ -200,10 +200,10 @@ fn on(place: &Place, board: &Board, out: &mut impl Write) -> Result<(), Failure>
     };
     let driver = Driver::new(
         &mut memory,
+        &mut [],
         device,
         Chip::STANDARD,
-        board.ports,
-        board.devices,
+        board,
         place.bits,
         Limits::default(),
     )

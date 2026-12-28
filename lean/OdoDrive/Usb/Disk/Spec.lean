@@ -187,16 +187,17 @@ def sized (s : Words) (last size : UInt64) : Words :=
 def why (s : Words) (c : UInt64) : Words := put (put s At.cause c) At.command 3
 
 /-- It is asked again whether the disk is ready, after a while. -/
-def retry (s : Words) (wait : UInt64) : Words := put (put s At.command 2) At.rest (later (get s At.now) wait)
+def retry (s : Words) (wait : UInt64) : Words := put (put s At.rest (later (get s At.now) wait)) At.command 2
 
 /-- The disk said why a command failed. The first two words of what it sent are in the words 18 and 19. The keys 2 and 6 say that there is no
 medium, or perhaps another one. -/
 def explained (s : Words) : Words :=
   let key := get s 18 / 65536 % 16
   let code := get s 19 / 4294967296 % 65536
-  let job := get s At.cause = 6
-  let s := if job ∧ key ≠ 2 ∧ key ≠ 6 then put s At.command 0 else retry s (if key = 6 then 100000 else 1000000)
-  if job then answer s 3 (key + 256 * code) else s
+  let wait : UInt64 := if key = 6 then 100000 else 1000000
+  if get s At.cause = 6 then
+    if key = 2 ∨ key = 6 then answer (retry s wait) 3 (key + 256 * code) else answer (put s At.command 0) 3 (key + 256 * code)
+  else retry s wait
 
 /-- A command is over. `failed` says what the disk says of it, and `whole` whether all of its data has moved. -/
 def concluded (s : Words) (failed : Bool) (whole : Bool) : Words :=
