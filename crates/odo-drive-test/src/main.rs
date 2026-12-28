@@ -51,6 +51,7 @@ mod sd_hostile;
 mod sd_machine;
 mod sd_measure;
 mod sd_written;
+mod smmu;
 mod tree;
 mod usb;
 mod usb_hostile;
@@ -64,7 +65,7 @@ mod written;
 /// Runs everything that both forms do. The answer is how many vectors agreed: of lists, of the SD card driver, of
 /// the driver of an xHCI controller, of USB devices, of the Ethernet driver, of the NVMe driver and of the
 /// windows of a bridge.
-fn all() -> Result<[usize; 7], vectors::Failure> {
+fn all() -> Result<[usize; 8], vectors::Failure> {
     let agreed = lists::replay::<lists::Linked>()?;
     lists::replay::<lists::Written>()?;
     hostile::check()?;
@@ -82,11 +83,12 @@ fn all() -> Result<[usize; 7], vectors::Failure> {
         net::replay()?,
         nvme::replay()?,
         bridge::replay()?,
+        smmu::replay()?,
     ])
 }
 
 /// Says how many vectors agreed.
-fn say(out: &mut impl core::fmt::Write, agreed: [usize; 7]) {
+fn say(out: &mut impl core::fmt::Write, agreed: [usize; 8]) {
     let of = [
         "lists of actions",
         "SD card driver",
@@ -95,6 +97,7 @@ fn say(out: &mut impl core::fmt::Write, agreed: [usize; 7]) {
         "Ethernet driver",
         "NVMe driver",
         "windows of a bridge",
+        "driver of an SMMU",
     ];
     for (of, agreed) in of.into_iter().zip(agreed) {
         let _ = writeln!(out, "{of}: {agreed} vectors agree with the specification");
