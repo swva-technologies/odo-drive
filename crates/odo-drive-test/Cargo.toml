@@ -23,6 +23,8 @@ board = []
 usb = ["board"]
 # And for that of Ethernet.
 net = ["board"]
+# And for that of an NVMe disk.
+nvme = ["board"]
 
 [lints]
 workspace = true

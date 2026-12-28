@@ -34,7 +34,7 @@ theorem silent_map {l : List Nat} {f : Nat → News Job} (h : ∀ k, News.answer
 theorem tidy_quiet : Tidy (quiet s) := ⟨by unfold quiet; at_end, rfl⟩
 theorem tidy_halt (step : Nat) : Tidy (halt c s step) := ⟨by unfold halt; at_end, silent_map fun _ => rfl⟩
 theorem tidy_fail : Tidy (fail c s) := tidy_halt 1
-theorem tidy_send (n step : Nat) : Tidy (send c s n step) := ⟨by unfold send; at_end, rfl⟩
+theorem tidy_send (n step : Nat) : Tidy (send c s n step) := ⟨by unfold send Config.heard; split <;> at_end, rfl⟩
 theorem tidy_refuse (found : Nat) : Tidy (refuse s found) := ⟨by unfold refuse; at_end, rfl⟩
 theorem tidy_enable : Tidy (enable c s) := ⟨by unfold enable; at_end, rfl⟩
 

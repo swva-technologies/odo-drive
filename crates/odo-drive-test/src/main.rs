@@ -36,8 +36,12 @@ mod net_packets;
 mod net_written;
 mod nvme;
 mod nvme_hostile;
+#[cfg(target_os = "none")]
+mod nvme_machine;
 mod nvme_measure;
 mod nvme_written;
+#[cfg(target_os = "none")]
+mod pcie1;
 #[cfg(target_os = "none")]
 mod pi4;
 mod sd;

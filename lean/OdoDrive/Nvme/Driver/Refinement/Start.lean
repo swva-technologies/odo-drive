@@ -114,9 +114,17 @@ theorem send_ends (h : Is w m s 96 [] n) (hn : n.1 = 0) (k : Known w) {x step : 
   have b0 := h.bell k (lit 0) (by decide)
   have lm := later_now h (m.words 19)
   rw [h.c_limit] at lm
-  exact (((((((h.far hS (by omega) (fun _ => bS)).phase (lit 5) (fun _ => bS)).rest (later_now h 1000)).due lm).write (lit 96) (by decide) (hp := by decide)
-    b1.1 hN b1.2 (by omega)).store (lit 99) (by decide) (hp := by decide) at_ (order_toNat h k hN bN) (order_lt k N)).write (lit 118) (by decide)
-    (hp := by decide) b0.1 n1 b0.2 (by omega)).finish (lit 121) rfl
+  have h' := (((h.far hS (by omega) (fun _ => bS)).phase (lit 5) (fun _ => bS)).rest (later_now h 1000)).due lm
+  have e : x = 0 ↔ N = 0 := by rw [← UInt64.toNat_inj, hN]; rfl
+  unfold send OdoDrive.Nvme.send Config.heard
+  dsimp only
+  by_cases z : N = 0
+  · rw [ite_eq_left (e.mpr z), ite_eq_left z]
+    exact ((h'.store (lit 96) (by decide) (hp := by decide) at_ (order_toNat h k hN bN) (order_lt k N)).write (lit 115) (by decide)
+      (hp := by decide) b0.1 n1 b0.2 (by omega)).finish (lit 118) rfl
+  · rw [ite_eq_right (mt e.mp z), ite_eq_right z]
+    exact (((h'.write (lit 96) (by decide) (hp := by decide) b1.1 hN b1.2 (by omega)).store (lit 99) (by decide) (hp := by decide) at_
+      (order_toNat h k hN bN) (order_lt k N)).write (lit 118) (by decide) (hp := by decide) b0.1 n1 b0.2 (by omega)).finish (lit 121) rfl
 
 theorem enable_ends (h : Is w m s 96 [] n) (hn : n.1 = 0) (k : Known w) : Ends w q (enable m) (OdoDrive.Nvme.enable (configOf w) s) := by
   obtain ⟨_, _⟩ := n; cases hn

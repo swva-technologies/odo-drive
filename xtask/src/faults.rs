@@ -597,7 +597,7 @@ const FAULTS: &[Fault] = &[
         "    move |i| !(first",
         "    move |i| 1 ^ !(first",
         Gate::Machines,
-        "of the card is not what it has to be",
+        "raspi5b: block ",
     ),
 ];
 

@@ -162,6 +162,10 @@ def send (m : M) (n step : UInt64) : M :=
   let head := bell m 1
   let tail := bell m 0
   let m := due (rest (phase (far m step) 5) soon) end_
+  if n = 0 then
+    let m := store m 96 (start + 64 * n) (kind + 65536 * number) (if n = 1 then 1 else 0) 0 0 0 0 (low address) (high address) 0 0 a b 0 0 0 0 (by decide)
+    finish (write m 115 tail (n + 1) (by decide)) 118
+  else
   let m := write m 96 head n (by decide)
   let m := store m 99 (start + 64 * n) (kind + 65536 * number) (if n = 1 then 1 else 0) 0 0 0 0 (low address) (high address) 0 0 a b 0 0 0 0 (by decide)
   finish (write m 118 tail (n + 1) (by decide)) 121

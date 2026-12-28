@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: MIT
 //! Runs the drivers on emulated machines. That for SD cards runs on three, each with a card of its own. This takes the card
-//! out while it runs, and compares it with what had to come of it. `user.rs` does the same for USB, and `network.rs` for
-//! Ethernet. It also makes what
-//! the tests on a real board need, and runs the one for the SD card on the emulated boards first.
+//! out while it runs, and compares it with what had to come of it. `user.rs` does the same for USB, `network.rs` for
+//! Ethernet, and `disks.rs` for NVMe. It also makes what the tests on a real board need, and runs the one for the SD card on the emulated boards first.
 //!
 //! One is the `xlnx-versal-virt` of QEMU. The others are a Raspberry Pi 5 and the slot of a Raspberry Pi 4, which only the
 //! QEMU of `swva-technologies/rpi5_machine` has. `cargo xtask emulator` builds that from one pinned commit. Only its card can
 //! take signals at 1.8 volts, so all machines of the SD card driver are run by it.
 
-use std::fs::{self, File};
+use std::fs::{self, File, Metadata};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixStream;
@@ -29,7 +28,7 @@ pub(crate) const PI: &str = "-machine raspi5b,pcie2-preinit=on -m 4G";
 const DEVICES: &str =
     "CONFIG_RASPI5=y\nCONFIG_RASPI=y\nCONFIG_XLNX_VERSAL=y\nCONFIG_XILINX_AXI=y\nCONFIG_SPLIT_IRQ=y\n\
      CONFIG_SSI_M25P80=y\nCONFIG_GENERIC_LOADER=y\nCONFIG_ARM_GICV5=y\n\
-     CONFIG_USB_HID=y\nCONFIG_USB_HUB=y\nCONFIG_NVME_PCI=y\n";
+     CONFIG_USB_HID=y\nCONFIG_USB_HUB=y\nCONFIG_NVME_PCI=y\nCONFIG_ARM_VIRT=y\n";
 /// How it is configured: nothing that the test does not use.
 const CONFIGURE: &str = "--target-list=aarch64-softmmu --disable-docs --disable-user \
      --without-default-features --enable-tcg --enable-fdt=system --enable-slirp --enable-hmp --without-default-devices \
@@ -89,12 +88,12 @@ pub(crate) fn run(root: &Path) -> bool {
 /// How many blocks a card has: 4 GiB, most of them never written.
 const BLOCKS: u64 = 8_388_608;
 /// The parts of it that hold their own numbers at the start: a first block and how many.
-const NUMBERED: [(u64, u64); 2] = [(0, 65536), (BLOCKS - 1024, 1024)];
+pub(crate) const NUMBERED: [(u64, u64); 2] = [(0, 65536), (BLOCKS - 1024, 1024)];
 /// How many 64-bit words a block has.
-const WORDS: u64 = 64;
+pub(crate) const WORDS: u64 = 64;
 
-/// A part of a new card.
-fn fresh((first, blocks): (u64, u64)) -> Vec<u64> {
+/// A part of a new card or disk.
+pub(crate) fn fresh((first, blocks): (u64, u64)) -> Vec<u64> {
     (first * WORDS..(first + blocks) * WORDS).collect()
 }
 
@@ -122,8 +121,8 @@ fn expected(part: (u64, u64)) -> Vec<u64> {
     words
 }
 
-/// Makes a card.
-fn make(card: &Path) -> std::io::Result<()> {
+/// Makes a card or a disk.
+pub(crate) fn make(card: &Path) -> std::io::Result<()> {
     let mut file = File::create(card)?;
     file.set_len(BLOCKS * 512)?;
     for part in NUMBERED {
@@ -134,8 +133,13 @@ fn make(card: &Path) -> std::io::Result<()> {
     file.sync_all()
 }
 
-/// What is wrong with a card, after the program ran. Nothing may be written where there was nothing.
-fn look(card: &Path, room: u64) -> std::io::Result<Option<String>> {
+/// What is wrong with a card or a disk, after the program ran. If it is known what its file was before, nothing may have been
+/// written where there was nothing.
+pub(crate) fn look(
+    card: &Path,
+    before: Option<&Metadata>,
+    expected: impl Fn((u64, u64)) -> Vec<u64>,
+) -> std::io::Result<Option<String>> {
     let mut file = File::open(card)?;
     for part in NUMBERED {
         let expected = expected(part);
@@ -146,13 +150,12 @@ fn look(card: &Path, room: u64) -> std::io::Result<Option<String>> {
         let found = bytes.chunks_exact(8).zip(&expected);
         if let Some(at) = found.into_iter().position(|pair| !same(&pair)) {
             let block = part.0 + at as u64 / WORDS;
-            return Ok(Some(format!(
-                "block {block} of the card is not what it has to be"
-            )));
+            return Ok(Some(format!("block {block} is not what it has to be")));
         }
     }
-    let other = file.metadata()?.blocks() > room;
-    Ok(other.then(|| "something was written elsewhere on the card".to_owned()))
+    let room = file.metadata()?.blocks();
+    let other = before.is_some_and(|before| room > before.blocks());
+    Ok(other.then(|| "something was written elsewhere".to_owned()))
 }
 
 /// Builds the test program, and says where it is. The one for a real board has a directory of its own, because
@@ -170,12 +173,13 @@ fn program(root: &Path, real: Option<&str>) -> Option<PathBuf> {
     crate::run(root, "cargo", &build).then_some(program)
 }
 
-/// Makes what `docs/BOARD_TEST.md` asks for: a program for each driver as a kernel, and a card.
+/// Makes what `docs/BOARD_TEST.md` asks for: a program for each driver as a kernel, and what a card or a disk holds at the start.
 pub(crate) fn board(root: &Path) -> bool {
     for (feature, name) in [
         ("board", "kernel_2712.img"),
         ("usb", "usb/kernel_2712.img"),
         ("net", "net/kernel_2712.img"),
+        ("nvme", "nvme/kernel_2712.img"),
     ] {
         let kernel = root.join("target/board").join(name);
         let made = program(root, Some(feature)).is_some_and(|program| {
@@ -203,28 +207,39 @@ pub(crate) fn board(root: &Path) -> bool {
 
 /// Compares a card, or a copy of one, with what the program had to leave on it.
 pub(crate) fn compare(card: &Path) -> bool {
-    let why = match look(card, u64::MAX) {
+    compared(card, look(card, None, expected))
+}
+
+/// Says what came of a comparison.
+pub(crate) fn compared(what: &Path, found: std::io::Result<Option<String>>) -> bool {
+    let why = match found {
         Ok(None) => {
-            println!("the card holds what it has to");
+            println!("it holds what it has to");
             return true;
         }
         Ok(Some(why)) => why,
         Err(error) => error.to_string(),
     };
-    eprintln!("{}: {why}", card.display());
+    eprintln!("{}: {why}", what.display());
     false
 }
 
 /// Runs the test program on all machines, and those for a real board on its emulation.
 pub(crate) fn both(root: &Path) -> bool {
     let work = std::env::temp_dir().join(format!("odo-drive-cards-{}", std::process::id()));
-    // Both programs for a real board are made at the same place.
-    let net = work.join("net-kernel");
-    let copied = |from| fs::create_dir_all(&work).and_then(|()| fs::copy(from, &net));
-    if program(root, Some("net")).is_none_or(|program| copied(program).is_err()) {
-        eprintln!("{} could not be made", net.display());
+    // The programs for a real board are all made at the same place.
+    let [net, nvme] = ["net", "nvme"].map(|feature| {
+        let kernel = work.join(format!("{feature}-kernel"));
+        let copied = |from| fs::create_dir_all(&work).and_then(|()| fs::copy(from, &kernel));
+        let made = program(root, Some(feature)).is_some_and(|program| copied(program).is_ok());
+        if !made {
+            eprintln!("{} could not be made", kernel.display());
+        }
+        made.then_some(kernel)
+    });
+    let (Some(net), Some(nvme)) = (net, nvme) else {
         return false;
-    }
+    };
     let (Some(program), Some(kernel)) = (program(root, None), program(root, Some("board"))) else {
         return false;
     };
@@ -260,6 +275,7 @@ pub(crate) fn both(root: &Path) -> bool {
     // After those, because here a user waits for answers.
     let good = crate::user::all(&program, &work) && good;
     let good = crate::network::all(&program, &net, &work) && good;
+    let good = crate::disks::all(&program, &nvme, &work) && good;
     let _ = fs::remove_dir_all(&work);
     good
 }
@@ -326,7 +342,7 @@ fn one(run: &Run<'_>, work: &Path) -> Result<(), String> {
     let (card, monitor, log) = (work.join("card"), work.join("monitor"), work.join("log"));
     fs::create_dir_all(work).map_err(said)?;
     make(&card).map_err(said)?;
-    let room = fs::metadata(&card).map_err(said)?.blocks();
+    let room = fs::metadata(&card).map_err(said)?;
     let program = program.display();
     let mut command = Command::new("timeout");
     command.arg("60").arg(&qemu);
@@ -398,7 +414,9 @@ fn one(run: &Run<'_>, work: &Path) -> Result<(), String> {
     if fast != 2 {
         return Err(format!("{fast} of 2 starts reached {speed}"));
     }
-    look(&card, room).map_err(said)?.map_or(Ok(()), Err)
+    look(&card, Some(&room), expected)
+        .map_err(said)?
+        .map_or(Ok(()), Err)
 }
 
 /// Gives QEMU an order, and waits until it was carried out: then it asks for the next one, or is gone.

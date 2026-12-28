@@ -55,7 +55,7 @@ theorem below_none {n : Nat} {a : Answer} (h : ∀ q ∈ a.2.1, q.asks = false) 
   rw [h q hq] at ha; cases ha
 
 theorem below_quiet {n : Nat} : Below c n (quiet s) := nofun
-theorem below_send {n k step : Nat} : Below c n (send c s k step) := below_none (by simp [send, Action.asks])
+theorem below_send {n k step : Nat} : Below c n (send c s k step) := below_none (by unfold send Config.heard; split <;> simp [Action.asks])
 theorem below_refuse {n found : Nat} : Below c n (refuse s found) := below_none (by simp [refuse, Action.asks])
 
 theorem below_fail {n : Nat} (h : 1 < n) : Below c n (fail c s) := by

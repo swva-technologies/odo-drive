@@ -257,10 +257,14 @@ def fail (c : Config) (s : State) : Answer := halt c s 1
 
 /-! ## The start -/
 
-/-- The next admin command. The controller learns that the answers to those before it were read. -/
+/-- The controller learns that so many admin commands had their answers read. It counts from 0 itself, and the standard calls it
+an error to tell it the number that it has. -/
+def Config.heard (c : Config) (n : Nat) : List Action := if n = 0 then [] else [.write (c.chip.head 0) n]
+
+/-- The next admin command. -/
 def send (c : Config) (s : State) (n step : Nat) : Answer :=
   ({ s with phase := asking, step, rest := later s.now 1000, due := later s.now c.limit },
-    [.write (c.chip.head 0) n, .store (c.adminQueue + 64 * n) (c.order n) 0, .write (c.chip.tail 0) (n + 1)], [])
+    c.heard n ++ [.store (c.adminQueue + 64 * n) (c.order n) 0, .write (c.chip.tail 0) (n + 1)], [])
 
 /-- The registers before the controller runs, and the word that lets it. The admin queues have 16 entries. -/
 def enable (c : Config) (s : State) : Answer :=

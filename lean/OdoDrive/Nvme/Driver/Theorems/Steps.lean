@@ -434,19 +434,35 @@ theorem Good.sends (z : c.Sizes) (g : Good c s t time loans) {n step : Nat} (hn 
   have t1 := m.talk.tables
   rw [ite_eq_right ph.2.2.2] at t1
   have fq := m.talk.admin (hp.imp (·.1) (·.1))
-  -- The first write.
-  have a1 : Allows c (.write (c.chip.head 0) n) t := head_allowed (.inl rfl)
-  have o1 : Over c (fun _ => True) t (.write (c.chip.head 0) n :: t) := over_event z a1 fun _ _ _ _ _ => trivial
-  obtain ⟨w1, w2⟩ := where_write z m a1 (.inr ⟨0, .inr rfl⟩) (head_tail 0)
-  have zero1 : ∀ a, (hardware c.chip).At (.write (c.chip.head 0) n :: t) (.command 0 a) → ∃ i, i < n ∧ a = c.adminQueue + 64 * i := fun a h => by
+  -- What the controller hears of the answers.
+  obtain ⟨u, added_u, o1, w1, w2, b0, b1, fu, seen⟩ : ∃ u,
+      added (c.heard n ++ [.store (c.adminQueue + 64 * n) (c.order n) 0, .write (c.chip.tail 0) (n + 1)]) ++ t =
+        .write (c.chip.tail 0) (n + 1) :: .store (c.adminQueue + 64 * n) (c.order n) 0 :: u ∧
+      Over c (fun _ => True) t u ∧ Trace.Kept (hardware c.chip).Careful u ∧
+      (∀ k a, (hardware c.chip).At u (.command k a) → (hardware c.chip).At t (.command k a)) ∧
+      (∀ v, Bell u (c.chip.tail 0) v → Bell t (c.chip.tail 0) v) ∧ (∀ v, Bell u (c.chip.tail 1) v → Bell t (c.chip.tail 1) v) ∧
+      (∀ p, (hardware c.chip).Follows t p → (hardware c.chip).Follows u p) ∧ ∀ x v, Seen t x v → Seen u x v := by
+    unfold Config.heard
+    by_cases e : n = 0
+    · rw [ite_eq_left e]
+      exact ⟨t, rfl, ⟨List.suffix_rfl, id, fun _ => id, fun _ _ _ _ => id⟩, m.places.careful, fun _ _ => id, fun _ => id, fun _ => id, fun _ => id,
+        fun _ _ => id⟩
+    · rw [ite_eq_right e]
+      have a1 : Allows c (.write (c.chip.head 0) n) t := head_allowed (.inl rfl)
+      have hc : c.chip.head 0 ≠ control := by unfold control; omega
+      obtain ⟨w1, w2⟩ := where_write z m a1 (.inr ⟨0, .inr rfl⟩) (head_tail 0)
+      refine ⟨.write (c.chip.head 0) n :: t, rfl, over_event z a1 fun _ _ _ _ _ => trivial, w1, w2, fun v hv => ?_, fun v hv => ?_, fun _ => .stays _, fun _ _ h => h⟩
+      · rwa [bell_write, ite_eq_right (by simp [stops, hc]), ite_eq_right db.2.2.1.1] at hv
+      · rwa [bell_write, ite_eq_right (by simp [stops, hc]), ite_eq_right db.2.2.1.2] at hv
+  have zero1 : ∀ a, (hardware c.chip).At u (.command 0 a) → ∃ i, i < n ∧ a = c.adminQueue + 64 * i := fun a h => by
     obtain ⟨i, -, h2, h3, h4⟩ := m.places.zero a (w2 _ _ h)
     rcases hp with ⟨h, -⟩ | ⟨h, e⟩
     · exact absurd h h3
     · exact ⟨i, by have := h4 h; omega, h2⟩
   -- The store.
-  have a2 : Allows c (.store (c.adminQueue + 64 * n) (c.order n) 0) (.write (c.chip.head 0) n :: t) := .inl ⟨n, hn, rfl, rfl⟩
+  have a2 : Allows c (.store (c.adminQueue + 64 * n) (c.order n) 0) u := .inl ⟨n, hn, rfl, rfl⟩
   have o2 := o1.trans (over_event z a2 fun _ _ _ _ _ => trivial)
-  have m1 : ∀ p s', (hardware c.chip).At (.write (c.chip.head 0) n :: t) p → (hardware c.chip).Uses (.write (c.chip.head 0) n :: t) p s' →
+  have m1 : ∀ p s', (hardware c.chip).At u p → (hardware c.chip).Uses u p s' →
       Span.Apart ⟨c.adminQueue + 64 * n, 4 * (c.order n).length⟩ s' := by
     intro p s' f u
     have l : (c.order n).length = 16 := order_length n
@@ -470,57 +486,53 @@ theorem Good.sends (z : c.Sizes) (g : Good c s t time loans) {n step : Nat} (hn 
         · exact absurd rfl h
       · exact absurd (w2 _ _ f) (m.no_one ⟨ph.1, ph.2.1⟩ a)
   -- The doorbell.
-  have bell : ∀ v, Bell (.store (c.adminQueue + 64 * n) (c.order n) 0 :: .write (c.chip.head 0) n :: t) (c.chip.tail 0) v → v = n := fun v hv => by
-    have hc : c.chip.head 0 ≠ control := by unfold control; omega
-    rw [bell_store, bell_write, ite_eq_right (by simp [stops, hc]), ite_eq_right db.2.2.1.1] at hv
-    have := m.regs.bell0 ph.2.1 v hv
+  have bell : ∀ v, Bell (.store (c.adminQueue + 64 * n) (c.order n) 0 :: u) (c.chip.tail 0) v → v = n := fun v hv => by
+    have := m.regs.bell0 ph.2.1 v (b0 v (bell_store.mp hv))
     rcases hp with ⟨h, e⟩ | ⟨h, e⟩
     · rw [ite_eq_right (by rw [h]; decide)] at this; omega
     · rw [ite_eq_left h] at this; omega
   have one' : ∀ i, Handed 16 n (n + 1) i → i = n := fun i h => by
     unfold Handed at h; rw [ite_eq_left (by omega), ite_eq_left (by omega)] at h; omega
-  have so : Sent (.store (c.adminQueue + 64 * n) (c.order n) 0 :: .write (c.chip.head 0) n :: t) (c.adminQueue + 64 * n) (at_ (c.order n)) :=
+  have so : Sent (.store (c.adminQueue + 64 * n) (c.order n) 0 :: u) (c.adminQueue + 64 * n) (at_ (c.order n)) :=
     sent_same (order_length n)
-  have a3 : Allows c (.write (c.chip.tail 0) (n + 1)) (.store (c.adminQueue + 64 * n) (c.order n) 0 :: .write (c.chip.head 0) n :: t) := by
+  have a3 : Allows c (.write (c.chip.tail 0) (n + 1)) (.store (c.adminQueue + 64 * n) (c.order n) 0 :: u) := by
     refine ⟨aim_other ?_, fun e => absurd e.symm (control_tail 0), fun _ old i hb hh => ?_, fun e => absurd e db.2.1⟩
     · unfold adminSizes adminQueueLow adminQueueHigh adminDoneLow adminDoneHigh; omega
     · rw [bell old hb] at hh; rw [one' i hh]; exact ⟨hn, so⟩
   have o := o2.trans (over_event z a3 fun _ _ _ _ _ => trivial)
   have kp := o.kept m.kept
-  have before : ∀ {k a}, (hardware c.chip).At (.write (c.chip.tail 0) (n + 1) :: .store (c.adminQueue + 64 * n) (c.order n) 0 :: .write (c.chip.head 0) n :: t)
-      (.command k a) → (hardware c.chip).At (.write (c.chip.head 0) n :: t) (.command k a) ∨ k = 0 ∧ a = c.adminQueue + 64 * n := fun {k a} h => by
+  have before : ∀ {k a}, (hardware c.chip).At (.write (c.chip.tail 0) (n + 1) :: .store (c.adminQueue + 64 * n) (c.order n) 0 :: u)
+      (.command k a) → (hardware c.chip).At u (.command k a) ∨ k = 0 ∧ a = c.adminQueue + 64 * n := fun {k a} h => by
     rcases at_command z kp _ h k a rfl with ⟨h, -⟩ | ⟨new, old, i, e, hb, h⟩
     · exact .inl (at_before z (o2.kept m.kept) (fun _ _ => nofun) h).1
     · simp only [Event.write.injEq] at e
       rcases h with ⟨rfl, hh, rfl⟩ | ⟨rfl, -⟩
       · rw [bell old hb, ← e.2] at hh; rw [one' i hh]; exact .inr ⟨rfl, rfl⟩
       · exact absurd e.1 db.2.1
-  have cm : ∀ {t' : Trace}, t' = .write (c.chip.tail 0) (n + 1) :: .store (c.adminQueue + 64 * n) (c.order n) 0 :: .write (c.chip.head 0) n :: t →
+  have cm : ∀ {t' : Trace}, t' = .write (c.chip.tail 0) (n + 1) :: .store (c.adminQueue + 64 * n) (c.order n) 0 :: u →
       (hardware c.chip).Follows t' (.command 0 (c.adminQueue + 64 * n)) ∧ Command t' (c.adminQueue + 64 * n) (at_ (c.order n)) := by
     rintro t' rfl
-    obtain ⟨old, hold⟩ := bell_exists (.store (c.adminQueue + 64 * n) (c.order n) 0 :: .write (c.chip.head 0) n :: t) (c.chip.tail 0)
-    refine ⟨.moves (.stays _ (.stays _ (.stays _ fq))) ⟨rfl, n + 1, _, old, n, rfl, hold, ?_, rfl⟩, fun k hk => (so k hk).word⟩
+    obtain ⟨old, hold⟩ := bell_exists (.store (c.adminQueue + 64 * n) (c.order n) 0 :: u) (c.chip.tail 0)
+    refine ⟨.moves (.stays _ (.stays _ (fu _ fq))) ⟨rfl, n + 1, _, old, n, rfl, hold, ?_, rfl⟩, fun k hk => (so k hk).word⟩
     rw [bell old hold]; unfold Handed; rw [ite_eq_left (by omega), ite_eq_left (by omega)]; omega
   obtain ⟨k1, k2, k3, k4, k5⟩ := order_kinds z
   have more : ∀ {p : Place}, (hardware c.chip).Follows t p → (hardware c.chip).Follows (.write (c.chip.tail 0) (n + 1) ::
-      .store (c.adminQueue + 64 * n) (c.order n) 0 :: .write (c.chip.head 0) n :: t) p := fun f => .stays _ (.stays _ (.stays _ f))
+      .store (c.adminQueue + 64 * n) (c.order n) 0 :: u) p := fun f => .stays _ (.stays _ (fu _ f))
   have st := number_is step
   have ss := number_is s.step
   unfold send
   simp only
   generalize later s.now 1000 = rest
   generalize later s.now c.limit = due
-  refine goes_acts ⟨?_, ?_⟩ rfl
-  · show Most c _ (.write (c.chip.tail 0) (n + 1) :: .store (c.adminQueue + 64 * n) (c.order n) 0 :: .write (c.chip.head 0) n :: t) time loans
+  refine goes_acts (added_u ▸ ⟨?_, ?_⟩) rfl
+  · show Most c _ (.write (c.chip.tail 0) (n + 1) :: .store (c.adminQueue + 64 * n) (c.order n) 0 :: u) time loans
     refine m.starts ⟨ph.1, ph.2.1⟩ (show asking ≠ _ by decide) o ⟨rfl, rfl, rfl⟩ rfl ⟨sm.head, sm.turn, sm.tail⟩ sm.most ?_ ?_ ?_ ?_ ?_ ?_
     · refine ⟨fun _ h => absurd rfl h, fun _ v hv => ?_, fun v hv => ?_⟩
       · rw [bell_write, ite_eq_right (by simp [stops, (control_tail 0).symm]), ite_eq_left rfl] at hv
         show v = if asking = asking then number step + 1 else 0
         rw [ite_eq_left rfl, hs.1]; exact hv
-      · have hc : c.chip.head 0 ≠ control := by unfold control; omega
-        rw [bell_write, ite_eq_right (by simp [stops, (control_tail 0).symm]), ite_eq_right db.2.1, bell_store, bell_write,
-          ite_eq_right (by simp [stops, hc]), ite_eq_right db.2.2.1.2] at hv
-        have := m.regs.bell1 v hv; rw [ite_eq_right ph.2.1] at this; exact this
+      · rw [bell_write, ite_eq_right (by simp [stops, (control_tail 0).symm]), ite_eq_right db.2.1, bell_store] at hv
+        have := m.regs.bell1 v (b1 v hv); rw [ite_eq_right ph.2.1] at this; exact this
     · exact ⟨.inr ⟨0, .inl rfl⟩, m1, w1⟩
     · intro a h
       rcases before h with h | ⟨h, -⟩
@@ -557,13 +569,13 @@ theorem Good.sends (z : c.Sizes) (g : Good c s t time loans) {n step : Nat} (hn 
         · exact absurd (show asking = _ from h) (by decide)
       · rcases h with ⟨-, h⟩ | h
         · obtain ⟨page, words, format, h1, h2, h3⟩ := hf h
-          exact ⟨page, words, format, more h1, .tail _ (.tail _ (.tail _ h2)), .tail _ (.tail _ (.tail _ h3.1)), h3.2⟩
+          exact ⟨page, words, format, more h1, .tail _ (.tail _ (o1.more.subset h2)), .tail _ (.tail _ (o1.more.subset h3.1)), h3.2⟩
         · exact absurd (show asking = _ from h) (by decide)
   · intro i hi
     refine ⟨nofun, fun _ => ?_, nofun⟩
     have := (g.seens i hi).2.1 (hp.imp (·.1) (·.1))
-    show Seen (.store (c.adminQueue + 64 * n) (c.order n) 0 :: t) _ _
-    refine seen_more this fun a ws l e => ?_
+    show Seen (.store (c.adminQueue + 64 * n) (c.order n) 0 :: u) _ _
+    refine seen_more (seen _ _ this) fun a ws l e => ?_
     rcases e with e | e <;> cases e
     have pl := places c
     right; rw [order_length]; unfold Config.sign; omega

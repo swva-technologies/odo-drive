@@ -571,16 +571,18 @@ impl Machine for Watched<'_> {
             DOORBELLS.. => {
                 let far = 4 << c.stride;
                 let bell = (register - DOORBELLS) / far;
-                let there = (register - DOORBELLS) % far == 0 && bell < 4;
+                let there = (register - DOORBELLS).is_multiple_of(far) && bell < 4;
                 let ready = c.halt == 0 && c.ready;
                 c.check(there && ready, "a doorbell that is not there");
                 let which = (bell / 2 % 2) as usize;
                 if !ready {
-                } else if bell % 2 == 0 {
+                } else if bell.is_multiple_of(2) {
                     c.take(which, value);
                 } else {
                     let inside = (value as usize) < c.pairs[which].size;
                     c.check(inside, "a doorbell points outside of its queue");
+                    let new = value as usize != c.pairs[which].head;
+                    c.check(new, "a doorbell was written with what it has");
                     c.pairs[which].head = value as usize;
                 }
             }

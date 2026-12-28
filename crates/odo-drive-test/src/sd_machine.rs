@@ -180,7 +180,7 @@ pub(crate) fn now() -> u64 {
 }
 
 /// Returns after at least so many microseconds: duty C14 of `docs/CALLER.md`.
-fn pause(microseconds: u32) {
+pub(crate) fn pause(microseconds: u32) {
     // SAFETY: a barrier changes nothing. What was written to the device is on its way before the time is taken.
     unsafe { asm!("dsb sy", options(nostack, preserves_flags)) };
     let since = now();

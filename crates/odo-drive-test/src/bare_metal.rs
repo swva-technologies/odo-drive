@@ -98,6 +98,9 @@ fn machine(name: &str, tree: Option<&[u8]>, out: &mut Console) -> Result<bool, F
         known = crate::usb_machine::run(name, out);
     }
     if known == Ok(false) {
+        known = crate::nvme_machine::run(name, out);
+    }
+    if known == Ok(false) {
         known = crate::sd_machine::run(name, tree, out);
     }
     known

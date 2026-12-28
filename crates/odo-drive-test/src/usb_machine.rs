@@ -149,11 +149,11 @@ fn ports(start: usize) -> Option<&'static [u8]> {
 }
 
 /// Where the controller's registers go on QEMU's `virt`, whose window for such devices begins there.
-const WINDOW: usize = 0x1000_0000;
+pub(crate) const WINDOW: usize = 0x1000_0000;
 
 /// On QEMU's `virt` the controller is a PCI device, the first behind the bridge. It gets a place for its
 /// registers, and may use memory.
-fn plug_in() {
+pub(crate) fn plug_in() {
     /// The configuration of the devices, without high memory, and that of device 1.
     const CONFIGURATION: usize = 0x3f00_0000 + (1 << 15);
     for (offset, value) in [(0x10, WINDOW as u32), (0x14, 0), (0x04, 0x6)] {

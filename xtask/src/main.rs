@@ -2,6 +2,7 @@
 //! `cargo xtask`: builds and checks everything. CI runs these commands and no others.
 
 mod checks;
+mod disks;
 mod faults;
 mod machines;
 mod network;
@@ -23,9 +24,11 @@ cargo xtask <command>
   lint      clippy, where unsafe stands, the text checks, the versions, markdownlint and shellcheck
   test      the tests of the tools
   image     the test program on this machine and under QEMU, with its instruction counts
-  machines  the drivers on emulated machines: an SD card, USB devices that a user types on, and a network
+  machines  the drivers on emulated machines: an SD card, USB devices that a user types on, a network
+            and an NVMe disk
   board     make the programs and the card for the tests on a real board
   card      compare a card that was in that test, or a copy of it, with what has to be on it
+  disk      the same for an NVMe disk
   lean      build the Lean side and run the audit
   gates     plant one fault for each gate and see that it is caught; with lean, program or
             machines, only those gates
@@ -46,6 +49,7 @@ fn main() -> ExitCode {
         ["machines"] => machines::run(&root),
         ["board"] => machines::board(&root),
         ["card", card] => machines::compare(Path::new(card)),
+        ["disk", disk] => disks::compare(Path::new(disk)),
         ["lean"] => lean(&root),
         ["gates"] => faults::all_caught(&root, None),
         ["gates", "lean"] => faults::all_caught(&root, Some(faults::Part::Lean)),
