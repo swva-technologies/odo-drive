@@ -69,9 +69,11 @@ theorems hold only if the duties are kept.
 2. `registers` reads where the controller says that its registers are. Hand over only those of the xHCI standard: for a
    DWC3, the first `dwc3::START` bytes.
 3. Make a `Device` of `odo-drive-core`: those registers, memory for rings of `rings_length` bytes, and one range for
-   buffers of `data_length` bytes. The first begins at a page of the controller, the second at a multiple of 1,024. If
+   buffers of `data_length` bytes. The first begins at a page of the controller, the second at a multiple of 1,024. With disks the second has
+   `data_length_with_disks` bytes and begins at a multiple of 65,536. If
    they need care for the cache, its lines divide 256 bytes.
-4. `Driver::new` reads four registers and says whether the controller can be served, or why not. It takes the
+4. `Driver::new` reads four registers and says whether the controller can be served, or why not. It takes a place of 80 words for each disk that is to be
+   used at the same time, or none, the
    `Chip`, which is `Chip::STANDARD` for all that are not listed there, the ports to
    serve and how many devices each may have, hubs included: at most 32 together. Its `Memory` of 1,936 words is the
    caller's, and no device may reach it.
@@ -79,11 +81,20 @@ theorems hold only if the duties are kept.
    function that is handed to `poll`, with the number of its device.
 
 - **When a device goes away,** what it held goes up. A device that is plugged in again has a new number.
+- **Disks.** `Act::Disk` has news of one, with the number of its device:
+  1. `Ready` says how large its blocks are, how many it has, and where its buffer of 64 KiB is. Blocks have 512 to 4,096 bytes.
+  2. Put the data of a write at the start of that buffer, and hand over a `Job` with `submit`. When it is `Accepted`, call `poll` at once. One request at a time can be open for each disk.
+  3. `Done` or `Failed` says how it ended, and the buffer is the caller's again. The data of a read is at its start. After a failure the disk may have done a part.
+  4. `NotReady` says that the disk is gone, or that its medium may be another one. Refuse nothing yourself: `submit` does, until the next `Ready`. Everything that was read before may be out of date then.
+- **`Done` for a write** says that the disk has the data, not that they outlast a loss of power. That takes a `Flush`.
+- **Name the ports for USB 3, too,** if there are to be disks: a disk of USB 3 answers only there. For the Raspberry Pi 5 that is `BOARD_WITH_DISKS`. A keyboard or a hub at the speed of USB 3 is left alone.
+- **More disks than places:** the others are left alone until they are plugged in again.
+- **The power of a port:** a disk that turns can take more than a port gives, and then comes and goes. The driver cannot see why.
 - **A call returns after a fixed number of steps.** If there is more to do, `wake` says that the time is over already.
 - **Interrupts.** The driver uses the first interrupter, and acknowledges it in `poll`.
 - **After an error of the controller** the driver starts it again by itself. All devices get new numbers.
 - **Not the driver's:** the power of the sockets, the way to the controller such as PCI, the layout of the keyboard,
-  the repeating of a key that is held, the lights of a keyboard, and who may hear a key.
+  the repeating of a key that is held, the lights of a keyboard, who may hear a key, and who may read or write which block of a disk.
 
 ## The Ethernet driver
 

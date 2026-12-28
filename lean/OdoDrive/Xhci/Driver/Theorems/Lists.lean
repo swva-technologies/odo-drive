@@ -76,8 +76,8 @@ theorem tidy_status (v : Nat) : Tidy (status c s v) := by
     · exact ⟨by asks, rfl⟩
   · exact ⟨by unfold quiet; asks, rfl⟩
 
-theorem mute_endpoint {a slot lane interval type packet cycle : Nat} :
-    Mute (c.endpoint a slot lane interval type packet cycle) := by unfold Config.endpoint; mute
+theorem mute_endpoint {a slot lane cycle : Nat} {p : Endpoint} :
+    Mute (c.endpoint a slot lane p cycle) := by unfold Config.endpoint; mute
 
 theorem mute_send : Mute (send c s).2 := by
   unfold send command
@@ -170,6 +170,10 @@ theorem calm_event (a b d e : Nat) : Calm (event c s a b d e) := by
           · exact calm_fails
           · exact ⟨.inr m0, (((silent_freed _).append (silent_freed _)).append (silent_freed _)).append rfl⟩
         split
+        · split
+          · exact ⟨.inr mute_send, rfl⟩
+          · exact calm_fails
+        split
         · exact ⟨.inr m0, rfl⟩
         split
         · exact ⟨.inr m0, rfl⟩
@@ -249,7 +253,9 @@ theorem tidy_submit (q : Work) : Asks (submit c s q).2.1 ∧ (submit c s q).2.2.
       · exact ⟨m0, rfl⟩
       split
       · exact ⟨by asks, rfl⟩
-      · exact ⟨mute_send.asks, rfl⟩
+      · refine ⟨?_, rfl⟩
+        simp only
+        split <;> exact mute_send.asks
     · exact ⟨m0, rfl⟩
   · split
     · exact ⟨by asks, rfl⟩
@@ -309,7 +315,7 @@ theorem serial_completed (code slot : Nat) : (completed c s code slot).1.serial 
   unfold completed
   simp only
   exact serial_ite (serial_ite rfl (serial_ite rfl serial_fails)) (serial_ite (serial_ite serial_fails rfl)
-    (serial_ite (by split <;> rfl) (serial_ite serial_opens (serial_ite (serial_opens.trans serial_opens) rfl))))
+    <| serial_ite (serial_ite rfl serial_fails) (serial_ite (by split <;> rfl) (serial_ite serial_opens (serial_ite (serial_opens.trans serial_opens) rfl))))
 
 theorem serial_event (a b d e : Nat) : (event c s a b d e).1.serial = s.serial := by
   unfold event

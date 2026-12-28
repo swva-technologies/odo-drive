@@ -80,8 +80,12 @@ def Entry (ring i : Nat) (data : Nat → Nat → Prop) (a b d e : Nat) : Prop :=
 /-- What the command may be. -/
 def Command (c : Config) (i a b e : Nat) : Prop :=
   kind e = 0 ∨ kind e = 6 ∧ wide (a / 16 * 16) b = c.base + 2048 ∨
-    i = 0 ∧ (kind e = 9 ∨ kind e = 10 ∨ (kind e = 11 ∨ kind e = 12 ∨ kind e = 13) ∧
+    i = 0 ∧ (kind e = 9 ∨ kind e = 10 ∨ kind e = 15 ∨ (kind e = 11 ∨ kind e = 12 ∨ kind e = 13) ∧
       1 ≤ bits e 24 8 ∧ bits e 24 8 ≤ c.slots ∧ wide (a / 16 * 16) b = c.input (bits e 24 8))
+
+/-- Whether a buffer lies where a lane may have one: in its share, or in the large buffer of its slot. -/
+def Config.Owns (c : Config) (slot lane : Nat) (s : Span) : Prop :=
+  s.Within (c.share slot lane) ∨ c.large = true ∧ lane ≠ 0 ∧ s.Within (c.window slot)
 
 /-- What cell `i` of the memory may hold. -/
 def Okay (c : Config) (i a b d e : Nat) : Prop :=
@@ -103,7 +107,7 @@ def Okay (c : Config) (i a b d e : Nat) : Prop :=
     (inside < 132 → inside % (c.context / 16) = 0 → c.context / 16 < inside →
       ∃ lane, lane < 3 ∧ wide (d / 16 * 16) e = c.ring page lane) ∧
     (192 ≤ inside → inside < 204 → Entry (c.ring page ((inside - 192) / 4)) ((inside - 192) % 4)
-      (fun start length => Span.Within ⟨start, length⟩ (c.share page ((inside - 192) / 4))) a b d e)
+      (fun start length => c.Owns page ((inside - 192) / 4) ⟨start, length⟩) a b d e)
   else True
 
 /-- What was read of the controller's description of itself is in the trace. -/
@@ -183,10 +187,12 @@ structure Config.Sizes (c : Config) : Prop where
   room : c.base + (c.slots + 1) * 6144 ≤ c.memory.grant.rings.start + c.memory.grant.rings.length
   /-- So do the buffers. -/
   data : ⟨c.data, (c.slots + 1) * 1024⟩ = (⟨c.data, (c.slots + 1) * 1024⟩ : Span) ∧ c.data % 1024 = 0 ∧
-    ∃ b ∈ c.memory.grant.buffers, b.start = c.data ∧ (c.slots + 1) * 1024 ≤ b.length
+    ∃ b ∈ c.memory.grant.buffers, b.start = c.data ∧ (c.slots + 1) * 1024 ≤ b.length ∧
+      (c.large = true → c.data % 65536 = 0 ∧ (c.slots + 1) * 65536 ≤ b.length)
   /-- Addresses have 64 bits. -/
   short : c.base + (c.slots + 1) * 6144 ≤ 18446744073709551616 ∧
-    c.data + (c.slots + 1) * 1024 ≤ 18446744073709551616
+    c.data + (c.slots + 1) * 1024 ≤ 18446744073709551616 ∧
+    (c.large = true → c.data + (c.slots + 1) * 65536 ≤ 18446744073709551616)
   /-- A chip that keeps upper halves has none but zero. -/
   keeps : c.chip.keeps = true → c.base + (c.slots + 1) * 6144 ≤ 4294967296
 
@@ -194,7 +200,7 @@ theorem Config.Valid.sizes {c : Config} (v : c.Valid) : c.Sizes := by
   obtain ⟨⟨n, hn, hp⟩, hs⟩ := v.page
   have p : c.page % 4096 = 0 := by
     rw [hp, Nat.pow_add]; omega
-  obtain ⟨b, hb, h1, h2⟩ := v.buffers
+  obtain ⟨b, hb, h1, h2, h3⟩ := v.buffers
   have hd : c.data = b.start := by simp [Config.data, hb]
   have bits := v.memory.bits
   have top : 2 ^ c.memory.addressBits ≤ 18446744073709551616 := Nat.pow_le_pow_right (by decide) bits.2
@@ -216,12 +222,13 @@ theorem Config.Valid.sizes {c : Config} (v : c.Valid) : c.Sizes := by
   clear hs hp hn top
   have hb0 : c.base = c.memory.grant.rings.start + c.page * c.scratchpads := rfl
   generalize c.page * c.scratchpads = pads at m room hb0
-  refine ⟨v.devices.2.2.2.2, one, v.context, ⟨s, p, ?_⟩, ⟨v.room.1, rfl⟩, ?_, ⟨rfl, by rw [hd]; exact h1, b, ?_, hd.symm, h2⟩, ⟨?_, ?_⟩, ?_⟩
+  refine ⟨v.devices.2.2.2.2, one, v.context, ⟨s, p, ?_⟩, ⟨v.room.1, rfl⟩, ?_, ⟨rfl, by rw [hd]; exact h1, b, ?_, hd.symm, h2, by rw [hd]; exact h3⟩, ⟨?_, ?_, ?_⟩, ?_⟩
   · omega
   · omega
   · rw [hb]; exact .head _
   · omega
   · rw [hd]; omega
+  · intro l; have := h3 l; rw [hd]; omega
   · intro k; have := low k; omega
 
 /-! ## Addresses in two halves -/
@@ -412,7 +419,7 @@ theorem lane_okay {t : Trace} (f : Filled c t) {slot lane i a b d e : Nat} (hs :
     (hl : lane < 3) (hi : i < 4) (h0 : t.Word (c.ring slot lane + 16 * i) a)
     (h1 : t.Word (c.ring slot lane + 16 * i + 4) b) (h2 : t.Word (c.ring slot lane + 16 * i + 8) d)
     (h3 : t.Word (c.ring slot lane + 16 * i + 12) e) :
-    Entry (c.ring slot lane) i (fun start length => Span.Within ⟨start, length⟩ (c.share slot lane)) a b d e := by
+    Entry (c.ring slot lane) i (fun start length => c.Owns slot lane ⟨start, length⟩) a b d e := by
   obtain ⟨n, hn⟩ : ∃ n, n = 256 * slot + 192 + 4 * lane + i := ⟨_, rfl⟩
   have ok := f.at_ (i := n) (by unfold Config.cells; omega) (by unfold Config.ring; omega) h0 h1 h2 h3
   unfold Okay at ok
@@ -465,15 +472,17 @@ theorem Held.more {t : Trace} {e : Event} (h : Held c t) (ha : Allows c e t) : H
 they may. -/
 def Prepared (c : Config) (t : Trace) (p : Place) : Prop := At c p ∧ Told c t ∧ Filled c t ∧ Held c t
 
-theorem share_covered (z : c.Sizes) {slot lane : Nat} (hs : slot ≤ c.slots) (hl : lane < 3) :
-    ∃ b ∈ c.memory.grant.buffers, (c.share slot lane).Within b := by
-  obtain ⟨-, -, b, hb, h1, h2⟩ := z.data
-  refine ⟨b, hb, .inr ?_⟩
-  unfold Config.share shareStart shareLength
-  rcases (by omega : lane = 0 ∨ lane = 1 ∨ lane = 2) with rfl | rfl | rfl <;> simp <;> omega
-
-theorem within_trans {a b d : Span} (h : a.Within b) (h' : b.Within d) (hb : b.length ≠ 0) : a.Within d := by
-  unfold Span.Within at *; omega
+theorem owns_covered (z : c.Sizes) {slot lane : Nat} (hs : slot ≤ c.slots) (hl : lane < 3) {s : Span} (h : c.Owns slot lane s) :
+    ∃ b ∈ c.memory.grant.buffers, s.Within b := by
+  obtain ⟨-, -, b, hb, h1, h2, h3⟩ := z.data
+  refine ⟨b, hb, ?_⟩
+  rcases h with h | ⟨h, -, w⟩
+  · unfold Config.share shareStart shareLength Span.Within at h
+    rcases (by omega : lane = 0 ∨ lane = 1 ∨ lane = 2) with rfl | rfl | rfl <;> simp at h <;> unfold Span.Within <;> omega
+  · have := h3 h
+    unfold Config.window windowLength Span.Within at w
+    simp only at w
+    unfold Span.Within; omega
 
 theorem ready_word {t : Trace} {a last : Nat} {cycle : Bool} (h : Ready t a cycle last) : t.Word (a + 12) last := h.1
 
@@ -551,7 +560,8 @@ theorem moves {t : Trace} (z : c.Sizes) (k : t.Kept (Allows c)) {p q : Place} (h
     rcases command_okay f hi hx hy hr.1 with h | h | h
     · omega
     · omega
-    · rcases h.2 with h | h | h
+    · rcases h.2 with h | h | h | h
+      · omega
       · omega
       · omega
       · exact ⟨h.2.1, h.2.2.1, h.2.2.2⟩
@@ -565,7 +575,8 @@ theorem moves {t : Trace} (z : c.Sizes) (k : t.Kept (Allows c)) {p q : Place} (h
       rcases command_okay f hi hx' hy' hr.1 with h | h | h
       · omega
       · omega
-      · rcases h.2 with h | h | h
+      · rcases h.2 with h | h | h | h
+        · omega
         · omega
         · omega
         · exact ⟨h.2.1, h.2.2.1⟩
@@ -728,10 +739,7 @@ theorem touches_walk {t : Trace} (z : c.Sizes) {p : Place} {s : Span} (h : Prepa
         rcases lane_okay f hs hl hi hx hy hd hr.1 with h | h | ⟨-, h | h | h⟩
         · omega
         · omega
-        · obtain ⟨b, hb, w⟩ := share_covered z hs.2 hl
-          refine .inr ⟨b, hb, within_trans (b := c.share slot lane) ?_ w ?_⟩
-          · simpa using h.2
-          · unfold Config.share shareLength; simp only; split <;> omega
+        · exact .inr (owns_covered z hs.2 hl (by simpa using h.2))
         · omega
         · omega
       · rcases lane_okay f hs hl hi hx hy hd hr.1 with h | h | ⟨-, h | h | h⟩

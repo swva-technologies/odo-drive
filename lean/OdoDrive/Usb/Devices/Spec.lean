@@ -1,11 +1,12 @@
 -- SPDX-License-Identifier: MIT
 import OdoDrive.Usb.Configuration.Spec
+import OdoDrive.Usb.Pipes.Spec
 import OdoDrive.Usb.Report.Spec
 
 /-!
 # The devices of one controller
 
-What the driver does about hubs, keyboards and mice, as one function `step` on the words that it remembers. It
+What the driver does about hubs, keyboards, mice and disks, as one function `step` on the words that it remembers. It
 is told what the xHCI driver says: a port changed, some work is over, the controller was started again. It
 answers with acts of a user, and with at most one piece of work for the xHCI driver, in the words that
 driver takes (`OdoDrive.Xhci.callOf`).
@@ -28,8 +29,12 @@ the controller gets its slot back. No new device is taken before that is done.
 **A device that fails** is taken out in the same way, and then set up again, at most three times without a report in
 between. After that it is left alone until it is plugged in again.
 
-**What is served:** devices of the three speeds of USB 2, up to five hubs in a row, and at most two keyboards and mice in
-one device. Everything else is left alone.
+**What is served:** devices of the three speeds of USB 2, up to five hubs in a row, at most two keyboards and mice in
+one device, and disks. A device that is a keyboard or a mouse is not a disk, too. At the speeds of USB 3 only disks are served, and
+only at a port of the controller. Everything else is left alone.
+
+**A disk** gets no work from here once it is set up. The driver says that it can be used, and later that it is gone, and
+`OdoDrive.Usb.Disk` does the rest. It says here whether the disk works. The disk is said to be gone before its slot is given back.
 -/
 
 namespace OdoDrive.Usb.Devices
@@ -92,6 +97,8 @@ abbrev id : UInt64 := 33
 abbrev typed : UInt64 := 34
 /-- Whether there is work for the xHCI driver. -/
 abbrev some : UInt64 := 35
+/-- Whether disks are served (0 no). -/
+abbrev disks : UInt64 := 36
 /-- The first keyboard or mouse that a configuration has. -/
 abbrev first : UInt64 := 37
 /-- The second one. -/
@@ -102,6 +109,10 @@ abbrev tells : UInt64 := 39
 abbrev asked : UInt64 := 40
 /-- The place that was searched for last. -/
 abbrev found : UInt64 := 41
+/-- Whether there is news of a disk. 0: none. 1: it can be used. 2: it is gone. Its number is in word 33. -/
+abbrev disk : UInt64 := 42
+/-- Its slot. -/
+abbrev slot : UInt64 := 43
 end At
 
 /-- A word that is there once. -/
@@ -125,7 +136,7 @@ abbrev stage : UInt64 := 4
 abbrev rest : UInt64 := 5
 /-- Its slot in the controller, or 0. -/
 abbrev slot : UInt64 := 6
-/-- Its speed. 1: 12 Mbit/s. 2: 1.5 Mbit/s. 3: 480 Mbit/s. -/
+/-- Its speed. 1: 12 Mbit/s. 2: 1.5 Mbit/s. 3: 480 Mbit/s. 4 and 5: 5 and 10 Gbit/s. -/
 abbrev speed : UInt64 := 7
 /-- The way to it: four bits for the port of each hub. -/
 abbrev route : UInt64 := 8
@@ -147,7 +158,7 @@ abbrev value : UInt64 := 15
 abbrev first : UInt64 := 16
 /-- Its second one. -/
 abbrev second : UInt64 := 17
-/-- What its first function holds, as `keysOf` or `buttonsOf` reads it. -/
+/-- What its first function holds, as `keysOf` or `buttonsOf` reads it. For a disk, whether it was said that it can be used. -/
 abbrev held : UInt64 := 18
 /-- What its second one holds. -/
 abbrev held2 : UInt64 := 19
@@ -228,7 +239,7 @@ def search (p : UInt64 → Bool) : UInt64 := (((List.range 32).find? fun i => p 
 
 /-- The place of the device at a port of a hub, or at port `p` of the controller, or 32. -/
 def find (s : Words) (p parent port : UInt64) : UInt64 :=
-  search fun i => i / get s At.perPort = p && (used s i && (!dying s i && (of s i Of.parent = parent && of s i Of.port = port)))
+  search fun i => i / get s At.perPort = p && (used s i && (of s i Of.parent = parent && of s i Of.port = port))
 
 /-- A free place of a port of the controller, or 32. -/
 def unused (s : Words) (p : UInt64) : UInt64 := search fun i => i / get s At.perPort = p && !used s i
@@ -260,12 +271,22 @@ def listen (s : Words) (i lane : UInt64) : Words :=
 /-- The number that the controller has for an endpoint which sends. -/
 def index (f : UInt64) : UInt64 := if f = 0 then 0 else 2 * (f / 65536 % 16) + 1
 
+/-- Whether an endpoint is one of a disk. -/
+def store (f : UInt64) : Bool := f / 512 % 2 = 1
+
+/-- What the controller has to know of an endpoint: its largest packet, from bit 16 on its kind, and from bit 24 on how many packets
+more it takes at once, which only the speeds of USB 3 have. -/
+def ability (f kind speed : UInt64) : UInt64 :=
+  f / 4294967296 % 2048 + 65536 * kind + 16777216 * (if 4 ≤ speed then f / 281474976710656 % 16 else 0)
+
 /-- A command for the device, with what the controller has to know about it. With `all`, that is its endpoints too.
-Each is asked every 2 ^ 6 times 125 microseconds, which is 8 ms. -/
+Each that sends reports is asked every 2 ^ 6 times 125 microseconds, which is 8 ms. A disk's first endpoint takes data, and its number is one less. -/
 def command (s : Words) (kind i : UInt64) (all : Bool) : Words :=
   let first := if all then of s i Of.first else 0
   let second := if all then of s i Of.second else 0
-  let top := if index first < index second then index second else index first
+  let disk := store first
+  let index1 := if disk then index first - 1 else index first
+  let top := if index1 < index second then index second else index1
   let slot := of s i Of.slot
   let p := i / get s At.perPort
   let s := order s 0 4 kind slot
@@ -273,8 +294,9 @@ def command (s : Words) (kind i : UInt64) (all : Bool) : Words :=
       134217728 * (if top = 0 then 1 else top))
     (65536 * portNumber s p + 16777216 * (if all then of s i Of.count else 0))
     (of s i Of.translator + 65536 * (if all then of s i Of.think else 0))
-  put (put (put (put (put (put (put s 23 (of s i Of.packet)) 24 (index first)) 25 6) 26 (first / 4294967296 % 2048))
-    27 (index second)) 28 6) 29 (second / 4294967296 % 2048)
+  let every := if disk then 0 else 6
+  put (put (put (put (put (put (put s 23 (of s i Of.packet)) 24 index1) 25 every) 26 (ability first (if disk then 2 else 7) (of s i Of.speed)))
+    27 (index second)) 28 every) 29 (ability second (if disk then 6 else 7) (of s i Of.speed))
 
 /-- Notes what the work is for. -/
 def busied (s : Words) (work i : UInt64) : Words := put (put s At.busy work) At.who i
@@ -343,9 +365,10 @@ abbrev most : UInt64 := 0x4000000000000000
 def goes (s : Words) (i stage wait : UInt64) : Words :=
   give (give s i Of.stage stage) i Of.rest (later (get s At.now) wait)
 
-/-- The driver has set it up, and will ask its endpoints. All ports of a hub are looked at once. -/
+/-- The driver has set it up, and will ask its endpoints, unless it is a disk. All ports of a hub are looked at once. -/
 def ready (s : Words) (i : UInt64) : Words :=
-  let s := give (give s i Of.lane 1) i Of.lane2 (if of s i Of.second = 0 then 0 else 1)
+  let disk := store (of s i Of.first)
+  let s := give (give s i Of.lane (if disk then 0 else 1)) i Of.lane2 (if disk ∨ of s i Of.second = 0 then 0 else 1)
   let s := if of s i Of.hub = 0 then s
     else give (give s i Of.changes ((2 <<< (of s i Of.count % 16)) - 2)) i Of.look 1
   goes (put s At.cur 0) i 15 0
@@ -357,10 +380,24 @@ def leave (s : Words) (i : UInt64) : Words := goes (put s At.cur 0) i 16 0
 def quick (s : Words) (i speed : UInt64) : Words :=
   let parent := of s i Of.parent
   let hub := parent - 1
-  let translator := if parent = 0 ∨ speed = 3 then 0
+  let translator := if parent = 0 ∨ 3 ≤ speed then 0
     else if of s hub Of.speed = 3 then of s hub Of.slot + 256 * of s i Of.port
     else of s hub Of.translator
-  give (give (give s i Of.speed speed) i Of.translator translator) i Of.packet (if speed = 3 then 64 else 8)
+  give (give (give s i Of.speed speed) i Of.translator translator) i Of.packet (if 4 ≤ speed then 512 else if speed = 3 then 64 else 8)
+
+/-- Whether an endpoint for data in bulk has the largest packet that its speed asks for. -/
+def suits (f speed : UInt64) : Bool :=
+  let packet := f / 4294967296 % 2048
+  if 4 ≤ speed then packet = 1024 else if speed = 3 then packet = 512 else packet ≤ 64
+
+/-- The device may be a disk. If it is none, it is left alone. -/
+def stored (s : Words) (i moved : UInt64) : Words :=
+  let p := readPipes (sent s moved)
+  let s := put (put s At.first p.out) At.second p.into
+  let speed := of s i Of.speed
+  if get s At.disks = 0 ∨ get s At.first = 0 ∨ get s At.second = 0 ∨ suits (get s At.first) speed = false ∨ suits (get s At.second) speed = false then
+    leave s i
+  else goes (give (give s i Of.first (get s At.first)) i Of.second (get s At.second)) i 8 0
 
 /-- What a device says of its configuration. -/
 def configured (s : Words) (i moved : UInt64) : Words :=
@@ -372,7 +409,7 @@ def configured (s : Words) (i moved : UInt64) : Words :=
     let s := give s i Of.value (w / 1099511627776 % 256)
     if of s i Of.hub ≠ 0 then
       if get s At.tells = 0 then leave s i else goes (give s i Of.first (get s At.tells)) i 9 0
-    else if get s At.first = 0 then leave s i
+    else if get s At.first = 0 ∨ 4 ≤ of s i Of.speed then stored s i moved
     else goes (give (give s i Of.first (get s At.first)) i Of.second (get s At.second)) i 8 0
 
 /-- A stage of the device is over. `granted` is the slot that the controller gave last. -/
@@ -382,7 +419,7 @@ def advance (s : Words) (i moved granted : UInt64) : Words :=
   if stage = 1 then
     if of s i Of.parent = 0 then
       let speed := portStatus s (i / get s At.perPort) / 1024 % 16
-      if 1 ≤ speed ∧ speed ≤ 3 then goes (quick s i speed) i 3 50000 else leave s i
+      if 1 ≤ speed ∧ (speed ≤ 3 ∨ speed ≤ 5 ∧ get s At.disks ≠ 0) then goes (quick s i speed) i 3 50000 else leave s i
     else goes s i 2 20000
   else if stage = 2 then
     -- Bit 4 says that the port is still being reset, and bit 1 that the device can be used.
@@ -394,14 +431,21 @@ def advance (s : Words) (i moved granted : UInt64) : Words :=
   else if stage = 4 then goes s i 5 10000
   else if stage = 5 then
     let packet := w / 72057594037927936
-    if moved < 8 ∨ w / 256 % 256 ≠ 1 ∨ (packet ≠ 8 ∧ packet ≠ 16 ∧ packet ≠ 32 ∧ packet ≠ 64) then fail s i
+    -- At the speeds of USB 3 the size is always 512, and the device says 9, since 2 ^ 9 is that.
+    if 4 ≤ of s i Of.speed then
+      if moved < 8 ∨ w / 256 % 256 ≠ 1 ∨ packet ≠ 9 then fail s i
+      else if w / 4294967296 % 256 = 9 then leave s i
+      else goes s i 7 0
+    else if moved < 8 ∨ w / 256 % 256 ≠ 1 ∨ (packet ≠ 8 ∧ packet ≠ 16 ∧ packet ≠ 32 ∧ packet ≠ 64) then fail s i
     else
       let old := of s i Of.packet
       goes (give (give s i Of.packet packet) i Of.hub (if w / 4294967296 % 256 = 9 then 1 else 0)) i (if packet = old then 7 else 6) 0
   else if stage = 6 then goes s i 7 0
   else if stage = 7 then configured s i moved
   else if stage = 8 then goes s i 9 0
-  else if stage = 9 then goes s i (if of s i Of.hub = 0 then 13 else 10) 0
+  else if stage = 9 then
+    if of s i Of.hub = 0 ∧ store (of s i Of.first) = true then ready s i
+    else goes s i (if of s i Of.hub = 0 then 13 else 10) 0
   else if stage = 10 then
     let count := w / 65536 % 256
     if moved < 8 ∨ count = 0 then leave s i
@@ -435,7 +479,7 @@ def heard (s : Words) (h moved : UInt64) : Words :=
     let s := if change % 2 = 1 ∧ child < 32 then lose s child else s
     give s h Of.look (port + 256 * (16 + lowest change))
   else if w % 2 = 0 then seen (if child < 32 then lose s child else s) h port
-  else if child < 32 then
+  else if child < 32 ∧ dying s child = false then
     let stage := of s child Of.stage
     if 3 ≤ stage ∧ stage ≤ 15 ∧ w / 2 % 2 = 0 then lose s child else seen s h port
   else if get s At.gone ≠ 0 then s
@@ -491,7 +535,10 @@ def report (s : Words) (i lane moved : UInt64) : Words :=
       give (tell s i false (buttonChanges old new ++ if moved < 3 then [] else moveWord w)) i at_ new
   restart (put (give (give s i Of.tries 0) i (if lane = 1 then Of.lane else Of.lane2) 1) At.cursor (i % 32))
 
-/-- An endpoint has news. -/
+/-- A disk works, so a later failure is a first one. -/
+def praised (s : Words) (i : UInt64) : Words := if dying s i then s else give s i Of.tries 0
+
+/-- An endpoint has news. Those of a disk are only looked at to see whether it failed. -/
 def reported (s : Words) (i lane : UInt64) (ok : Bool) (moved : UInt64) : Words :=
   if dying s i then s
   else if !ok then fail s i
@@ -499,6 +546,7 @@ def reported (s : Words) (i lane : UInt64) (ok : Bool) (moved : UInt64) : Words 
     let news := if moved = 0 then 0 else if moved = 1 then s 896 % 256 else s 896 % 65536
     let all := (2 <<< (of s i Of.count % 16)) - 2
     restart (give (give (give s i Of.changes (of s i Of.changes ||| (news &&& all))) i Of.lane 1) i Of.tries 0)
+  else if store (of s i Of.first) then s
   else report s i lane moved
 
 /-- The device from which this news comes: its place, or 32. -/
@@ -508,12 +556,13 @@ def speaker (s : Words) (kind ticket : UInt64) : UInt64 :=
   else if holder s (key / 4) = 0 then 32 else holder s (key / 4) - 1
 
 /-- The xHCI driver has news, as that driver's own words say it. 2: the work was not taken. 3 and 5: it failed. 6: it is
-done. -/
+done. Two more are what `OdoDrive.Usb.Disk` says of a disk. 16: it works. 17: it failed. -/
 def news (s : Words) (kind ticket moved granted : UInt64) : Words :=
   let key := if kind = 2 then get s At.asked else ticket % 256
-  if kind = 2 ∨ kind = 3 ∨ kind = 5 ∨ kind = 6 then
-    if key % 4 = 0 then answered s (kind = 6) moved granted
+  if kind = 2 ∨ kind = 3 ∨ kind = 5 ∨ kind = 6 ∨ kind = 16 ∨ kind = 17 then
+    if key % 4 = 0 then if kind = 16 ∨ kind = 17 then s else answered s (kind = 6) moved granted
     else if holder s (key / 4) = 0 then s
+    else if kind = 16 then praised s (holder s (key / 4) - 1)
     else reported s (holder s (key / 4) - 1) (key % 4) (kind = 6) moved
   else s
 
@@ -553,9 +602,14 @@ def next (s : Words) : Words :=
 /-- There is more to do at this place. -/
 def stay (s : Words) : Words := put s At.again 1
 
+/-- Says of a disk that it can be used (1), or that it is gone (2), and notes that. -/
+def announce (s : Words) (i what : UInt64) : Words :=
+  stay (give (put (put (put s At.disk what) At.id (of s i Of.id)) At.slot (of s i Of.slot)) i Of.held (if what = 1 then 1 else 0))
+
 /-- Takes out a device that is gone, step by step. -/
 def bury (s : Words) (i : UInt64) : Words :=
-  if of s i Of.held ≠ 0 ∨ of s i Of.held2 ≠ 0 then
+  if of s i Of.held ≠ 0 ∧ store (of s i Of.first) = true then announce s i 2
+  else if of s i Of.held ≠ 0 ∨ of s i Of.held2 ≠ 0 then
     let second := of s i Of.held = 0
     let f := if second then of s i Of.second else of s i Of.first
     let at_ := if second then Of.held2 else Of.held
@@ -567,7 +621,7 @@ def bury (s : Words) (i : UInt64) : Words :=
     -- The controller gets the slot back as soon as it can take work.
     if get s At.busy = 0 ∧ get s At.up = 2 then stay (busied (command s 10 i false) 4 i) else put s At.again 0
   else
-    let again := of s i Of.id ≠ 0 && has (get s At.failed) i || has (get s At.back) i
+    let again := of s i Of.id ≠ 0 && has (get s At.failed) i
     let back := if again && of s i Of.above &&& get s At.gone = one i then drop (get s At.back) i ||| one i
       else drop (get s At.back) i
     let s := if get s At.cur = i % 32 + 1 then put s At.cur 0 else s
@@ -605,7 +659,8 @@ def visit (s : Words) (i : UInt64) : Words :=
         else if free then stay (perform s i)
         else next s
     else if stage = 15 ∧ get s At.up ≠ 0 then
-      if of s i Of.lane = 1 ∧ (of s i Of.hub = 0 ∨ of s i Of.changes = 0) then stay (listen s i 1)
+      if store (of s i Of.first) = true ∧ of s i Of.held = 0 then announce s i 1
+      else if of s i Of.lane = 1 ∧ (of s i Of.hub = 0 ∨ of s i Of.changes = 0) then stay (listen s i 1)
       else if of s i Of.lane2 = 1 then stay (listen s i 2)
       else if (of s i Of.hub ≠ 0 ∧ of s i Of.changes ≠ 0) ∧ gone = 0 ∧ free then nurse s i
       else next s
@@ -648,7 +703,7 @@ that the controller gave last. 3: that driver's phase and open work. -/
 def step (s : Words) : Words :=
   let a := s 49
   let b := s 50
-  let s := put (put (put s At.again 0) At.acts 0) At.some 0
+  let s := put (put (put (put s At.again 0) At.acts 0) At.some 0) At.disk 0
   if s 48 = 0 then time s a
   else if s 48 = 1 then stay (port s a b)
   else if s 48 = 2 then stay (news s a b (s 51) (s 52))
@@ -685,12 +740,12 @@ def deviceAt (s : Words) (i : UInt64) : Device where
 /-- The places. -/
 def places : List UInt64 := (List.range 32).map (·.toUInt64)
 
-/-- How the devices start: nothing is known but the ports, how many devices each may have, where the buffers are, and
-the time that a device gets. -/
+/-- How the devices start: nothing is known but the ports, how many devices each may have, where the buffers are,
+the time that a device gets, and whether disks are served. -/
 def Fresh (perPort limit : Nat) (s : Words) : Prop :=
   (get s At.ports).toNat ≤ 32 ∧ 1 ≤ perPort ∧ (get s At.ports).toNat * perPort ≤ 32 ∧
     (get s At.perPort).toNat = perPort ∧ (get s At.limit).toNat = limit ∧
-    ∀ j, j ∉ [11, 12, 13, 14] → ¬ (64 ≤ j ∧ j < 96) → s j = 0
+    ∀ j, j ∉ [11, 12, 13, 14, 36] → ¬ (64 ≤ j ∧ j < 96) → s j = 0
 
 /-- The devices of a controller. News of the xHCI driver are heard as news of the device that they are about: the first
 four numbers are the words of the call, and the others are what the device sent. -/

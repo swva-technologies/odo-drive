@@ -155,12 +155,12 @@ theorem Draft.store {m : M} {p at_ a b d e : UInt64} {l : List Action} (h : Draf
 /-! ## The state -/
 
 /-- The words that no step changes: the configuration, the call and the ports. -/
-def Fixed (j : Nat) : Prop := 8 ≤ j ∧ j < 24 ∨ j = 53 ∨ j = 54 ∨ 72 ≤ j ∧ j < 128
+def Fixed (j : Nat) : Prop := 8 ≤ j ∧ j < 24 ∨ j = 53 ∨ j = 54 ∨ j = 55 ∨ 72 ≤ j ∧ j < 128
 
 /-- What holds of the state's numbers in words that are a driver's. -/
 structure Bounded (s : State) : Prop where
   /-- The type of a command. -/
-  kind : s.kind ≤ 13
+  kind : s.kind ≤ 15
   /-- The slot. -/
   slot : s.slot ≤ 32
   /-- The endpoints. -/
@@ -300,7 +300,7 @@ theorem Is.work : Is w q (work m v) { s with work := x } e l n :=
 theorem Is.due : Is w q (due m v) { s with due := x } e l n :=
   h.word (by decide) ⟨h.bounded.1, h.bounded.2, h.bounded.3, h.bounded.4, h.bounded.5⟩ (by rw [← h.state, ← hx]; rfl)
 
-theorem Is.kind (hk : x ≤ 13) : Is w q (m.set 30 v (by decide)) { s with kind := x } e l n :=
+theorem Is.kind (hk : x ≤ 15) : Is w q (m.set 30 v (by decide)) { s with kind := x } e l n :=
   h.word (by decide) ⟨hk, h.bounded.2, h.bounded.3, h.bounded.4, h.bounded.5⟩ (by rw [← h.state, ← hx]; rfl)
 
 theorem Is.slot (hk : x ≤ 32) : Is w q (slot m v) { s with slot := x } e l n :=
@@ -366,10 +366,14 @@ theorem Is.g_slot3 : (m.words 36).toNat = s.shape.slot.2.2 := by rw [← h.state
 theorem Is.g_packet : (m.words 37).toNat = s.shape.packet := by rw [← h.state]; rfl
 theorem Is.g_one : (m.words 38).toNat = s.shape.first.number := by rw [← h.state]; rfl
 theorem Is.g_one1 : (m.words 39).toNat = s.shape.first.interval := by rw [← h.state]; rfl
-theorem Is.g_one2 : (m.words 40).toNat = s.shape.first.packet := by rw [← h.state]; rfl
+theorem Is.g_one2 : (m.words 40 % 65536).toNat = s.shape.first.packet := by rw [← h.state, UInt64.toNat_mod]; rfl
+theorem Is.g_one3 : (m.words 40 / 65536 % 256).toNat = s.shape.first.type := by rw [← h.state, UInt64.toNat_mod, UInt64.toNat_div]; rfl
+theorem Is.g_one4 : (m.words 40 / 16777216 % 256).toNat = s.shape.first.burst := by rw [← h.state, UInt64.toNat_mod, UInt64.toNat_div]; rfl
 theorem Is.g_two : (m.words 41).toNat = s.shape.second.number := by rw [← h.state]; rfl
 theorem Is.g_two1 : (m.words 42).toNat = s.shape.second.interval := by rw [← h.state]; rfl
-theorem Is.g_two2 : (m.words 43).toNat = s.shape.second.packet := by rw [← h.state]; rfl
+theorem Is.g_two2 : (m.words 43 % 65536).toNat = s.shape.second.packet := by rw [← h.state, UInt64.toNat_mod]; rfl
+theorem Is.g_two3 : (m.words 43 / 65536 % 256).toNat = s.shape.second.type := by rw [← h.state, UInt64.toNat_mod, UInt64.toNat_div]; rfl
+theorem Is.g_two4 : (m.words 43 / 16777216 % 256).toNat = s.shape.second.burst := by rw [← h.state, UInt64.toNat_mod, UInt64.toNat_div]; rfl
 theorem Is.g_cycle : (m.words 44).toNat % 2 = s.cycle := by rw [← h.state]; rfl
 theorem Is.g_turn : (m.words 45).toNat % 32 = s.turn := by rw [← h.state]; rfl
 theorem Is.g_lap : (m.words 46).toNat % 2 = s.lap := by rw [← h.state]; rfl
@@ -488,13 +492,15 @@ structure Known (w : Nat → UInt64) : Prop where
   base : (configOf w).base ≤ 2 ^ 64 - 2 ^ 18
   /-- So have the buffers. -/
   data : (configOf w).data ≤ 2 ^ 64 - 2 ^ 18
+  /-- The large ones too, if there are any. -/
+  wide : (configOf w).large = true → (configOf w).data + 65536 * (configOf w).slots ≤ 2 ^ 64 - 2 ^ 18
 
 theorem base_eq (h : (w 18).toNat * (w 19).toNat ≤ (w 23).toNat) : (configOf w).base = (w 23).toNat :=
   Nat.sub_add_cancel h
 
 theorem known (h : OdoDrive.Xhci.Shaped w) : Known w ∧ Bounded (stateOf w) := by
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14⟩ := h
-  exact ⟨⟨h1, by simpa [configOf] using h2, h3, h4, h5, h6, by rw [base_eq h6]; exact h7, by rw [base_eq h6]; exact h8, h9⟩,
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, hL, h10, h11, h12, h13, h14⟩ := h
+  exact ⟨⟨h1, by simpa [configOf] using h2, h3, h4, h5, h6, by rw [base_eq h6]; exact h7, by rw [base_eq h6]; exact h8, h9, fun l => hL (of_decide_eq_true l)⟩,
     ⟨h10, h11, h12, h13, h14⟩⟩
 
 section config
@@ -510,6 +516,8 @@ theorem Is.c_page : (m.words 18).toNat = (configOf w).page := by rw [h.fixed 18 
 theorem Is.c_pads : (m.words 19).toNat = (configOf w).scratchpads := by rw [h.fixed 19 (by unfold Fixed; omega)]; rfl
 theorem Is.c_limit : (m.words 20).toNat = (configOf w).limit := by rw [h.fixed 20 (by unfold Fixed; omega)]; rfl
 theorem Is.c_data : (m.words 21).toNat = (configOf w).data := by rw [h.fixed 21 (by unfold Fixed; omega)]; rfl
+theorem Is.c_large : (m.words 55 ≠ 0) ↔ (configOf w).large = true := by
+  rw [h.fixed 55 (by unfold Fixed; omega)]; exact decide_eq_true_iff.symm
 theorem Is.c_base (k : Known w) : (base m).toNat = (configOf w).base := by
   show (m.words 23).toNat = _; rw [h.fixed 23 (by unfold Fixed; omega), base_eq k.before]
 

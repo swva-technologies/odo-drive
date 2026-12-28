@@ -44,6 +44,11 @@ impl Vectors {
         Self::new(include_str!(concat!(env!("OUT_DIR"), "/usb.vectors")))
     }
 
+    /// Those of the driver of a disk.
+    pub(crate) fn disk() -> Self {
+        Self::new(include_str!(concat!(env!("OUT_DIR"), "/usb-disk.vectors")))
+    }
+
     /// The vectors of the driver of a GEM.
     pub(crate) fn gem() -> Self {
         Self::new(include_str!(concat!(env!("OUT_DIR"), "/gem.vectors")))

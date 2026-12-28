@@ -2,23 +2,23 @@
 # odo-drive
 
 Proved device drivers for [Odo](https://github.com/swva-technologies/odo), a virtual machine monitor
-for the seLe4n microkernel. Version `0.1.19`, MIT license.
+for the seLe4n microkernel. Version `0.1.20`, MIT license.
 
-**Status: the drivers for SD cards, for USB hubs, keyboards and mice, for Ethernet and for NVMe disks are proved, and each runs on
+**Status: the drivers for SD cards, for USB hubs, keyboards, mice and disks, for Ethernet and for NVMe disks are proved, and each runs on
 two emulated machines or more, one of them a Raspberry Pi 5. That for SD cards also runs on an emulated Raspberry Pi 4. None has run
 on a real board.**
 
 | Driver | Controllers | First board |
 |---|---|---|
 | SD card | those that follow the SDHCI standard, at 3.3 volts, and at 1.8 volts up to SDR104 | Raspberry Pi 5, its own controller, and Raspberry Pi 4 |
-| USB hubs, keyboards and mice | those that follow the xHCI standard | Raspberry Pi 5, the two in RP1 |
+| USB hubs, keyboards and mice, and disks and sticks | those that follow the xHCI standard | Raspberry Pi 5, the two in RP1 |
 | Ethernet | the Cadence GEM family | Raspberry Pi 5, the one in RP1 |
 | NVMe disks | those that follow the NVM Express standard over PCI Express | none: any PCI Express connector, such as the Raspberry Pi 5's |
 | Windows of a PCI Express bridge: a device behind it reaches its own memory and nothing else | the bridge of the BCM2712 | Raspberry Pi 5 |
 | SMMU: each device behind it reaches its own memory and nothing else | those that follow Arm's SMMU of version 3 | none: any board that has one. The Raspberry Pi 5 has none for its PCI Express |
 
 These devices read and write main memory by themselves, and some boards have nothing that confines them.
-An NVMe disk is its own controller, so for that a bridge or an SMMU has to confine it, too.
+An NVMe disk is its own controller, so for that a bridge or an SMMU has to confine it, too. A USB disk is not: it reaches no memory by itself.
 So every driver owes one theorem: every address and length it gives its device lies inside the memory it
 was given for that device, whatever the device, the cable, the card or the network says.
 
@@ -31,7 +31,7 @@ was given for that device, whatever the device, the cable, the card or the netwo
 | [`lean/OdoDrive/Confined/`](lean/OdoDrive/Confined/) | the general theorem: what a driver has to show to be confined |
 | [`lean/OdoDrive/Memory/`](lean/OdoDrive/Memory/), [`Words/`](lean/OdoDrive/Words/), [`Actions/`](lean/OdoDrive/Actions/) | what all cores share: their memory and the one loop, facts about words, and lists of actions |
 | [`lean/OdoDrive/Sdhci/`](lean/OdoDrive/Sdhci/) | the SD card: the driver, and the judge of a controller. Each has what it does (`Spec`), the code that runs (`Impl`), the proof that they agree (`Refinement`) and the proofs of the promises (`Theorems`) |
-| [`lean/OdoDrive/Xhci/`](lean/OdoDrive/Xhci/), [`Usb/`](lean/OdoDrive/Usb/) | the same for USB: the driver of the controller and its judge, and what is known of devices, descriptors and reports |
+| [`lean/OdoDrive/Xhci/`](lean/OdoDrive/Xhci/), [`Usb/`](lean/OdoDrive/Usb/) | the same for USB: the driver of the controller and its judge, and what is known of devices, descriptors, reports and disks |
 | [`lean/OdoDrive/Gem/`](lean/OdoDrive/Gem/), [`Ethernet/`](lean/OdoDrive/Ethernet/) | the same for Ethernet: the driver of the controller and its judge, and which frames count |
 | [`lean/OdoDrive/Nvme/`](lean/OdoDrive/Nvme/) | the same for NVMe: the driver of the controller and its judge |
 | [`lean/OdoDrive/Bridge/`](lean/OdoDrive/Bridge/) | which windows a bridge opens for one device |

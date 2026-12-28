@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Threat model
 
-The shared part, the four drivers, the windows of a bridge and the driver of an SMMU are built. This says what the drivers protect, from whom, and where
+The shared part, the four drivers with the disks on USB, the windows of a bridge and the driver of an SMMU are built. This says what the drivers protect, from whom, and where
 the proofs stop.
 
 ## What is protected
@@ -18,6 +18,7 @@ for a request that was not made.
 | Attacker | Controls | Wants | Answer |
 |---|---|---|---|
 | A USB device | every descriptor, report and answer; its silence; when it is plugged in and out | memory; another device's keys; a driver that hangs | proved readers, limits on time and on devices per port. It costs itself and what is plugged into it |
+| A USB disk | its answers, its size, its data, its silence, and all that any USB device controls | the same; a request that is called done and was not, a write that nobody asked for in another place | the same. It has no way to memory of its own: the board's controller moves the bytes, into one buffer of 64 KiB. Proved: what is said to it, that done means that it said so and all data moved, and that every command has a limit |
 | An SD card | its registers, its data, its silence | requests outside the card, a request that never ends | a proved reader of its size; every request has a limit |
 | An NVMe disk | every answer, its size, its silence. It is its own controller: see below | memory; requests outside the disk, a request that never ends, a wrong size of its blocks | behind the Raspberry Pi 5's bridge, windows that are proved to lead to its own memory only (A10). Behind an SMMU, tables that are proved to do the same (A11). A proved check of its size and of the size of its blocks; every request has a limit |
 | Whoever sends frames | every byte and length on the wire | a frame longer than its buffer | a proved check of the length that the controller reports |
@@ -44,6 +45,7 @@ Each is a named assumption and a part of the statements' meaning. None is an axi
 | A9 | An SD card's controller takes every write to a register. Some lose one that follows another too soon while the card's clock is slow. Ten microseconds after the one before, or with a fast clock, none is lost | a register that does not hold what was written. The driver does not read them back |
 | A10 | The bridge of the BCM2712 lets a device reach only what `lean/OdoDrive/Hardware/Bridge/Spec.lean` says. What lies in none of its ten windows leads nowhere | a device that reaches memory outside of the windows. `docs/BOARD_TEST.md` has a test. Broadcom has published no manual, and the registers are Linux's |
 | A11 | An SMMU of version 3 lets a device reach only what `lean/OdoDrive/Hardware/Smmu/Spec.lean` says, and forgets what it kept when it says that it carried out the orders for that. A device's stream is the one that the caller names, and no other device can use it (duty C17) | a device that reaches memory that it was not lent, or that still reaches it after it was cut off |
+| A12 | A USB disk takes 31 bytes for the command that `lean/OdoDrive/Hardware/Storage/Spec.lean` says. Memory does not depend on this, only what is done to the disk | a disk that writes when it is asked to read |
 
 **A8 is all that is left to assume about descriptors that change.** The drivers store nothing where the controller may be
 at work (`Driver.Promise.stores_free`), so it never finds a mix of old and new words in a descriptor that is its own. What it
@@ -98,8 +100,23 @@ for the end of receiving. The driver waits for that, and then for the bit that s
   and gets its turn, so the devices at other ports go on. Those at the same port may not get in.
 - **A device can always pretend to be a keyboard** and type. Who hears a key is not decided here. Each event has the
   number of its device, and the number is never used again.
+- **A slot is given back only when nothing of it is at work** (decision D92). Up to version 0.1.19 a transfer could still wait then, and the standard says nothing about what a controller does in that case. The model has the rule now.
 - **Set-up takes turns.** One device is set up at a time, and one that does not answer is given up after a limit of the
   caller's. Until then others wait.
+
+## USB disks
+
+- **This is the way to use a disk that one does not trust.** The disk has no access to memory. What it sends goes through a controller that belongs to the board, into the buffer of its slot. An NVMe disk is its own controller, and
+  needs a bridge or an SMMU that confines it.
+- **What a hostile disk can still do:** give wrong data, keep what was written, say another size than it has, or fail. So data that matter are encrypted and authenticated by the guest that owns them, as for NVMe. It can also
+  say that it is a keyboard, or a keyboard as well: who hears a key is the caller's to decide.
+- **Its bytes are read by a proved core,** and only a copy of them. That core gives orders without addresses to the driver of the controller, like the one for the devices.
+- **Done is what the disk said.** The driver believes it if its answer has the right number and all data moved. Whether it is so, nobody can see from outside.
+- **After a failed request** the disk may have done all of it, a part or nothing. If a transfer had to be broken off, the buffer comes back only when the controller has stopped it.
+- **A size that changes** is heard only when the disk says that its medium may be another one, and then a new start of the disk's part is announced (`NotReady`, `Ready`). Requests are checked against the size that was
+  announced last.
+- **A disk that is slow on purpose** costs up to the limit for each command (30 seconds unless the caller says otherwise), and only itself: other devices are served meanwhile.
+- **A device that says that it is a disk and never gets ready** keeps one of the caller's places for disks until it is unplugged. There are only as many as the caller gave.
 
 ## The SD card's supply
 

@@ -89,7 +89,8 @@ def judge (m : M) : M :=
     else
       let page := 4096 * unit
       if m.get 9 (by decide) < page * pads + (slots + 1) * 6144 ∨ m.get 8 (by decide) % page ≠ 0 ∨
-          m.get 22 (by decide) < (slots + 1) * 1024 ∨ m.get 21 (by decide) % 1024 ≠ 0 then because m 7
+          m.get 22 (by decide) < (slots + 1) * 1024 ∨ m.get 21 (by decide) % 1024 ≠ 0 ∨
+          m.get 55 (by decide) ≠ 0 ∧ (m.get 22 (by decide) < (slots + 1) * 65536 ∨ m.get 21 (by decide) % 65536 ≠ 0) then because m 7
       else accept m slots page pads (if set can 4 then 64 else 32)
 
 end OdoDrive.Core.Xhci

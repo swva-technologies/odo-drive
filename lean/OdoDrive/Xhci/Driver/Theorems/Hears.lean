@@ -151,9 +151,12 @@ theorem Good.hears_status (z : c.Sizes) (g : Good c s t time loans)
 /-- The cells that a command for this device needs. -/
 def ForCommand (slot : Nat) (i : Nat) : Prop := i = 128 ∨ i = 129 ∨ 1 ≤ slot ∧ i / 256 = slot ∧ i % 256 < 132
 
-theorem kind_last {type flags cycle slot : Nat} (h1 : type < 64) (h2 : flags + cycle < 1024) (h3 : slot < 256) :
-    kind (last type flags cycle + 2 ^ 24 * slot) = type ∧ bits (last type flags cycle + 2 ^ 24 * slot) 24 8 = slot := by
+theorem kind_last {type flags cycle target slot : Nat} (h1 : type < 64) (h2 : flags + cycle < 1024) (h3 : slot < 256) (h4 : target < 32) :
+    kind (last type flags cycle + 2 ^ 16 * target + 2 ^ 24 * slot) = type ∧
+      bits (last type flags cycle + 2 ^ 16 * target + 2 ^ 24 * slot) 24 8 = slot := by
   unfold kind bits last; constructor <;> omega
+
+theorem target_small (s : State) : s.target < 32 := by unfold State.target; split <;> omega
 
 /-- A cell of an input context, of which only the third pair of words matters. -/
 theorem input_cell (z : c.Sizes) {slot i a b d e lane : Nat} (hs : 1 ≤ slot ∧ slot ≤ c.slots) (hi : i / 256 = slot)
@@ -169,9 +172,9 @@ theorem input_cell (z : c.Sizes) {slot i a b d e lane : Nat} (hs : 1 ≤ slot �
   · unfold Ring at hr; omega
 
 /-- The context of an endpoint in the input context, which leads to the ring of its lane. -/
-theorem endpoint_fine (z : c.Sizes) {slot e lane interval type packet cycle : Nat} (hs : 1 ≤ slot ∧ slot ≤ c.slots)
+theorem endpoint_fine (z : c.Sizes) {slot e lane cycle : Nat} {p : Endpoint} (hs : 1 ≤ slot ∧ slot ≤ c.slots)
     (he : 1 ≤ e ∧ e < 32) (hl : lane < 3) (hc : cycle ≤ 1) :
-    ∀ a ∈ c.endpoint (c.input slot + (e + 1) * c.context) slot lane interval type packet cycle, Fine c (ForCommand slot) a := by
+    ∀ a ∈ c.endpoint (c.input slot + (e + 1) * c.context) slot lane p cycle, Fine c (ForCommand slot) a := by
   have ha := z.aligned.2.2
   have hr : c.ring slot lane % 64 = 0 := by unfold Config.ring; omega
   have hw : wide ((low (c.ring slot lane) + cycle) / 16 * 16) (high (c.ring slot lane)) = c.ring slot lane := by
@@ -192,11 +195,11 @@ theorem endpoint_fine (z : c.Sizes) {slot e lane interval type packet cycle : Na
 
 /-- **What a command needs in the input context may be there.** -/
 theorem contexts_fine (z : c.Sizes) (g : Good c s t time loans)
-    (hk : 9 ≤ s.kind ∧ s.kind ≤ 13 ∧ s.slot ≤ c.slots ∧ (s.kind ≠ 9 → 1 ≤ s.slot) ∧
+    (hk : 9 ≤ s.kind ∧ (s.kind ≤ 13 ∨ s.kind = 15) ∧ s.slot ≤ c.slots ∧ (s.kind ≠ 9 → 1 ≤ s.slot) ∧
       (s.kind = 12 → s.shape.first.good ∧ (s.shape.second.number = 0 ∨ s.shape.second.good))) :
     ∀ a ∈ contexts c s, Fine c (ForCommand s.slot) a := by
   obtain ⟨h1, h2, h3, h4, h5⟩ := hk
-  by_cases h9 : s.kind = 9 ∨ s.kind = 10
+  by_cases h9 : s.kind = 9 ∨ s.kind = 10 ∨ s.kind = 15
   · unfold contexts
     simp only
     rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega)]; exact nofun
@@ -216,7 +219,7 @@ theorem contexts_fine (z : c.Sizes) (g : Good c s t time loans)
     have hc := z.context
     exact ⟨input_cell (lane := 0) z hs (by omega) (by omega) fun _ h => by omega, nofun⟩
   have cyc := fun k => g.cycles.2 k
-  have one : ∀ a ∈ c.endpoint (c.input s.slot + 2 * c.context) s.slot 0 0 4 s.shape.packet (s.lanes (4 * s.slot + 0)).cycle,
+  have one : ∀ a ∈ c.endpoint (c.input s.slot + 2 * c.context) s.slot 0 ⟨1, 0, s.shape.packet, 4, 0⟩ (s.lanes (4 * s.slot + 0)).cycle,
       Fine c (ForCommand s.slot) a := endpoint_fine z hs (e := 1) (by decide) (by decide) (cyc _)
   unfold contexts
   simp only
@@ -239,12 +242,12 @@ theorem contexts_fine (z : c.Sizes) (g : Good c s t time loans)
     simp only [List.mem_append] at ha
     rcases ha with ((ha | ha) | ha) | ha
     · exact slot a ha
-    · exact endpoint_fine z hs ⟨by have := f1.1; omega, f1.2⟩ (by decide) (cyc _) a ha
+    · exact endpoint_fine z hs ⟨by have := f1.1.1; omega, f1.1.2⟩ (by decide) (cyc _) a ha
     · split at ha
       · cases ha
       · next hn =>
         have f2 := f2.resolve_left hn
-        exact endpoint_fine z hs ⟨by have := f2.1; omega, f2.2⟩ (by decide) (cyc _) a ha
+        exact endpoint_fine z hs ⟨by have := f2.1.1; omega, f2.1.2⟩ (by decide) (cyc _) a ha
     · exact flags _ a ha
   · exact nofun
 
@@ -256,24 +259,27 @@ theorem Good.sends (z : c.Sizes) (g : Good c s t time loans) (hr : s.phase = run
   have hz := z.slots
   have fine := contexts_fine z g ⟨h1, h2, h3, h4, h5⟩
   have kl := kind_last (flags := 0) (cycle := s.cycle) (show s.kind < 64 by omega) (by have := g.cycles.1; omega)
-    (show s.slot < 256 by omega)
+    (show s.slot < 256 by omega) (target_small s)
   have ha := z.aligned.2.2
   -- The command itself.
-  have cmd : ∀ p, (s.kind = 9 ∨ s.kind = 10 ∨ p = c.input s.slot) →
-      Okay c 128 (low p) (high p) 0 (last s.kind 0 s.cycle + 2 ^ 24 * s.slot) := by
+  have cmd : ∀ p, (s.kind = 9 ∨ s.kind = 10 ∨ s.kind = 15 ∨ p = c.input s.slot) →
+      Okay c 128 (low p) (high p) 0 (last s.kind 0 s.cycle + 2 ^ 16 * s.target + 2 ^ 24 * s.slot) := by
     intro p hp
     unfold Okay
     simp only [show 128 / 256 = 0 from rfl, show 128 % 256 = 128 from rfl, ite_eq_left]
     refine ⟨fun h => by omega, fun _ => .inr (.inr ⟨rfl, ?_⟩), fun h => by omega, fun h => by omega⟩
     rw [kl.1, kl.2]
-    rcases hp with h | h | h
+    rcases hp with h | h | h | h
     · exact .inl h
     · exact .inr (.inl h)
+    · exact .inr (.inr (.inl h))
     · by_cases h9 : s.kind = 9
       · exact .inl h9
       by_cases h10 : s.kind = 10
       · exact .inr (.inl h10)
-      refine .inr (.inr ⟨by omega, h4 h9, h3, ?_⟩)
+      by_cases h15 : s.kind = 15
+      · exact .inr (.inr (.inl h15))
+      refine .inr (.inr (.inr ⟨by omega, h4 h9, h3, ?_⟩))
       rw [h]
       exact wide_aligned 4 rfl (by decide) (by unfold Config.input; omega)
   have lnk : Okay c 129 (low (c.base + 2048)) (high (c.base + 2048)) 0 (last 6 2 (1 - s.cycle)) := by
@@ -284,13 +290,13 @@ theorem Good.sends (z : c.Sizes) (g : Good c s t time loans) (hr : s.phase = run
     have := g.cycles.1
     unfold kind bits last; omega
   have cells : 129 < c.cells := by unfold Config.cells; omega
-  obtain ⟨p, hp, hsend⟩ : ∃ p, (s.kind = 9 ∨ s.kind = 10 ∨ p = c.input s.slot) ∧ (send c s).2 =
+  obtain ⟨p, hp, hsend⟩ : ∃ p, (s.kind = 9 ∨ s.kind = 10 ∨ s.kind = 15 ∨ p = c.input s.slot) ∧ (send c s).2 =
       contexts c s ++ [.store (c.base + 16 * 129) (link (c.base + 2048) s.cycle) 3,
-        .store (c.base + 16 * 128) [low p, high p, 0, last s.kind 0 s.cycle + 2 ^ 24 * s.slot] 3, .write (doorbell 0) 0] := by
-    refine ⟨if s.kind = 9 ∨ s.kind = 10 then 0 else c.input s.slot, ?_, rfl⟩
-    by_cases h : s.kind = 9 ∨ s.kind = 10
-    · rcases h with h | h; exact .inl h; exact .inr (.inl h)
-    · rw [ite_eq_right h]; exact .inr (.inr rfl)
+        .store (c.base + 16 * 128) [low p, high p, 0, last s.kind 0 s.cycle + 2 ^ 16 * s.target + 2 ^ 24 * s.slot] 3, .write (doorbell 0) 0] := by
+    refine ⟨if s.kind = 9 ∨ s.kind = 10 ∨ s.kind = 15 then 0 else c.input s.slot, ?_, rfl⟩
+    by_cases h : s.kind = 9 ∨ s.kind = 10 ∨ s.kind = 15
+    · rcases h with h | h | h; exact .inl h; exact .inr (.inl h); exact .inr (.inr (.inl h))
+    · rw [ite_eq_right h]; exact .inr (.inr (.inr rfl))
   have all : ∀ a ∈ (send c s).2, Fine c (ForCommand s.slot) a := by
     rw [hsend, List.forall_mem_append]
     simp only [List.forall_mem_cons]
@@ -315,11 +321,41 @@ theorem Good.sends (z : c.Sizes) (g : Good c s t time loans) (hr : s.phase = run
           control := ⟨nofun, fun slot e => absurd e (g.no_control (by omega) slot)⟩
           settling := ⟨nofun, fun k e => absurd e (g.no_settling (by omega) k)⟩
           command := ⟨fun _ => ⟨h1, h2, h3, h4, h5, h6, h7⟩, fun _ => by
-            refine ⟨s.cycle, low p, high p, 0, g.cycles.1, ?_⟩
+            refine ⟨s.cycle, low p, high p, 0, s.target, ⟨g.cycles.1, target_small s⟩, ?_⟩
             rw [hsend, added_append, List.append_assoc, added_cons, List.append_assoc]
             refine holds_store (P := fun _ => False) ?_ id (by simp)
             simp only [List.forall_mem_cons]
             exact ⟨fine_bell, nofun⟩, nofun⟩ }
+
+/-- On the way to give a slot back, the next command may be another one. -/
+theorem Good.turns_kind (g : Good c s t time loans) (hr : s.phase = running) (hw : s.work = 1 ∨ s.work = 2) (hs : 1 ≤ s.slot) {kind : Nat}
+    (hk : kind = 10 ∨ kind = 15) (cleared : Nat) : Good c { s with work := 2, kind, cleared } t time loans where
+  now := g.now
+  kept := g.kept
+  told := g.told
+  ports := g.ports
+  cycles := g.cycles
+  idle h := absurd hr h
+  still := g.still
+  zero := g.zero
+  shut := g.shut
+  partly := g.partly
+  filled := g.filled
+  small := (ite_eq_left (c := 2 = 1 ∨ 2 = 2 ∨ 2 = 4) (.inr (.inl rfl))).mpr (g.has_small (by omega))
+  nowhere := g.nowhere
+  lanes := g.lanes
+  control := ⟨nofun, fun slot e => absurd e (g.no_control (by omega) slot)⟩
+  settling := ⟨nofun, fun k e => absurd e (g.no_settling (by omega) k)⟩
+  command := ⟨fun _ => ⟨by simp only; omega, by simp only; omega, (g.command.1 hw).2.2.1, fun _ => hs, fun h => by simp only at h; omega,
+    fun h => by simp only at h; omega, fun h => by simp only at h; omega⟩, nofun, nofun⟩
+
+/-- **The next step on the way to give a slot back.** -/
+theorem Good.closes_slot (z : c.Sizes) (g : Good c s t time loans) (hr : s.phase = running) (hw : s.work = 1 ∨ s.work = 2) (hs : 1 ≤ s.slot) :
+    Good c (closing c s).1 (added (closing c s).2 ++ t) time loans ∧
+      ∀ turn lap, Turned c t turn lap → Turned c (added (closing c s).2 ++ t) turn lap := by
+  have e : closing c s = send c { s with work := 2, kind := if s.unstopped = 3 then 10 else 15, cleared := s.unstopped } := rfl
+  rw [e]
+  exact (g.turns_kind hr hw hs (kind := if s.unstopped = 3 then 10 else 15) (by split <;> simp) s.unstopped).sends z hr rfl
 
 /-- Going on with the ports adds at most a question. -/
 theorem onward_is (s : State) (before : List Action) : ∃ l, onward c s before = (s, before ++ l, []) ∧

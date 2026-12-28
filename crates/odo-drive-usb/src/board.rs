@@ -3,10 +3,10 @@
 
 /// What the caller has to know of a board to serve its controller.
 #[derive(Clone, Copy, Debug)]
-pub struct Board {
+pub struct Board<'a> {
     /// The controller's ports for devices of USB 2, from 1 on, each higher than the one before. A socket for
     /// USB 3 has two ports, one for each kind of device, and keyboards and mice are at that for USB 2.
-    pub ports: &'static [u8],
+    pub ports: &'a [u8],
     /// How many devices each of them can have at most, hubs included. The caller can allow fewer.
     pub devices: u8,
 }
@@ -108,9 +108,16 @@ pub mod dwc3 {
         use crate::Board;
 
         /// The board part.
-        pub const BOARD: Board = Board {
+        pub const BOARD: Board<'static> = Board {
             ports: &[1, 2],
             devices: 16,
+        };
+
+        /// The same with the port for USB 3, which a caller needs who has a place for disks: a disk of USB 3 uses that port, and none for USB 2.
+        /// All ports are named, so it does not matter which of them that is.
+        pub const BOARD_WITH_DISKS: Board<'static> = Board {
+            ports: &[1, 2, 3],
+            devices: 10,
         };
 
         /// The global registers.

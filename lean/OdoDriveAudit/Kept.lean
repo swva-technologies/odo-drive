@@ -66,6 +66,12 @@ theorem usb_devices : ∀ perPort limit, (Usb.Devices.machine perPort limit).Pro
 /-- The code of all three. -/
 theorem usb_stepper : Core.Usb.devices.Promise := Core.Usb.devices_keeps
 
+/-- The driver of a USB disk, whatever the disk says. -/
+theorem usb_store : Usb.Disk.store.Promise := Usb.Disk.store_keeps
+
+/-- Its code. -/
+theorem usb_disk_stepper : Core.Usb.Disk.disk.Promise := Core.Usb.Disk.disk_keeps
+
 /-- The GEM driver, as every driver. -/
 theorem gem_driver : Gem.port.driver.Promise := Gem.driver_keeps
 

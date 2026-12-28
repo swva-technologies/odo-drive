@@ -161,13 +161,15 @@ structure Ready (m : M) (slots page pads size : UInt64) : Prop where
   over : (m.words 8).toNat + page.toNat * pads.toNat ≤ 2 ^ 64 - 2 ^ 18
   /-- So have the buffers. -/
   data : (m.words 21).toNat ≤ 2 ^ 64 - 2 ^ 18
+  /-- The large ones too. -/
+  wide : m.words 55 ≠ 0 → (m.words 21).toNat + 65536 * slots.toNat ≤ 2 ^ 64 - 2 ^ 18
 
 theorem accept_does {slots page pads size : UInt64} (r : Ready m slots page pads size) :
     (accept m slots page pads size).words 57 = 0 ∧ Shaped (accept m slots page pads size).words ∧
       configOf (accept m slots page pads size).words =
         { memory := OdoDrive.Xhci.memoryOf m.words, chip := OdoDrive.Xhci.chipOf m.words, wide := decide (32 < (m.words 12).toNat), slots := slots.toNat,
           ports := portsOf m.words, perPort := (m.words 16).toNat, context := size.toNat, page := page.toNat,
-          scratchpads := pads.toNat, limit := (m.words 20).toNat } ∧
+          scratchpads := pads.toNat, limit := (m.words 20).toNat, large := m.words 55 ≠ 0 } ∧
       stateOf (accept m slots page pads size).words = OdoDrive.Xhci.start (configOf (accept m slots page pads size).words) ∧
       (accept m slots page pads size).rounds = m.rounds + 132 := by
   have pp : (page * pads).toNat = page.toNat * pads.toNat := by
@@ -190,14 +192,15 @@ theorem accept_does {slots page pads size : UInt64} (r : Ready m slots page pads
   have cf : configOf ((clean b).set 57 0 (by decide)).words =
         { memory := OdoDrive.Xhci.memoryOf m.words, chip := OdoDrive.Xhci.chipOf m.words, wide := decide (32 < (m.words 12).toNat), slots := slots.toNat,
           ports := portsOf m.words, perPort := (m.words 16).toNat, context := size.toNat, page := page.toNat,
-          scratchpads := pads.toNat, limit := (m.words 20).toNat } := by
+          scratchpads := pads.toNat, limit := (m.words 20).toNat, large := m.words 55 ≠ 0 } := by
     unfold configOf OdoDrive.Xhci.memoryOf OdoDrive.Xhci.chipOf
     rw [low 23 (by decide) (by decide), low 18 (by decide) (by decide), low 19 (by decide) (by decide), low 9 (by decide) (by decide),
       low 21 (by decide) (by decide), low 22 (by decide) (by decide), low 12 (by decide) (by decide), low 10 (by decide) (by decide),
       low 11 (by decide) (by decide), low 13 (by decide) (by decide), low 14 (by decide) (by decide), low 15 (by decide) (by decide),
       low 16 (by decide) (by decide), low 17 (by decide) (by decide), low 20 (by decide) (by decide), keep 9 (by omega), keep 21 (by omega),
       keep 22 (by omega), keep 12 (by omega), keep 10 (by omega), keep 11 (by omega), keep 15 (by omega), keep 16 (by omega), keep 20 (by omega),
-      low 53 (by decide) (by decide), low 54 (by decide) (by decide), keep 53 (by omega), keep 54 (by omega)]
+      low 53 (by decide) (by decide), low 54 (by decide) (by decide), keep 53 (by omega), keep 54 (by omega),
+      low 55 (by decide) (by decide), keep 55 (by omega)]
     have w23 : b.words 23 = m.words 8 + page * pads := by rw [hb]; rfl
     have w18 : b.words 18 = page := by rw [hb]; rfl
     have w19 : b.words 19 = pads := by rw [hb]; rfl
@@ -223,11 +226,11 @@ theorem accept_does {slots page pads size : UInt64} (r : Ready m slots page pads
     rw [w 14 (by decide) (by decide) (v := slots) (by rw [hb]; rfl), w 15 (by decide) (by decide) (keep 15 (by omega)),
       w 17 (by decide) (by decide) (v := size) (by rw [hb]; rfl), w 18 (by decide) (by decide) (v := page) (by rw [hb]; rfl),
       w 19 (by decide) (by decide) (v := pads) (by rw [hb]; rfl), w 23 (by decide) (by decide) (v := m.words 8 + page * pads) (by rw [hb]; rfl),
-      w 21 (by decide) (by decide) (keep 21 (by omega)), w 30 (by decide) (by decide) (v := 0) (by rw [hb]; rfl),
+      w 21 (by decide) (by decide) (keep 21 (by omega)), w 55 (by decide) (by decide) (keep 55 (by omega)), w 30 (by decide) (by decide) (v := 0) (by rw [hb]; rfl),
       w 31 (by decide) (by decide) (v := 0) (by rw [hb]; rfl), w 38 (by decide) (by decide) (v := 0) (by rw [hb]; rfl),
       w 41 (by decide) (by decide) (v := 0) (by rw [hb]; rfl), w 49 (by decide) (by decide) (v := 0) (by rw [hb]; rfl), bg]
     have := r.start
-    exact ⟨r.few, r.count, r.two, r.step.1, r.spare, Nat.le_add_left _ _, by omega, g, r.data, by decide, by decide, by decide, by decide, by decide⟩
+    exact ⟨r.few, r.count, r.two, r.step.1, r.spare, Nat.le_add_left _ _, by omega, g, r.data, r.wide, by decide, by decide, by decide, by decide, by decide⟩
   · have ln : (stateOf ((clean b).set 57 0 (by decide)).words).lanes = fun _ => Lane.fresh := by
       funext key
       show (if key < 132 then _ else _) = _
@@ -245,6 +248,10 @@ theorem accept_does {slots page pads size : UInt64} (r : Ready m slots page pads
       low 44 (by decide) (by decide), low 45 (by decide) (by decide), low 46 (by decide) (by decide), low 47 (by decide) (by decide),
       low 48 (by decide) (by decide), low 49 (by decide) (by decide), low 50 (by decide) (by decide), low 51 (by decide) (by decide),
       low 52 (by decide) (by decide), hb]
+    have z : OdoDrive.Xhci.endpointOf 0 0 0 = ⟨0, 0, 0, 0, 0⟩ := rfl
+    rw [show (prepared m slots page pads size).words 38 = 0 from rfl, show (prepared m slots page pads size).words 39 = 0 from rfl,
+      show (prepared m slots page pads size).words 40 = 0 from rfl, show (prepared m slots page pads size).words 41 = 0 from rfl,
+      show (prepared m slots page pads size).words 42 = 0 from rfl, show (prepared m slots page pads size).words 43 = 0 from rfl, z]
     rfl
 
 /-! ## The judge -/
@@ -383,9 +390,10 @@ theorem judge_does (m : M) : Leaves (judge m) (judged m.words) ∧ (judge m).rou
   have w8 : m1.get 8 (by decide) = m.words 8 := g2 8 (by decide)
   have w22 : m1.get 22 (by decide) = m.words 22 := g2 22 (by decide)
   have w21 : m1.get 21 (by decide) = m.words 21 := g2 21 (by decide)
+  have w55 : m1.get 55 (by decide) = m.words 55 := g2 55 (by decide)
   have gl : (OdoDrive.Xhci.memoryOf m.words).grant.rings.length = (m.words 9).toNat := rfl
   have gs : (OdoDrive.Xhci.memoryOf m.words).grant.rings.start = (m.words 8).toNat := rfl
-  rw [w9, w8, w22, w21, gl, gs]
+  rw [w9, w8, w22, w21, w55, gl, gs]
   have pp : 4096 * (m.words 75).toNat * (32 * bits (m.words 73).toNat 21 5 + bits (m.words 73).toNat 27 5) ≤ 4096 * 2 ^ 15 * 128 :=
     Nat.mul_le_mul (Nat.mul_le_mul_left _ pg.2) (by omega)
   have need : (4096 * m.get 75 (by decide) * (32 * (m.get 73 (by decide) / 2097152 % 32) + m.get 73 (by decide) / 134217728 % 32) +
@@ -397,16 +405,23 @@ theorem judge_does (m : M) : Leaves (judge m) (judged m.words) ∧ (judge m).rou
     rw [Nat.mod_eq_of_lt (a := _ * _) (by omega)]; omega
   have need2 : ((m.get 15 (by decide) * m.get 16 (by decide) + 1) * 1024).toNat = ((m.words 15).toNat * (m.words 16).toNat + 1) * 1024 := by
     rw [UInt64.toNat_mul, UInt64.toNat_add, sl]; simp only [UInt64.reduceToNat]; omega
+  have need3 : ((m.get 15 (by decide) * m.get 16 (by decide) + 1) * 65536).toNat = ((m.words 15).toNat * (m.words 16).toNat + 1) * 65536 := by
+    rw [UInt64.toNat_mul, UInt64.toNat_add, sl]; simp only [UInt64.reduceToNat]; omega
+  have lg : (OdoDrive.Xhci.wishesOf m.words).large = true ↔ m.words 55 ≠ 0 := decide_eq_true_iff
   have cond : (m.words 9 < 4096 * m.get 75 (by decide) * (32 * (m.get 73 (by decide) / 2097152 % 32) + m.get 73 (by decide) / 134217728 % 32) +
       (m.get 15 (by decide) * m.get 16 (by decide) + 1) * 6144 ∨ m.words 8 % (4096 * m.get 75 (by decide)) ≠ 0 ∨
-      m.words 22 < (m.get 15 (by decide) * m.get 16 (by decide) + 1) * 1024 ∨ m.words 21 % 1024 ≠ 0) ↔
+      m.words 22 < (m.get 15 (by decide) * m.get 16 (by decide) + 1) * 1024 ∨ m.words 21 % 1024 ≠ 0 ∨
+      m.words 55 ≠ 0 ∧ (m.words 22 < (m.get 15 (by decide) * m.get 16 (by decide) + 1) * 65536 ∨ m.words 21 % 65536 ≠ 0)) ↔
       ((m.words 9).toNat < 4096 * (m.words 75).toNat * (32 * bits (m.words 73).toNat 21 5 + bits (m.words 73).toNat 27 5) +
         ((m.words 15).toNat * (m.words 16).toNat + 1) * 6144 ∨ (m.words 8).toNat % (4096 * (m.words 75).toNat) ≠ 0 ∨
-        (m.words 22).toNat < ((m.words 15).toNat * (m.words 16).toNat + 1) * 1024 ∨ (m.words 21).toNat % 1024 ≠ 0) := by
-    rw [UInt64.lt_iff_toNat_lt, UInt64.lt_iff_toNat_lt, need, need2, ne_eq, ne_eq, eq_iff, eq_iff, UInt64.toNat_mod, UInt64.toNat_mod, pg.1]; rfl
+        (m.words 22).toNat < ((m.words 15).toNat * (m.words 16).toNat + 1) * 1024 ∨ (m.words 21).toNat % 1024 ≠ 0 ∨
+        (OdoDrive.Xhci.wishesOf m.words).large = true ∧ ((m.words 22).toNat < ((m.words 15).toNat * (m.words 16).toNat + 1) * 65536 ∨ (m.words 21).toNat % 65536 ≠ 0)) := by
+    rw [lg, UInt64.lt_iff_toNat_lt, UInt64.lt_iff_toNat_lt, UInt64.lt_iff_toNat_lt, need, need2, need3]
+    simp only [ne_eq, eq_iff, UInt64.toNat_mod, pg.1, UInt64.reduceToNat]
   by_cases c7 : ((m.words 9).toNat < 4096 * (m.words 75).toNat * (32 * bits (m.words 73).toNat 21 5 + bits (m.words 73).toNat 27 5) +
         ((m.words 15).toNat * (m.words 16).toNat + 1) * 6144 ∨ (m.words 8).toNat % (4096 * (m.words 75).toNat) ≠ 0 ∨
-        (m.words 22).toNat < ((m.words 15).toNat * (m.words 16).toNat + 1) * 1024 ∨ (m.words 21).toNat % 1024 ≠ 0)
+        (m.words 22).toNat < ((m.words 15).toNat * (m.words 16).toNat + 1) * 1024 ∨ (m.words 21).toNat % 1024 ≠ 0 ∨
+        (OdoDrive.Xhci.wishesOf m.words).large = true ∧ ((m.words 22).toNat < ((m.words 15).toNat * (m.words 16).toNat + 1) * 65536 ∨ (m.words 21).toNat % 65536 ≠ 0))
   · rw [ite_eq_left (cond.mpr c7), ite_eq_left c7]
     exact ⟨because_leaves _ .room rfl, rd _⟩
   rw [ite_eq_right (fun x => c7 (cond.mp x)), ite_eq_right c7]
@@ -429,10 +444,16 @@ theorem judge_does (m : M) : Leaves (judge m) (judged m.words) ∧ (judge m).rou
     spare := by rw [pd]; omega
     start := by rw [g2 8 (by decide)]; exact st
     over := by rw [g2 8 (by decide), pg.1, pd]; omega
-    data := by rw [g2 21 (by decide)]; omega }
+    data := by rw [g2 21 (by decide)]; omega
+    wide := fun h => by
+      rw [g2 55 (by decide)] at h
+      have h := lg.mpr h
+      rw [g2 21 (by decide), sl]
+      simp only [h, true_and] at c7
+      omega }
   obtain ⟨a1, a2, a3, a4, a5⟩ := accept_does ready
   refine ⟨⟨a1, ?_, ?_, a2⟩, by rw [a5]; omega⟩
-  · rw [a3, mm, sl, pg.1, pd, sz, g2 12 (by decide), g2 16 (by decide), g2 20 (by decide)]
+  · rw [a3, mm, sl, pg.1, pd, sz, g2 12 (by decide), g2 16 (by decide), g2 20 (by decide), g2 55 (by decide)]
     have pt : portsOf m1.words = portsOf m.words := by
       unfold portsOf
       rw [g2 15 (by decide)]

@@ -42,7 +42,7 @@ macro "only" : tactic => `(tactic| repeat' first
   | with_reducible exact Mild.rfl)
 
 theorem Only.configured (r : Rules perPort limit s) {q : UInt64} (hq : q.toNat % 32 = i) (moved : UInt64) : Only i s (configured s q moved) := by
-  unfold Devices.configured; only
+  unfold Devices.configured Devices.stored; only
 
 theorem Only.advance (r : Rules perPort limit s) {q : UInt64} (hq : q.toNat % 32 = i) (moved granted : UInt64) :
     Only i s (advance s q moved granted) := by
@@ -64,19 +64,15 @@ theorem Good.only {T : Nat} (r : Rules perPort limit s) (o : Only i s t) (hi : i
     exact this.2.2.1 T (hv this.2.1)
 
 theorem find_cases (s : Words) (p parent port : UInt64) :
-    ((find s p parent port).toNat < 32 ∧ (find s p parent port) / get s At.perPort = p ∧ Firm s (find s p parent port).toNat ∧
-      ¬ Gone s (find s p parent port).toNat ∧ Pa s (find s p parent port).toNat = parent) ∨ find s p parent port = 32 := by
+    ((find s p parent port).toNat < 32 ∧ (find s p parent port) / get s At.perPort = p ∧
+      Pa s (find s p parent port).toNat = parent) ∨ find s p parent port = 32 := by
   unfold find
-  have F := search_cases (fun i => i / get s At.perPort = p && (used s i && (!dying s i && (of s i Of.parent = parent && of s i Of.port = port))))
+  have F := search_cases (fun i => i / get s At.perPort = p && (used s i && (of s i Of.parent = parent && of s i Of.port = port)))
   generalize search _ = c at F ⊢
   rcases F with ⟨h, g⟩ | ⟨h, _⟩
   · left
-    simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq, not_dying, of_parent, Nat.mod_eq_of_lt h] at g
-    obtain ⟨g1, g2, g3, g4, _⟩ := g
-    refine ⟨h, g1, ⟨?_, fun b _ o g => g3 ⟨b, o, g⟩⟩, g3, g4⟩
-    unfold used at g2
-    rw [Bool.or_eq_true, decide_eq_true_eq, has_iff, of_id, Nat.mod_eq_of_lt h] at g2
-    exact g2
+    simp only [Bool.and_eq_true, decide_eq_true_eq, of_parent, Nat.mod_eq_of_lt h] at g
+    exact ⟨h, g.1, g.2.2.1⟩
   · exact .inr h
 
 theorem unused_cases (s : Words) (p : UInt64) :
@@ -124,10 +120,10 @@ theorem heard_good (r : Rules perPort limit s) {h : UInt64} (hh : h.toNat < 32) 
   have g : Good perPort limit (Under s h.toNat) (Under s h.toNat) s s' := (Good.rfl r).mild m hh own
   have L : c < 32 → Good perPort limit (Under s h.toNat) (Under s h.toNat) s (lose s' c) := fun lt => by
     have hc : c.toNat < 32 := by simpa using UInt64.lt_iff_toNat_lt.mp lt
-    rcases F with ⟨_, _, f3, _, f5⟩ | f
+    rcases F with ⟨_, _, f5⟩ | f
     · refine g.mark (lose_marked g.rules c) fun k hk lk _ o => ?_
       rw [m.ab hk, Nat.mod_eq_of_lt hc] at o
-      exact (r.up hk lk o).2.2.1 _ ((r.shape _ hc f3).under r (by rw [f5, place1 hh]) l hh)
+      exact (r.up hk lk o).2.2.1 _ ((r.shape _ hc (r.up hk lk o).2.1.firm).under r (by rw [f5, place1 hh]) l hh)
     · subst f; simp at hc
   have G : ∀ {t}, Good perPort limit (Under s h.toNat) (Under s h.toNat) s t → ∀ {f v : UInt64}, 3 ≤ f.toNat ∧ f.toNat < 24 →
       Good perPort limit (Under s h.toNat) (Under s h.toNat) s (give t h f v) := fun g _ _ hf => g.mild (Mild.rfl.give hf hq) hh own
@@ -141,7 +137,7 @@ theorem heard_good (r : Rules perPort limit s) {h : UInt64} (hh : h.toNat < 32) 
   refine Good.ite (fun _ => ?_) fun _ => ?_
   · exact S (Good.ite L fun _ => g) _
   refine Good.ite (fun c => ?_) fun _ => ?_
-  · exact Good.ite (fun _ => L c) fun _ => S g _
+  · exact Good.ite (fun _ => L c.1) fun _ => S g _
   refine Good.ite (fun _ => g) fun g0 => ?_
   refine Good.ite (fun _ => S g _) fun room => ?_
   have g0 : s' 1 = 0 := Classical.not_not.mp g0
@@ -245,8 +241,14 @@ theorem reported_good (r : Rules perPort limit s) {q : UInt64} (hq : q.toNat < 3
   unfold reported
   refine Good.ite (fun _ => Good.rfl r) fun _ => ?_
   refine Good.ite (fun _ => Good.only r (Only.fail r Mild.rfl mq) hq own) fun _ => ?_
-  refine Good.ite (fun _ => ?_) fun _ => (Good.rfl r).mild (Mild.rfl.report mq lane moved) hq own
+  refine Good.ite (fun _ => ?_) fun _ =>
+    Good.ite (fun _ => Good.rfl r) fun _ => (Good.rfl r).mild (Mild.rfl.report mq lane moved) hq own
   exact ((Good.rfl r).mild (((Mild.rfl.give (by decide) mq).give (by decide) mq).give (by decide) mq) hq own).restart
+
+theorem praised_good (r : Rules perPort limit s) {q : UInt64} (hq : q.toNat < 32) :
+    Good perPort limit (Under s q.toNat) (Under s q.toNat) s (praised s q) := by
+  unfold praised
+  exact Good.ite (fun _ => Good.rfl r) fun _ => (Good.rfl r).mild (Mild.rfl.give (by decide) (Nat.mod_eq_of_lt hq)) hq fun l => (r.shape _ hq l.firm).own
 
 theorem news_good (r : Rules perPort limit s) (kind ticket moved granted : UInt64) (hT : (speaker s kind ticket).toNat < 32) :
     Good perPort limit (Under s (speaker s kind ticket).toNat) (Under s (speaker s kind ticket).toNat) s (news s kind ticket moved granted) := by
@@ -256,11 +258,11 @@ theorem news_good (r : Rules perPort limit s) (kind ticket moved granted : UInt6
   generalize (if kind = 2 then get s At.asked else ticket % 256) = key
   by_cases k0 : key % 4 = 0
   · simp only [ite_eq_left k0]
-    exact fun hT => Good.ite (fun _ => answered_good r _ _ _ hT) fun _ => Good.rfl r
+    exact fun hT => Good.ite (fun _ => Good.ite (fun _ => Good.rfl r) fun _ => answered_good r _ _ _ hT) fun _ => Good.rfl r
   · simp only [ite_eq_right k0]
     by_cases h0 : holder s (key / 4) = 0
     · simp only [ite_eq_left h0]; exact fun hT => absurd hT (by decide)
     · simp only [ite_eq_right h0]
-      exact fun hT => Good.ite (fun _ => reported_good r hT _ _ _) fun _ => Good.rfl r
+      exact fun hT => Good.ite (fun _ => Good.ite (fun _ => praised_good r hT) fun _ => reported_good r hT _ _ _) fun _ => Good.rfl r
 
 end OdoDrive.Usb.Devices

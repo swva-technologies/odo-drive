@@ -108,9 +108,12 @@ impl<L: Layout, B: Layout, R: Cache, D: Cache> Machine for Device<'_, L, B, R, D
 
     #[inline]
     fn take(&mut self, address: u64) -> Result<u32, Fault> {
-        let word = Buffer { address, length: 4 };
-        let mut found = self.buffers.iter().filter(|r| r.find(word).is_some());
-        found.next().ok_or(Fault::Address(address))?.get(address)
+        holding(self.buffers, address)?.get(address)
+    }
+
+    #[inline]
+    fn fill(&mut self, address: u64, word: u32) -> Result<(), Fault> {
+        holding(self.buffers, address)?.put(address, word)
     }
 }
 
@@ -182,6 +185,14 @@ impl<L: Layout> Machine for Alone<L> {
     fn refresh(&mut self, buffer: Buffer) -> Result<(), Fault> {
         Err(Fault::Address(buffer.address))
     }
+}
+
+/// The one of these in which the word at this address lies.
+#[inline]
+fn holding(regions: &[Region], address: u64) -> Result<&Region, Fault> {
+    let word = Buffer { address, length: 4 };
+    let mut found = regions.iter().filter(|region| region.find(word).is_some());
+    found.next().ok_or(Fault::Address(address))
 }
 
 /// Where the processor finds a buffer that lies in one of these whole.

@@ -49,7 +49,7 @@ theorem judge_keeps : Judge.Promise Config.Valid Config.memory Config.Agrees jud
     have pg : 4096 * registers pageSize = 2 ^ (n + 12) := by rw [h3, Nat.pow_add, Nat.mul_comm]
     have pp : 1 ≤ w.perPort := Nat.pos_of_ne_zero fun e => h2 (.inl (by rw [e, Nat.mul_zero]))
     refine ⟨⟨⟨Grant.sound_valid hb (Decidable.not_not.mp h6), fun hw => ?_, ⟨?_, fun hk => ?_⟩, ⟨fun e => h1 (.inl (by simp only at e; rw [e]; rfl)), r1, pp, Nat.le_refl _, ?_⟩, ?_, ⟨⟨n, hn, pg⟩, ?_⟩,
-      ⟨?_, ?_⟩, ⟨data, hb, ?_, ?_⟩, (Grant.lined_whole l1).2, (Grant.lined_whole l2).2⟩, rfl⟩, ?_, ?_, rfl, rfl, fun hw => ?_, ⟨n, hn, h3, pg⟩⟩
+      ⟨?_, ?_⟩, ⟨data, hb, ?_, ?_, fun hl => ?_⟩, (Grant.lined_whole l1).2, (Grant.lined_whole l2).2⟩, rfl⟩, ?_, ?_, rfl, rfl, fun hw => ?_, ⟨n, hn, h3, pg⟩⟩
     · simp only [decide_eq_false_iff_not] at hw; show m.addressBits = 32; omega
     · exact Nat.le_of_not_lt fun e => h4 (.inl e)
     · exact Nat.le_antisymm (Nat.le_of_not_lt fun e => h4 (.inr ⟨e, .inl hk⟩)) (Grant.sound_valid hb (Decidable.not_not.mp h6)).bits.1
@@ -62,6 +62,10 @@ theorem judge_keeps : Judge.Promise Config.Valid Config.memory Config.Agrees jud
       rw [Nat.mul_comm _ (4096 * registers pageSize)]; omega
     · omega
     · show (w.ports.length * w.perPort + 1) * 1024 ≤ _; omega
+    · show _ ∧ (w.ports.length * w.perPort + 1) * 65536 ≤ _
+      have hl : w.large = true := hl
+      simp only [hl, true_and] at h7
+      omega
     · show w.ports.length * w.perPort ≤ _; omega
     · exact fun p hp => r2 p hp
     · simp only [decide_eq_true_eq] at hw

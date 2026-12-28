@@ -29,6 +29,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     make_vectors(&here, "SdVectors", "sd.vectors")?;
     make_vectors(&here, "XhciVectors", "xhci.vectors")?;
     make_vectors(&here, "UsbVectors", "usb.vectors")?;
+    make_vectors(&here, "UsbVectors disk", "usb-disk.vectors")?;
     make_vectors(&here, "GemVectors", "gem.vectors")?;
     make_vectors(&here, "NvmeVectors", "nvme.vectors")?;
     make_vectors(&here, "BridgeVectors", "bridge.vectors")?;
@@ -47,12 +48,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Runs a script of Lean that prints vectors, and keeps them.
+/// Runs a script of Lean that prints vectors, with the arguments after its name, and keeps them.
 fn make_vectors(here: &str, script: &str, name: &str) -> Result<(), Box<dyn Error>> {
-    let script = format!("{here}/{script}.lean");
+    let mut words = script.split(' ');
+    let script = format!("{here}/{}.lean", words.next().unwrap_or_default());
     println!("cargo::rerun-if-changed={script}");
     let made = Command::new("lake")
         .args(["env", "lean", "--run", &script])
+        .args(words)
         .current_dir(Path::new(here).join("../.."))
         .output()?;
     if !made.status.success() {

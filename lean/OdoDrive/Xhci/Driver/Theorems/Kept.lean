@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: MIT
 import OdoDrive.Confined.Theorems
-import OdoDrive.Xhci.Driver.Theorems.Careful
+import OdoDrive.Xhci.Driver.Theorems.Idle
 import OdoDrive.Xhci.Driver.Theorems.Lists
 
 /-!
@@ -83,6 +83,18 @@ theorem always_kempt {h : History driver} (v : c.Valid) (happens : driver.Happen
     | register r x => exact k.hears v.sizes g ports r x ⟨trivial, inv.good.kept⟩ kn
     | words a ws f => exact k.loadeds v.sizes g inv.turned a f ws ⟨trivial, inv.good.kept⟩ kn
     | time now => exact k.ticks v.sizes g now kn
+
+/-- **No endpoint works whose slot is given back,** at any time. -/
+theorem always_rested {h : History driver} (v : c.Valid) (happens : driver.Happens c h) : Rested c h.state h.trace := by
+  induction happens with
+  | start registers _ => exact begins_rested c registers
+  | @next h i before ih =>
+    obtain ⟨_, inv⟩ := always v before
+    have k := always_kempt v before
+    refine ih.next v.sizes inv (fun e he => ?_) (ports_numbered before) i
+    have k0 : Kempt c { h.state with port := 0 } h.trace := k.same ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    refine k0.told v.sizes ?_ he
+    rcases he with ⟨_, _, rfl⟩ | ⟨_, _, _, rfl⟩ <;> exact ⟨trivial, inv.good.kept⟩
 
 /-- **The main theorem for the xHCI driver.** At every moment, whatever the controller, its ports and its devices say, all
 memory that the controller may touch is memory that the driver was given for it. -/
@@ -287,5 +299,8 @@ theorem host_keeps : host.Promise where
     unfold wake
     rw [ite_eq_right w1]
     exact Nat.le_trans (Nat.min_le_right _ _) w3
+  disables_idle c h v p t ht slot endpoint hs d := by
+    obtain ⟨_, inv⟩ := always (c := c) v p
+    exact Sounds.now (Trace.Kept.suffix (always_rested v p).sounds ht) slot endpoint hs (disables_closes v (inv.good.kept.suffix ht) d)
 
 end OdoDrive.Xhci

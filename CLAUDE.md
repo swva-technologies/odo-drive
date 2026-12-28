@@ -9,7 +9,7 @@ order of work are in `planning/PLAN.md`, decisions in `docs/DECISIONS.md`.
 odo-drive holds proved device drivers for Odo, a virtual machine monitor for the seLe4n microkernel:
 SD cards on SDHCI controllers, USB on xHCI controllers, Ethernet on the Cadence GEM family, and NVMe disks, and what a device reaches through a PCI Express bridge or an Arm SMMU. They are
 libraries that know neither Odo nor seLe4n. Their cores are proved in Lean, compiled to C and linked
-into Rust. Lean 4.37.1, workspace version `0.1.19`.
+into Rust. Lean 4.37.1, workspace version `0.1.20`.
 
 **The theorem above all:** every address and length that a driver gives its device lies inside the
 memory that the driver was given for that device, on every input.

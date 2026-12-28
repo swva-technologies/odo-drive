@@ -26,9 +26,10 @@ theorem pick_toNat {p : Prop} [Decidable p] {a b : UInt64} {A B : Nat} (ha : a.t
     (if p then a else b).toNat = if p then A else B := by split <;> assumption
 
 theorem transferred_ends (h : Is w q m s 800 [] {}) (k : Known w) {x y entry code left : UInt64} {N E T C L : Nat}
-    (hx : x.toNat = N) (hy : y.toNat = E) (he : entry.toNat = T) (hc : code.toNat = C) (hl : left.toNat = L) (hN : N ≤ 32) (hE : E < 3)
+    (hx : x.toNat = N) (hy : y.toNat = E) (he : entry.toNat = T) (hc : code.toNat = C) (hl : left.toNat = L) (hS : N ≤ (configOf w).slots) (hE : E < 3)
     {most : Nat} (hm : 803 ≤ most) :
     Ends w q most (transferred m x y entry code left) (OdoDrive.Xhci.transferred (configOf w) s N E T C L) := by
+  have hN : N ≤ 32 := Nat.le_trans hS k.slots
   have K : (4 * x + y).toNat = 4 * N + E := by rw [UInt64.toNat_add, four_toNat hx hN, hy]; omega
   have hk : 4 * N + E < 132 := by omega
   have t := h.l_ticket K hk
@@ -38,8 +39,6 @@ theorem transferred_ends (h : Is w q m s 800 [] {}) (k : Known w) {x y entry cod
     refine pick_toNat rfl ?_
     rw [UInt64.toNat_add, UInt64.toNat_mul, hy]; simp only [UInt64.reduceToNat]; omega
   have o' : OdoDrive.Xhci.shareStart E < 1024 := by unfold OdoDrive.Xhci.shareStart; split <;> omega
-  have o2 : (if E = 0 then (512 : UInt64) else 256).toNat = OdoDrive.Xhci.shareLength E := pick_toNat rfl rfl
-  have sh := share_toNat h k hx hN o o'
   unfold transferred OdoDrive.Xhci.transferred
   to_nat [h.l_mode K hk, len, hy, he, hc, hl, pick_toNat (p := E = 0) (lit 1) (lit 0)]
   by_cases m2 : (s.lanes (4 * N + E)).mode = 2
@@ -62,8 +61,14 @@ theorem transferred_ends (h : Is w q m s 800 [] {}) (k : Known w) {x y entry cod
           over m 6 (of m (4 * x + y) 2 (by decide)) (of m (4 * x + y) 3 (by decide) - left)
           else over m 5 (of m (4 * x + y) 2 (by decide)) 0) = m1
       intro g
-      have sh1 := share_toNat g k hx hN o o'
-      have r := g.refresh (hp := by decide) (t := (configOf w).share N E) (lit 800) sh1 o2
+      have sh1 : (if ¬ E = 0 ∧ big m1 (of m (4 * x + y) 3 (by decide)) = true then m1.words 21 + 65536 * x
+          else m1.words 21 + 1024 * x + (if E = 0 then 0 else 256 + 256 * y)).toNat =
+          ((configOf w).place N E (s.lanes (4 * N + E)).length).start := by
+        unfold OdoDrive.Xhci.Config.place
+        by_cases b : (configOf w).Big E (s.lanes (4 * N + E)).length
+        · rw [ite_eq_left ⟨b.2.1, (big_iff g len b.2.1).mpr b⟩, ite_eq_left b]; exact window_toNat g k hx hS b.large
+        · rw [ite_eq_right (fun x => b ((big_iff g len x.1).mp x.2)), ite_eq_right b]; exact share_toNat g k hx hN o o'
+      have r := g.refresh (hp := by decide) (t := ⟨_, (s.lanes (4 * N + E)).length⟩) (lit 800) sh1 len
       by_cases c2 : (C = 1 ∨ C = 13) ∧ E = 0
       · simp only [ite_eq_left c2]
         exact ((r.work (lit 6)).mode K hk (lit 3)).finish (lit 803) (by rw [all_a]; rfl) hm
@@ -105,7 +110,7 @@ theorem opens_ticket (s : State) (K D : Nat) : (s.opens K D).ticket = s.ticket :
   unfold OdoDrive.Xhci.State.opens; split <;> rfl
 
 theorem completed_ends (h : Is w q m s 800 [] {}) (k : Known w) {code x : UInt64} {C N : Nat} (hc : code.toNat = C) (hx : x.toNat = N)
-    {most : Nat} (hm : 806 ≤ most) :
+    {most : Nat} (hm : 817 ≤ most) :
     Ends w q most (completed m code x) (OdoDrive.Xhci.completed (configOf w) s C N) := by
   have sl := k.slots
   have bs := h.bounded.slot
@@ -127,7 +132,7 @@ theorem completed_ends (h : Is w q m s 800 [] {}) (k : Known w) {code x : UInt64
     simp only [ite_eq_right (not_not_intro c1)]
     by_cases hN : N ≤ (configOf w).slots
     rotate_left
-    · rw [ite_eq_right (fun c => hN c.2.1), ite_eq_right (fun c => hN c.2.1)]; exact fail_ends h hm
+    · rw [ite_eq_right (fun c => hN c.2.1), ite_eq_right (fun c => hN c.2.1)]; exact fail_ends h (by omega)
     have hN' : N ≤ 32 := by omega
     rw [mode_iff0 h hx hN', mode_iff h hx hN' (I := 1) rfl (by decide), mode_iff h hx hN' (I := 2) rfl (by decide),
       mode_iff h hx hN' (I := 3) rfl (by decide)]
@@ -137,13 +142,13 @@ theorem completed_ends (h : Is w q m s 800 [] {}) (k : Known w) {code x : UInt64
       have K : (4 * x + 3).toNat = 4 * N + 3 := by
         rw [UInt64.toNat_add, four_toNat hx hN']; simp only [UInt64.reduceToNat]; omega
       exact (over_is (((h.work (lit 0)).given hx).mode K (by omega) (lit 1)) (by rw [h.g_ticket])).quiet rfl (by omega)
-    · rw [ite_eq_right c, ite_eq_right c]; exact fail_ends h hm
+    · rw [ite_eq_right c, ite_eq_right c]; exact fail_ends h (by omega)
   simp only [ite_eq_right k9]
   by_cases k10 : s.kind = 10
   · simp only [ite_eq_left k10]
     by_cases c1 : C = 1
     rotate_left
-    · simp only [ite_eq_left c1]; exact fail_ends h hm
+    · simp only [ite_eq_left c1]; exact fail_ends h (by omega)
     simp only [ite_eq_right (not_not_intro c1)]
     have step : ∀ {m : M} {n : Tidings} (_ : Is w q m s 800 [] n), True := fun _ => trivial
     have g0 : Is w q (freed m 57 (4 * m.words 31) (by decide)) s 800 [] { a := OdoDrive.Xhci.freed (s.lanes (4 * s.slot + 0)) } := by
@@ -171,6 +176,32 @@ theorem completed_ends (h : Is w q m s 800 [] {}) (k : Known w) {code x : UInt64
       Tidings.all, List.append_assoc]
     rfl
   simp only [ite_eq_right k10]
+  by_cases k15 : s.kind = 15
+  · simp only [ite_eq_left k15]
+    by_cases c1 : C = 1 ∨ C = 12 ∨ C = 19
+    rotate_left
+    · simp only [ite_eq_right c1]; exact fail_ends h (by omega)
+    simp only [ite_eq_left c1]
+    have un : ∀ {a b : Nat}, (a = b ∨ 3 ≤ a ∧ 3 ≤ b) →
+        OdoDrive.Xhci.closing (configOf w) { s with cleared := a } = OdoDrive.Xhci.closing (configOf w) { s with cleared := b } := by
+      rintro a b (rfl | ⟨h1, h2⟩)
+      · rfl
+      have : ∀ {a}, 3 ≤ a → ({ s with cleared := a } : State).unstopped = 3 := fun ha => by
+        unfold State.unstopped; simp only
+        rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega)]
+      unfold OdoDrive.Xhci.closing
+      dsimp only
+      rw [this h1, this h2]
+    obtain ⟨F, hF, eF⟩ : ∃ F, (if m.words 33 < 3 then m.words 33 + 1 else 3).toNat = F ∧ (F = s.cleared + 1 ∨ 3 ≤ F ∧ 3 ≤ s.cleared + 1) := by
+      refine ⟨_, rfl, ?_⟩
+      have g := h.g_cleared
+      split
+      · next c => rw [UInt64.lt_iff_toNat_lt] at c; left; rw [UInt64.toNat_add, g]; simp only [UInt64.reduceToNat] at c ⊢; omega
+      · next c => rw [UInt64.lt_iff_toNat_lt] at c; right; simp only [UInt64.reduceToNat] at c ⊢; omega
+    rw [← un eF]
+    have r := closing_ends h k hF hm
+    exact r
+  simp only [ite_eq_right k15]
   by_cases c1 : C = 1
   rotate_left
   · simp only [ite_eq_left c1]
@@ -215,7 +246,7 @@ theorem names_entry {b : Bool} {C place S : Nat} :
   cases b <;> simp <;> omega
 
 theorem event_ends (h : Is w q m s 800 [] {}) (k : Known w) {entry d c : UInt64} {A B : Nat} (hT : entry.toNat = wide A B)
-    {most : Nat} (hm : 813 ≤ most) :
+    {most : Nat} (hm : 817 ≤ most) :
     Ends w q most (event m entry d c) (OdoDrive.Xhci.event (configOf w) s A B d.toNat c.toNat) := by
   have sl := k.slots
   have bs := k.base
@@ -274,7 +305,7 @@ theorem event_ends (h : Is w q m s 800 [] {}) (k : Known w) {entry d c : UInt64}
       · rw [ite_eq_right e0, ite_eq_right e0]; exact h.quiet rfl (by omega)
     · simp only [ite_eq_right w1]
       by_cases w3 : s.work = 3 ∧ bits d.toNat 24 8 = 24
-      · simp only [ite_eq_left w3]; exact restarts_ends h k hm
+      · simp only [ite_eq_left w3]; exact restarts_ends h k (by omega)
       · simp only [ite_eq_right w3]; exact h.quiet rfl (by omega)
   simp only [ite_eq_right t33]
   by_cases t34 : OdoDrive.Xhci.kind c.toNat = 34
@@ -284,7 +315,7 @@ theorem event_ends (h : Is w q m s 800 [] {}) (k : Known w) {entry d c : UInt64}
   · simp only [ite_eq_left t37]; exact fail_ends h (by omega)
   · simp only [ite_eq_right t37]; exact h.quiet rfl (by omega)
 
-theorem counted_ends {a : Answer} (h : Ends w q 813 m a) (k : Known w) {most : Nat} (hm : 822 ≤ most) :
+theorem counted_ends {a : Answer} (h : Ends w q 817 m a) (k : Known w) {most : Nat} (hm : 826 ≤ most) :
     Ends w q most (counted m)
       (let (s, actions, news) := a
        let turn := (s.turn + 1) % OdoDrive.Xhci.events

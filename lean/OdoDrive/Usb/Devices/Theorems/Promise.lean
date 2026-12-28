@@ -117,12 +117,12 @@ theorem Good.views (r : Rules perPort limit s) (g : Good perPort limit B V s t) 
 
 /-- The words before a call is carried out. -/
 def begun (s : Words) (kind : UInt64) (call data : List Nat) : Words :=
-  put (put (put (calling s kind call data) At.again 0) At.acts 0) At.some 0
+  put (put (put (put (calling s kind call data) At.again 0) At.acts 0) At.some 0) At.disk 0
 
-theorem begun_loose (s : Words) (kind : UInt64) (call data : List Nat) (j : Nat) (h : j ∉ [30, 32, 35] ∧ ¬ (48 ≤ j ∧ j < 53) ∧ ¬ (896 ≤ j ∧ j < 960)) :
+theorem begun_loose (s : Words) (kind : UInt64) (call data : List Nat) (j : Nat) (h : j ∉ [30, 32, 35, 42] ∧ ¬ (48 ≤ j ∧ j < 53) ∧ ¬ (896 ≤ j ∧ j < 960)) :
     begun s kind call data j = s j := by
   simp only [List.mem_cons, List.not_mem_nil, or_false, not_or] at h
-  refine (put_other h.1.2.2).trans ((put_other h.1.2.1).trans ((put_other h.1.1).trans ?_))
+  refine (put_other h.1.2.2.2).trans ((put_other h.1.2.2.1).trans ((put_other h.1.2.1).trans ((put_other h.1.1).trans ?_)))
   unfold calling
   rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega)]
 
@@ -130,7 +130,7 @@ theorem begun_after (s : Words) (kind : UInt64) (call data : List Nat) (j : Nat)
   begun_loose s kind call data j (by unfold Loose at h; simp only [List.mem_cons, List.not_mem_nil, or_false] at h ⊢; omega)
 
 theorem begun_quiet (s : Words) (kind : UInt64) (call data : List Nat) : begun s kind call data 32 = 0 :=
-  (put_other (by decide)).trans (put_same _ At.acts _)
+  (put_other (by decide)).trans ((put_other (by decide)).trans (put_same _ At.acts _))
 
 theorem step_port (s : Words) (call data : List Nat) : step (calling s 1 call data) =
     stay (port (begun s 1 call data) (calling s 1 call data 49) (calling s 1 call data 50)) := rfl
@@ -224,7 +224,7 @@ theorem time_step (r : Rules perPort limit s) (now : Nat) :
 
 theorem fresh_rules (h : Fresh perPort limit s) : Rules perPort limit s := by
   obtain ⟨h1, h2, h3, h4, h5, h6⟩ := h
-  have z : ∀ j, j ∉ [11, 12, 13, 14] → ¬ (64 ≤ j ∧ j < 96) → s j = 0 := h6
+  have z : ∀ j, j ∉ [11, 12, 13, 14, 36] → ¬ (64 ≤ j ∧ j < 96) → s j = 0 := h6
   have big : ∀ j, 96 ≤ j → s j = 0 := fun j hj => z j (by simp only [List.mem_cons, List.not_mem_nil, or_false]; omega) (by omega)
   have g0 := z 1 (by decide) (by decide)
   refine ⟨⟨h1, h4, h5, h2, h3⟩, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩

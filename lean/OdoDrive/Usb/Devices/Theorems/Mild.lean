@@ -246,6 +246,11 @@ theorem Mild.soon (h : Mild i s t) (hi : i < 32) (x : UInt64) : Mild i s (soon t
 
 theorem Mild.stay (h : Mild i s t) (hi : i < 32) : Mild i s (stay t) := by unfold Devices.stay; mild
 
+theorem Mild.announce (h : Mild i s t) {q : UInt64} (hq : q.toNat % 32 = i) (what : UInt64) : Mild i s (announce t q what) := by
+  unfold Devices.announce
+  refine Mild.stay ?_ (by omega)
+  mild
+
 theorem Mild.report (h : Mild i s t) {q : UInt64} (hq : q.toNat % 32 = i) (lane moved : UInt64) : Mild i s (report t q lane moved) := by
   unfold Devices.report
   refine Mild.turn (Mild.give (Mild.give ?_ (by decide) hq) (f := if lane = 1 then Of.lane else Of.lane2) (by split <;> decide) hq) (by omega) _

@@ -58,18 +58,21 @@ mod smmu_machine;
 mod smmu_measure;
 mod tree;
 mod usb;
+#[cfg(target_os = "none")]
+mod usb_disk_machine;
 mod usb_hostile;
 #[cfg(target_os = "none")]
 mod usb_machine;
 mod usb_measure;
+mod usb_stick;
 mod usb_world;
 mod vectors;
 mod written;
 
 /// Runs everything that both forms do. The answer is how many vectors agreed: of lists, of the SD card driver, of
-/// the driver of an xHCI controller, of USB devices, of the Ethernet driver, of the NVMe driver, of the
+/// the driver of an xHCI controller, of USB devices, of a USB disk, of the Ethernet driver, of the NVMe driver, of the
 /// windows of a bridge and of the driver of an SMMU.
-fn all() -> Result<[usize; 8], vectors::Failure> {
+fn all() -> Result<[usize; 9], vectors::Failure> {
     let agreed = lists::replay::<lists::Linked>()?;
     lists::replay::<lists::Written>()?;
     hostile::check()?;
@@ -85,6 +88,7 @@ fn all() -> Result<[usize; 8], vectors::Failure> {
         sd::replay()?,
         usb::controller()?,
         usb::devices()?,
+        usb::disk()?,
         net::replay()?,
         nvme::replay()?,
         bridge::replay()?,
@@ -93,12 +97,13 @@ fn all() -> Result<[usize; 8], vectors::Failure> {
 }
 
 /// Says how many vectors agreed.
-fn say(out: &mut impl core::fmt::Write, agreed: [usize; 8]) {
+fn say(out: &mut impl core::fmt::Write, agreed: [usize; 9]) {
     let of = [
         "lists of actions",
         "SD card driver",
         "driver of an xHCI controller",
-        "hubs, keyboards and mice",
+        "devices behind USB",
+        "USB disk",
         "Ethernet driver",
         "NVMe driver",
         "windows of a bridge",

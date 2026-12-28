@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Plan
 
-The order of work for version 0.1.19 and after. Steps run in order, and each starts when the one before is
+The order of work for version 0.1.20 and after. Steps run in order, and each starts when the one before is
 merged. The numbers are the order.
 
-**Status: step 19 is merged, and its correction (decision D91) is under review. The maintainer paused steps 12 to 16 on 28 December 2026: other kinds of
+**Status: step 19 and its correction (decision D91) are merged, and step 20 is under review. The maintainer paused steps 12 to 16 on 28 December 2026: other kinds of
 controllers come before more hardware of the Raspberry Pi. All four drivers are proved, and each runs on at least two emulated
 machines, one of them the emulated Raspberry Pi 5. That for SD cards also runs on an emulated Raspberry Pi 4. None has run on a real board.**
 
@@ -28,8 +28,8 @@ machines, one of them the emulated Raspberry Pi 5. That for SD cards also runs o
 | 16 | The wired network of the Pi 2 and Pi 3, which is a USB device | paused |
 | 17 | NVMe disks | merged |
 | 18 | A disk behind the Raspberry Pi 5's bridge reaches its own memory and nothing else | merged |
-| 19 | The same with an SMMU, on boards that have one | merged. Its correction is in review |
-| 20 | Disks and sticks on USB, whose controller is not the disk's own | after that |
+| 19 | The same with an SMMU, on boards that have one | merged, with its correction |
+| 20 | Disks and sticks on USB, whose controller is not the disk's own | in review |
 
 ## The three layers
 
@@ -435,7 +435,9 @@ An NVMe disk is its own controller, so no driver can stop a hostile one. The mai
 | 19.4 | Not built: a queue for events, so that a refused request is reported (decision D89), more than 16 devices or 43 bits, and a program for a real board. Only if Odo asks for it | |
 | 20.1 | Transfers in bulk in the xHCI driver, with buffers of the caller's | |
 | 20.2 | The protocol of USB disks (bulk only, with the commands of SCSI) as a core that reads hostile bytes: size, reads, writes, flushes | 20.1 |
-| 20.3 | The crate, and the tests with `usb-storage` on two machines | 20.2 |
+| 20.3 | The crate, and the tests with `usb-storage` on two machines. They run on four controllers now | 20.2 |
+| 20.4 | Not built, and only if Odo asks for it: the transfer for the answer handed over with the data (decision D95), clearing a stall without a new start (D97), further units of a device, USB Attached SCSI, hubs of USB 3 (D98) | |
+| 20.5 | Not built: a program that tests a disk on a real Raspberry Pi 5 | |
 
 **What step 18 measured.** Instructions under QEMU, `cargo xtask image`, on 28 December 2026. They are no times.
 
@@ -473,6 +475,33 @@ takes more than half as many again as the Rust version.
 - **The second machine found a fault again,** this time QEMU's (decision D88).
 - **Only the standard showed two faults in the model** (decision D91). The proofs held, because the model was wrong with the driver.
 
+**What step 20 measured.** Instructions under QEMU, `cargo xtask image`, on 28 December 2026. They are no times. The accesses to the device are counted, and their own instructions are not. No Rust version of these cores was written.
+
+| Work of the whole USB driver | Instructions | Accesses to registers, shared memory and caches |
+|---|---|---|
+| Read 4 KiB from a disk, in 3 calls | 23,830 | 89 |
+| Write them, in 3 calls | 24,028 | 90 |
+| A flush, in 2 calls | 17,057 | 65 |
+| Start of the controller, a keyboard and a disk, until the disk is ready | 3,151,406 | 23,402 |
+| A key goes down or up. It was 13,188 in step 4 | 13,731 | 26 |
+
+The test fails if a read or a write takes more than 30,000. An NVMe disk takes 3,827 for 4 KiB, so for many small requests that is the faster way for the processor. How long a USB disk needs itself, only a real one can say.
+
+| Size | |
+|---|---|
+| Machine code of the cores for USB, now | 26,096 bytes with their constants |
+| New in Lean: the cores | 408 lines |
+| New in Lean: what they have to do, with the hardware and the promises | 955 lines |
+| New in Lean: proofs that the specifications keep the promises, and that the cores are the specifications | 3,280 and 611 lines |
+| New in Rust: the driver | 385 lines |
+
+**What this says.**
+
+- **The main theorem carried over.** A disk's core gives orders without addresses, like the one for keyboards. Only what an order may ask for has grown.
+- **Reading the standard paid off a second time.** It showed that slots were given back too early (decision D92), which the comparison with Linux and QEMU and all tests had not shown.
+- **More than a third of the proofs is about that one rule,** that nothing is at work when a slot is given back. The code for it is short, but the proof has to follow every endpoint through every step.
+- **A request takes three calls of the driver,** one for each transfer. Row 20.4 has what would lessen that.
+
 ## Machines for the tests
 
 Each driver has at least two. All exist, so nothing has to be left out of the brief.
@@ -483,6 +512,7 @@ Each driver has at least two. All exist, so nothing has to be left out of the br
 | USB | `virt` with `qemu-xhci` on PCI | `xlnx-versal-virt`, an xHCI inside a DWC3 as in RP1 | both, with this driver. Also on `raspi5b`, with each of the two controllers in its chip RP1 |
 | Ethernet | `xlnx-versal-virt`, GEM with two queues and long addresses | `xlnx-zcu102`, another revision of it, on Cortex-A53 | both, with this driver. Also on `raspi5b`, in its chip RP1 |
 | NVMe | `virt` with `nvme` on PCI, blocks of 512 bytes and requests of up to 1 MiB | `raspi5b` with `nvme` in its PCI Express connector, blocks of 4,096 bytes and requests of up to 512 KiB | both, with this driver, by the QEMU of `rpi5_machine`. That of Ubuntu 24.04, 8.2.2, crashes at times when a disk is stopped at work |
+| USB disks | `virt` with `qemu-xhci` and `usb-storage`, blocks of 512 bytes | `xlnx-versal-virt`, blocks of 4,096 bytes | both, with this driver. Also on `raspi5b`, with each of the two controllers in its chip RP1. The second disk ends beyond 2 TiB |
 | SMMU | `virt` with `iommu=smmuv3` and `nvme` behind it, the main memory at 1 GiB | `sbsa-ref` with `nvme`, the main memory at 1 TiB, so the first table is four pages | both, with this driver and that of the disk, by the QEMU of `rpi5_machine` with one line corrected |
 
 Cards on `virt` with `sdhci-pci` add a controller that has short addresses only.
@@ -499,6 +529,7 @@ board got into the driver. They do not show that it works on other silicon. The 
 | DWC3 | its own registers mostly just hold what was written |
 | GEM | the link chip is simple, and there is no delay between a clock change and its effect |
 | NVMe | both machines have the same model of a disk. What differs is the way to it: the bridge, the addresses, the interrupt and the settings of the disk. It answers in order more often than a real disk, and its reset takes no time |
+| `usb-storage` | it stops an endpoint only for a driver that breaks the rules, answers in good order and at once, and has one unit. The stand-in for a disk does what it leaves out |
 | RP1 in `raspi5b` | Its GEM and its DWC3 are QEMU's own models with the board's numbers. What the GEM says of its configuration is a guess there. The link chip answers without its reset and its clock, and nothing is known of the pins |
 
 **Hostile devices** come from a generator with a fixed seed, in the test program. It stands in for registers
@@ -542,4 +573,5 @@ in Odo's pull request #43, at commit `4531bc9`. They were not yet on its `main`.
 | How many queues RP1's GEM has, and how far it reads ahead | `docs/BOARD_TEST.md` |
 | Whether the real bridge of a Raspberry Pi 5 keeps a disk out of memory that no window leads to, and how it answers the disk | `docs/BOARD_TEST.md` |
 | Whether a real SMMU keeps a disk to its memory. No board with one is at hand | a board with an SMMU of version 3 |
+| Whether real USB sticks and disks work, and how much time the three transfers of a request cost | row 20.5 |
 | Whether a real NVMe disk works, and whether it writes late after it says that it stands still | `docs/BOARD_TEST.md` |

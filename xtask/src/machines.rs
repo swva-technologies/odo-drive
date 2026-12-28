@@ -28,7 +28,7 @@ pub(crate) const PI: &str = "-machine raspi5b,pcie2-preinit=on -m 4G";
 const DEVICES: &str =
     "CONFIG_RASPI5=y\nCONFIG_RASPI=y\nCONFIG_XLNX_VERSAL=y\nCONFIG_XILINX_AXI=y\nCONFIG_SPLIT_IRQ=y\n\
      CONFIG_SSI_M25P80=y\nCONFIG_GENERIC_LOADER=y\nCONFIG_ARM_GICV5=y\n\
-     CONFIG_USB_HID=y\nCONFIG_USB_HUB=y\nCONFIG_NVME_PCI=y\nCONFIG_ARM_VIRT=y\nCONFIG_SBSA_REF=y\n";
+     CONFIG_USB_HID=y\nCONFIG_USB_HUB=y\nCONFIG_USB_STORAGE_CLASSIC=y\nCONFIG_NVME_PCI=y\nCONFIG_ARM_VIRT=y\nCONFIG_SBSA_REF=y\n";
 /// What is changed in QEMU: a file, what is there once, and what has to be there. The emulated SMMU works out which of up to 16 first tables of
 /// a second stage an address belongs to, and then drops that number by aligning the address of the table to the size of all of them. So
 /// every address of 512 GiB and above is looked up in the wrong one, and the main memory of `sbsa-ref` is there. Arm's
@@ -302,6 +302,7 @@ pub(crate) fn both(root: &Path) -> bool {
     });
     // After those, because here a user waits for answers.
     let good = crate::user::all(&program, &work) && good;
+    let good = crate::usb_disks::all(&program, &work) && good;
     let good = crate::network::all(&program, &net, &work) && good;
     let good = crate::disks::all(&program, &nvme, &high, &work) && good;
     let _ = fs::remove_dir_all(&work);
@@ -451,11 +452,15 @@ fn one(run: &Run<'_>, work: &Path) -> Result<(), String> {
 pub(crate) fn order(monitor: &Path, order: &str) -> std::io::Result<()> {
     let mut monitor = UnixStream::connect(monitor)?;
     writeln!(monitor, "{order}")?;
-    let mut answer = Vec::new();
-    let mut byte = [0];
-    while answer.windows(7).filter(|w| w == b"(qemu) ").count() < 2 {
+    // The monitor repeats the whole order for each letter of it, so only the end of what it says is looked at.
+    let (mut prompts, mut last, mut byte) = (0, [0; 7], [0]);
+    while prompts < 2 {
         match monitor.read(&mut byte) {
-            Ok(1) => answer.push(byte[0]),
+            Ok(1) => {
+                last.rotate_left(1);
+                last[6] = byte[0];
+                prompts += u8::from(&last == b"(qemu) ");
+            }
             _ => break,
         }
     }

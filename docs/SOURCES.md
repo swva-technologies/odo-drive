@@ -19,11 +19,14 @@ with sources that this project did not write.
 | NVM Express: the base specification 2.0e in part, and the transport over PCI Express 1.0d | the same. Only the first 120,000 characters of the first could be read, so what comes later is known from Linux and QEMU |
 | Linux 6.18: `arm-smmu-v3.c`, `arm-smmu-v3.h`, and QEMU at the commit that `rpi5_machine` pins: `hw/arm/smmuv3.c`, `smmu-common.c`, `smmuv3-internal.h` | the SMMU, on 28 December 2026 |
 | Arm's standard of the SMMU, IHI 0070, edition H.a of 9 March 2026 | the same: the whole model, the driver and how an SMMU is shut |
+| The xHCI standard, version 1.2 of May 2019, by Intel | what was added to the USB driver for disks, on 28 December 2026: Stop Endpoint and Disable Slot (4.6.4, 4.6.9), contexts of endpoints (6.2.3), transfers in bulk (4.11, 6.4.1) and the speeds of USB 3 |
+| Universal Serial Bus Mass Storage Class, Bulk-Only Transport 1.0, of the USB Implementers Forum | the protocol of USB disks, whole |
+| Linux 6.18: `include/scsi/scsi_proto.h`, `drivers/scsi/sd.c`, `include/linux/usb/storage.h`, `drivers/usb/storage/transport.c`. QEMU at the commit that `rpi5_machine` pins: `hw/usb/dev-storage.c`, `hw/scsi/scsi-disk.c`, `scsi/utils.c` | the same, and the SCSI commands in it |
 | AMD's list of registers for the Zynq UltraScale+ | the design register of the GEM |
 | The SD Host Controller Simplified Specification 3.00 and 4.20, in part | Transfer Mode, Command and the map of the registers |
 
 Linux was read for facts, and none of its code is here. The card at 1.8 volts in `rpi5_machine` was written for this project, so it
-was not taken as a source. Neither the xHCI standard nor a full manual of the GEM could be read.
+was not taken as a source. A full manual of the GEM could not be read. The xHCI standard could not be read at first either, and was on 28 December 2026.
 
 ## Result
 
@@ -52,6 +55,11 @@ was not taken as a source. Neither the xHCI standard nor a full manual of the GE
     `shut` did not look whether firmware's last change was over.
 
   Both are corrected (decision D91), and the model is stricter now. One smaller thing is, too: an entry has to say no shorter address than the SMMU can use, because older SMMUs may cut the size off there.
+
+- **USB disks, added later:** the 31 and 13 bytes of the protocol were compared with its standard and with Linux and QEMU, by reading. The numbers of the eight SCSI commands, where their blocks and counts stand, and what the two questions
+  about the size answer were compared with Linux and QEMU. No difference was found. The SCSI standards themselves cost money and were not read.
+- **The xHCI standard showed a fault that Linux and QEMU had not** (decision D92): a slot was given back while its endpoints could still be at work. The model, the driver and the tests all lacked the rule. Only the parts of the standard that
+  the list above names were compared with the model. The rest rests on Linux and QEMU, as before.
 
 ## Controllers that do not follow their standard
 

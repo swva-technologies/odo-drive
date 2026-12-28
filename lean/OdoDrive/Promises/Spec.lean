@@ -5,6 +5,7 @@ import OdoDrive.Hardware.Gem.Spec
 import OdoDrive.Hardware.Nvme.Spec
 import OdoDrive.Hardware.Bridge.Spec
 import OdoDrive.Hardware.Smmu.Spec
+import OdoDrive.Hardware.Storage.Spec
 
 /-!
 # What odo-drive promises
@@ -553,6 +554,8 @@ structure Config where
   scratchpads : Nat
   /-- How long a device may take to answer. -/
   limit : Nat
+  /-- Whether each slot has 64 KiB more for buffers, which an endpoint that moves data in bulk needs. -/
+  large : Bool
 
 /-- The configurations that the driver accepts. -/
 structure Config.Valid (c : Config) : Prop where
@@ -575,7 +578,9 @@ structure Config.Valid (c : Config) : Prop where
   /-- The buffers are one range, with 1 KiB for each slot and one more, and begin at such a step. So no
   buffer crosses a boundary of 64 KiB, which one entry of a ring may not do. -/
   buffers : ∃ data, c.memory.grant.buffers = [data] ∧ data.start % 1024 = 0 ∧
-    (c.slots + 1) * 1024 ≤ data.length
+    (c.slots + 1) * 1024 ≤ data.length ∧
+    -- The large buffers have 64 KiB for each slot, after the 64 KiB in which the small ones lie.
+    (c.large = true → data.start % 65536 = 0 ∧ (c.slots + 1) * 65536 ≤ data.length)
   /-- If the cache needs care, its lines divide the 256 bytes at which the parts of the memory begin. -/
   lines : (∀ n, c.memory.rings = .lines n → 256 % n = 0) ∧
     ∀ n, c.memory.buffers = .lines n → 256 % n = 0
@@ -592,14 +597,19 @@ def Config.Agrees (c : Config) (registers : Nat → Nat) : Prop :=
 /-- The registers that `Config.Agrees` reads. -/
 def capabilities : List Nat := [structural1, structural2, capabilities1, pageSize]
 
-/-- An endpoint that sends to the host by interrupts, as a command describes it. -/
+/-- An endpoint beside the control endpoint, as a command describes it. -/
 structure Endpoint where
   /-- Its number in the controller's contexts, 2 to 31, or 0 if there is none. -/
   number : Nat
   /-- How often it is asked, as the exponent that the context has. -/
   interval : Nat
-  /-- The largest packet it sends. -/
+  /-- The largest packet. -/
   packet : Nat
+  /-- What it does, as the controller's contexts number it. 2: it takes data in bulk. 6: it sends data in bulk. 7: it sends
+  by interrupts. -/
+  type : Nat
+  /-- How many more packets may follow a packet at once, for a device that is fast enough for that. -/
+  burst : Nat
   deriving DecidableEq, Repr
 
 /-- What a command tells the controller about a device. None of it is an address in memory. -/
@@ -609,7 +619,7 @@ structure Shape where
   slot : Nat × Nat × Nat
   /-- The largest packet of the control endpoint. -/
   packet : Nat
-  /-- The two endpoints that a driver of keyboards, mice and hubs may need. -/
+  /-- The two endpoints that a driver of keyboards, mice, hubs and disks may need. -/
   first : Endpoint
   /-- The second one. -/
   second : Endpoint
@@ -642,7 +652,8 @@ structure Host where
   wake : State → Nat
 
 /-- As one of the drivers of section 3. That a keyboard sends nothing for a day is no fault, so a wait
-for its next report has no limit. All other work has one. -/
+for its next report has no limit. Nor has a transfer in bulk: how long a disk may take, the driver of the disk
+knows. All other work has one. -/
 abbrev Host.driver (host : Host) : Driver where
   hardware c := hardware c.chip
   Config := Config
@@ -665,6 +676,10 @@ structure Host.Promise (host : Host) : Prop where
   wakes_in_time : ∀ (c : Config) (h : History host.driver) k work t n most, c.Valid →
     host.driver.Happens c h → h.Accepted k work t n → host.driver.limit c work = some most →
       k ∉ h.finished → host.wake h.state ≤ n + most
+  /-- A slot is given back only when none of its endpoints is at work, and none is asked for anything before the controller
+  took the slot. The standard leaves open what a controller does otherwise. -/
+  disables_idle : ∀ (c : Config) (h : History host.driver), c.Valid → host.driver.Happens c h → ∀ t, t <:+ h.trace →
+    ∀ slot endpoint, 1 ≤ slot → Disables c.chip t slot → ¬ Busy t slot endpoint
 
 end Xhci
 
@@ -894,6 +909,245 @@ structure Machine.Promise (m : Machine) (perPort limit : Nat) : Prop where
   /-- Time makes no act but the end of one: what a device held that is not served any more goes up. -/
   time_acts : ∀ s now a, m.Reaches s → a ∈ (m.time s now).2 →
     (∀ x ∈ m.serves s, x.id ≠ a.1) ∧ ∃ k, a.2 = .up k
+
+/-! ### Disks
+
+One disk, with the protocol of `OdoDrive.Storage`. The xHCI driver moves the bytes, and what it promises holds here too. This is about what is
+said to the disk, and what the caller hears of it. -/
+
+/-- What a caller can want of a disk. Its data is always at the start of the disk's buffer. -/
+inductive Errand where
+  /-- Read so many blocks from the first one on. -/
+  | read (first count : UInt64)
+  /-- Write them. -/
+  | write (first count : UInt64)
+  /-- Everything that was written before is to outlast a loss of power. -/
+  | flush
+  deriving DecidableEq
+
+/-- The command for it. -/
+def Errand.task : Errand → Storage.Task
+  | .read first count => .read first.toNat count.toNat
+  | .write first count => .write first.toNat count.toNat
+  | .flush => .flush
+
+/-- What the driver of a disk is told. Its numbers are words, so that all that can be said to the running code is here. -/
+inductive Told where
+  /-- It is now this late. -/
+  | time (now : UInt64)
+  /-- There is a new disk, with this number and in this slot. -/
+  | plug (id slot : UInt64)
+  /-- The device with this number is gone. -/
+  | gone (id : UInt64)
+  /-- The open transfer, to the disk or from it, is over, and its buffer is free. Either it failed, or so many bytes were moved. The first 64 of a short one
+  from the disk are seen here, and after them, or if it was not short, there may be anything. -/
+  | ended (out : Bool) (moved : Option UInt64) (bytes : Nat → UInt8)
+  /-- The caller wants something. -/
+  | wants (errand : Errand)
+
+/-- A transfer that is asked for. -/
+structure Transfer where
+  /-- The slot of the disk. -/
+  slot : Nat
+  /-- Whether it goes to the disk. -/
+  out : Bool
+  /-- How long it is. -/
+  length : Nat
+  /-- The bytes that go there, if they are not the caller's. -/
+  bytes : Option (List UInt8)
+
+/-- What the caller hears of a disk. -/
+inductive Tiding where
+  /-- It can be used, and has so many blocks of this size. -/
+  | ready (size blocks : Nat)
+  /-- What the caller wanted was done. -/
+  | done
+  /-- It failed. -/
+  | failed
+  /-- The disk cannot be used any more, or its medium is perhaps another one. -/
+  | unready
+  /-- What the caller wants was taken. -/
+  | taken
+  /-- It was not. -/
+  | refused
+  deriving DecidableEq
+
+/-- What the driver of a disk answers. -/
+structure Says where
+  /-- A transfer to begin. -/
+  transfer : Option Transfer
+  /-- Something for the caller. -/
+  tiding : Option Tiding
+  /-- The new disk was taken. -/
+  took : Bool
+  /-- The disk broke the rules or took too long, and is given up. -/
+  gaveUp : Bool
+
+/-- A driver of one disk. -/
+structure Store where
+  /-- Everything it remembers. -/
+  State : Type
+  /-- How it starts, if a command may take so long. -/
+  start : (limit : UInt64) → State
+  /-- One call. -/
+  step : State → Told → State × Says
+  /-- When it has to be told the time, if nothing happens before. -/
+  wake : State → Nat
+
+/-- A command that the disk has answered. -/
+structure Answered where
+  /-- The command. -/
+  command : Storage.Command
+  /-- Whether the disk says that it went well. -/
+  well : Bool
+  /-- Whether all of its data was moved, by the count of the transfer and by what the disk says. -/
+  whole : Bool
+  /-- How much was moved. -/
+  moved : Nat
+  /-- What the disk sent, as far as it was moved. -/
+  bytes : Nat → UInt8
+
+/-- What there was between a driver and a disk. It follows from what the driver was told and what it answered, and from nothing else. -/
+structure Past where
+  /-- The latest time. -/
+  now : Nat := 0
+  /-- The disk that was taken, until it is gone. -/
+  disk : Option UInt64 := none
+  /-- Its slot. -/
+  slot : Nat := 0
+  /-- Whether that disk still keeps the rules. -/
+  good : Bool := false
+  /-- The transfer that is open, and whether it goes to the disk. -/
+  opened : Option Bool := none
+  /-- The command at work, from its first transfer to the answer. -/
+  command : Option Storage.Command := none
+  /-- Since when. -/
+  since : Nat := 0
+  /-- How many of its transfers are over. -/
+  over : Nat := 0
+  /-- How much of its data was moved. -/
+  moved : Nat := 0
+  /-- What the disk sent as that. -/
+  bytes : Nat → UInt8 := fun _ => 0
+  /-- The command that was answered in this very call. -/
+  answered : Option Answered := none
+  /-- What the caller wants, from when it was taken until its end was said. -/
+  errand : Option Errand := none
+  /-- The size of a block and how many there are, as long as the caller can use the disk. -/
+  size : Option (Nat × Nat) := none
+
+/-- A transfer of a disk that keeps the rules is over. First goes the command, whole. Then its data moves, if it has any. Then comes the answer. -/
+def Past.follows (p : Past) (moved : Nat) (bytes : Nat → UInt8) : Past :=
+  match p.command with
+  | none => p
+  | some c =>
+    if p.over = 0 then if moved = 31 then { p with over := 1 } else { p with good := false }
+    else if p.over = 1 ∧ c.length ≠ 0 then { p with over := 2, moved, bytes }
+    else
+      match if moved = 13 then Storage.replyOf ((List.range 13).map bytes) else none with
+      | none => { p with good := false }
+      | some reply =>
+        if reply.tag = c.tag ∧ reply.status < 2 then
+          { p with command := none, answered := some ⟨c, reply.status = 0, p.moved = c.length ∧ reply.residue = 0, p.moved, p.bytes⟩ }
+        else { p with good := false }
+
+/-- The driver is told something. -/
+def Past.hear (p : Past) (told : Told) : Past :=
+  let p := { p with answered := none }
+  match told with
+  | .time now => { p with now := max p.now now.toNat }
+  | .plug .. | .wants _ => p
+  | .gone id => if p.disk = some id then { p with disk := none, good := false } else p
+  | .ended out moved bytes =>
+    if p.opened ≠ some out then p
+    else if p.good = false then { p with opened := none }
+    else match moved with
+      | none => { p with opened := none, good := false }
+      | some moved => { p with opened := none }.follows moved.toNat bytes
+
+/-- It has answered. -/
+def Past.say (p : Past) (told : Told) (says : Says) : Past :=
+  let p := match says.transfer with
+    | none => p
+    | some t => match t.bytes with
+      | none => { p with opened := some t.out }
+      | some b => { p with opened := some t.out, command := Storage.commandOf b, since := p.now, over := 0, moved := 0, bytes := fun _ => 0 }
+  let p := match says.tiding, told with
+    | some (.ready size blocks), _ => { p with size := some (size, blocks) }
+    | some .unready, _ => { p with size := none }
+    | some .done, _ | some .failed, _ => { p with errand := none }
+    | some .taken, .wants e => { p with errand := some e }
+    | _, _ => p
+  let p := if says.gaveUp then { p with good := false } else p
+  match says.took, told with
+  | true, .plug id slot => { now := p.now, disk := some id, slot := slot.toNat, good := true }
+  | _, _ => p
+
+/-- What can have come to pass. -/
+inductive Store.Happens (store : Store) (limit : UInt64) : store.State → Past → Prop where
+  /-- At the start, nothing. -/
+  | start : store.Happens limit (store.start limit) {}
+  /-- One call more. -/
+  | step {s : store.State} {p : Past} (told : Told) : store.Happens limit s p →
+      store.Happens limit (store.step s told).1 ((p.hear told).say told (store.step s told).2)
+
+/-- What the driver may send as a command. Questions move at most 256 bytes. The caller's blocks move only while the caller waits for just that, and
+as many bytes as the caller was told that they have. Nothing else is ever sent. -/
+def Past.Allows (p : Past) (c : Storage.Command) : Prop :=
+  match c.task with
+  | .test => c.length = 0
+  | .sense n | .identify n | .wideSize n => c.length = n ∧ n ≤ 256 ∧ c.sends = true
+  | .size => c.length = 8 ∧ c.sends = true
+  | .read _ count => (∃ e, p.errand = some e ∧ e.task = c.task) ∧ (∃ size blocks, p.size = some (size, blocks) ∧ c.length = count * size) ∧ c.sends = true
+  | .write _ count => (∃ e, p.errand = some e ∧ e.task = c.task) ∧ (∃ size blocks, p.size = some (size, blocks) ∧ c.length = count * size) ∧ c.sends = false
+  | .flush => p.errand = some .flush ∧ c.length = 0
+  | .other => False
+
+/-- What the driver of a disk promises, whatever the disk says. In each line, `p` is what there was until now, with what the driver was just told. -/
+structure Store.Promise (store : Store) : Prop where
+  /-- One transfer at a time, and only with a disk that keeps the rules and is there. It is that disk's slot; no controller has one above 63 here. -/
+  one_transfer : ∀ limit s p told t, store.Happens limit s p → (store.step s told).2.transfer = some t →
+    (p.hear told).opened = none ∧ (p.hear told).good = true ∧ (p.hear told).disk ≠ none ∧ t.slot = (p.hear told).slot % 64
+  /-- A command begins only when the one before was answered. The disk understands it as one that is allowed. -/
+  commands_allowed : ∀ limit s p told t bytes, store.Happens limit s p → (store.step s told).2.transfer = some t → t.bytes = some bytes →
+    (p.hear told).command = none ∧ t.out = true ∧ t.length = bytes.length ∧ ∃ c, Storage.commandOf bytes = some c ∧ (p.hear told).Allows c
+  /-- Every other transfer is the next one of the command at work: its data, as long as the disk was told and in the same direction, and then the answer. -/
+  data_follows : ∀ limit s p told t, store.Happens limit s p → (store.step s told).2.transfer = some t → t.bytes = none →
+    ∃ c, (p.hear told).command = some c ∧
+      ((p.hear told).over = 1 ∧ c.length ≠ 0 ∧ t.length = c.length ∧ t.out = !c.sends ∨
+        (p.hear told).over = (if c.length = 0 then 1 else 2) ∧ t.length = 13 ∧ t.out = false)
+  /-- What is taken from the caller lies on the disk, moves at most 64 KiB, and is the only one. -/
+  taken_inside : ∀ limit s p told, store.Happens limit s p → (store.step s told).2.tiding = some .taken →
+    (p.hear told).errand = none ∧ (p.hear told).opened = none ∧ ∃ e, told = .wants e ∧ ∃ size blocks, (p.hear told).size = some (size, blocks) ∧
+      match e with
+      | .read first count | .write first count => 1 ≤ count.toNat ∧ first.toNat + count.toNat ≤ blocks ∧ count.toNat * size ≤ 65536
+      | .flush => True
+  /-- **Done means done.** The disk has answered just this command, says that it went well, and all of the data was moved. -/
+  done_true : ∀ limit s p told, store.Happens limit s p → (store.step s told).2.tiding = some .done →
+    ∃ e a, (p.hear told).errand = some e ∧ (p.hear told).answered = some a ∧ a.command.task = e.task ∧ a.well = true ∧ a.whole = true
+  /-- The caller hears once how it ended, and no transfer is open then. So the buffer is free. -/
+  ends_once : ∀ limit s p told, store.Happens limit s p →
+    (store.step s told).2.tiding = some .done ∨ (store.step s told).2.tiding = some .failed →
+    (p.hear told).errand ≠ none ∧ (p.hear told).opened = none
+  /-- The size is what the disk has just said, in one of two ways, and one that the driver can use. -/
+  size_said : ∀ limit s p told size blocks, store.Happens limit s p → (store.step s told).2.tiding = some (.ready size blocks) →
+    size ∈ [512, 1024, 2048, 4096] ∧ ∃ a, (p.hear told).answered = some a ∧ a.well = true ∧
+      (a.command.task = .size ∧ 8 ≤ a.moved ∧ blocks = Storage.big ((List.range' 0 4).map a.bytes) + 1 ∧ size = Storage.big ((List.range' 4 4).map a.bytes) ∨
+        (∃ n, a.command.task = .wideSize n) ∧ 12 ≤ a.moved ∧ blocks = Storage.big ((List.range' 0 8).map a.bytes) + 1 ∧ size = Storage.big ((List.range' 8 4).map a.bytes))
+  /-- The caller hears that a disk cannot be used only when nothing is wanted of it, and no transfer is open. -/
+  unready_quiet : ∀ limit s p told, store.Happens limit s p → (store.step s told).2.tiding = some .unready →
+    (p.hear told).size ≠ none ∧ (p.hear told).errand = none ∧ (p.hear told).opened = none
+  /-- When a disk is gone or was given up and no transfer is open, the next look at the time says to the caller that it failed. -/
+  given_back : ∀ limit s p now, store.Happens limit s p → (p.hear (.time now)).good = false → (p.hear (.time now)).opened = none →
+    (p.hear (.time now)).errand ≠ none → (store.step s (.time now)).2.tiding = some .failed
+  /-- A disk is taken only when there is nothing left of the one before. -/
+  took_empty : ∀ limit s p told, store.Happens limit s p → (store.step s told).2.took = true →
+    p.disk = none ∧ p.opened = none ∧ p.errand = none ∧ p.size = none
+  /-- While a command is at work, the driver wants to be called no later than at the end of its limit. -/
+  wakes_in_time : ∀ limit s p, store.Happens limit s p → p.good = true → p.command ≠ none → store.wake s ≤ max p.now (p.since + limit.toNat)
+  /-- And then the disk is given up. -/
+  gives_up : ∀ limit s p now, store.Happens limit s p → (p.hear (.time now)).good = true → p.opened ≠ none →
+    p.since + limit.toNat ≤ (p.hear (.time now)).now → (store.step s (.time now)).2.gaveUp = true
 
 end Usb
 
