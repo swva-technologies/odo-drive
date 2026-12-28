@@ -20,9 +20,9 @@ use odo_drive_nvme::{
     rings_length, Driver, Event, Failed, Job, Nvme, Settings, Submitted, Ticket, PLAIN, ROOM,
 };
 
-use crate::pcie1;
 use crate::sd_machine::{address, now, pending, Counting};
 use crate::vectors::{ensure, Failure};
+use crate::{pcie1, smmu_machine};
 
 /// How long a request may take, in microseconds.
 const LIMIT: u64 = 2_000_000;
@@ -43,16 +43,80 @@ struct Rings([u8; rings_length(BUFFERS)]);
 struct Data([u8; BUFFERS]);
 
 /// The parts of a machine that a caller has to know.
-struct Place {
+pub(crate) struct Place<'a> {
     /// The registers of the controller.
-    registers: usize,
+    pub(crate) registers: usize,
     /// The register of the interrupt controller that shows whether this interrupt is raised, and its bit.
-    pending: (usize, u32),
+    pub(crate) pending: (usize, u32),
     /// How far the device's addresses of the main memory are above ours, and how many bits they have.
-    above: u64,
-    bits: u64,
-    /// What says which memory the disk reaches, if the bridge above it can.
-    guard: Option<pcie1::Guard>,
+    pub(crate) above: u64,
+    pub(crate) bits: u64,
+    /// What says which memory the disk reaches, if there is something above it that can.
+    pub(crate) guard: Option<Guard<'a>>,
+}
+
+/// What stands between a disk and the memory.
+pub(crate) enum Guard<'a> {
+    /// The windows of the bridge above it.
+    Windows(pcie1::Guard),
+    /// An SMMU.
+    Smmu(smmu_machine::Guard<'a>),
+}
+
+/// What a disk is given instead of its buffers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Instead {
+    /// Its rings, and nothing for the buffers.
+    Rings,
+    /// The same, and the buffers belong to another device.
+    Another,
+    /// Nothing at all.
+    Nothing,
+}
+
+impl Guard<'_> {
+    /// Lets the disk reach these two ranges and nothing else.
+    fn open(&mut self, rings: Buffer, buffers: Buffer) -> Result<(), Failure> {
+        match self {
+            Self::Windows(windows) => windows
+                .open(rings, buffers)
+                .map_err(|_| Failure("the windows were refused", 0)),
+            Self::Smmu(smmu) => smmu.open(rings, buffers),
+        }
+    }
+
+    /// Lets it reach nothing.
+    fn close(&mut self) -> Result<(), Failure> {
+        match self {
+            Self::Windows(windows) => windows
+                .close()
+                .map_err(|_| Failure("the bridge is gone", 0)),
+            Self::Smmu(smmu) => smmu.close(),
+        }
+    }
+
+    /// Gives it something else. `false` if this guard knows no other device.
+    fn open_instead(
+        &mut self,
+        what: Instead,
+        rings: Buffer,
+        buffers: Buffer,
+    ) -> Result<bool, Failure> {
+        match (self, what) {
+            (guard, Instead::Nothing) => guard.close()?,
+            (Self::Windows(_), Instead::Another) => return Ok(false),
+            (guard @ Self::Windows(_), Instead::Rings) => guard.open(
+                rings,
+                Buffer {
+                    length: 0,
+                    ..buffers
+                },
+            )?,
+            (Self::Smmu(smmu), Instead::Rings) => smmu.open_rings(rings, buffers, false)?,
+            (Self::Smmu(smmu), Instead::Another) => smmu.open_rings(rings, buffers, true)?,
+        }
+        Ok(true)
+    }
 }
 
 /// Runs everything on the machine with this name. `false` if it has no controller that is known here.
@@ -67,7 +131,7 @@ pub(crate) fn run(name: &str, out: &mut impl Write) -> Result<bool, Failure> {
             guard: None,
         }
     } else if name.contains("nvme-pi5") {
-        let guard = Some(pcie1::turn_on()?);
+        let guard = Some(Guard::Windows(pcie1::turn_on()?));
         Place {
             registers: pcie1::WINDOW,
             pending: pending(0x10_7fff_9000, 219),
@@ -83,7 +147,7 @@ pub(crate) fn run(name: &str, out: &mut impl Write) -> Result<bool, Failure> {
 }
 
 /// Everything on one machine.
-fn on(place: &mut Place, out: &mut impl Write) -> Result<(), Failure> {
+pub(crate) fn on(place: &mut Place<'_>, out: &mut impl Write) -> Result<(), Failure> {
     let mut rings = Rings([0; rings_length(BUFFERS)]);
     let mut data = Data([0; BUFFERS]);
     let mut memory = [0; ROOM];
@@ -119,8 +183,7 @@ fn on(place: &mut Place, out: &mut impl Write) -> Result<(), Failure> {
         };
         let whole = (machine.descriptors.buffer(), machine.buffers[0].buffer());
         if let Some(guard) = &mut place.guard {
-            let opened = guard.open(whole.0, whole.1);
-            opened.map_err(|_| Failure("the windows were refused", 0))?;
+            guard.open(whole.0, whole.1)?;
         }
         let settings = Settings {
             block,
@@ -175,9 +238,7 @@ fn on(place: &mut Place, out: &mut impl Write) -> Result<(), Failure> {
         if let Some(guard) = &mut place.guard {
             kept_out(&mut caller, &lender, disk, guard, whole, out)?;
             // A caller that is done with a disk cuts it off.
-            guard
-                .close()
-                .map_err(|_| Failure("the bridge is gone", 0))?;
+            guard.close()?;
         }
         let _ = writeln!(out, "all is well");
         return Ok(());
@@ -485,28 +546,27 @@ fn stopped<M: Machine>(
     ensure(right, "nothing was read after a stop", 0)
 }
 
-/// The disk is asked to write to memory that its windows do not lead to, as if it did so by itself: once with windows for the rings alone, and
-/// once with none. Not a byte may change there: assumption A10 of `docs/THREAT_MODEL.md`. Then all goes on as before.
+/// The disk is asked to write to memory that it does not reach, as if it did so by itself: once with the rings alone, once while another device has
+/// that memory, and once with nothing. Not a byte may change there: assumptions A10 and A11 of `docs/THREAT_MODEL.md`. Then all goes on as before.
 fn kept_out<M: Machine>(
     caller: &mut Caller<'_, M>,
     lender: &Lender,
     disk: Disk,
-    guard: &mut pcie1::Guard,
+    guard: &mut Guard<'_>,
     (rings, data): (Buffer, Buffer),
     out: &mut impl Write,
 ) -> Result<(), Failure> {
-    let gone = Failure("the windows were refused", 1);
     let all = lender.buffer(0, BUFFERS);
     let one = lender.buffer(0, 0x1_0000);
     let job = disk.job(true, 0x100_0000, one);
-    for with_rings in [true, false] {
+    let mut times = 0;
+    for what in [Instead::Rings, Instead::Another, Instead::Nothing] {
         lender.fill(all, |_| 7);
-        if with_rings {
-            let nothing = Buffer { length: 0, ..data };
-            guard.open(rings, nothing).map_err(|_| gone)?;
-        } else {
-            guard.close().map_err(|_| gone)?;
+        if !guard.open_instead(what, rings, data)? {
+            continue;
         }
+        times += 1;
+        let with_rings = what != Instead::Nothing;
         ensure(caller.hand(job)?.is_some(), "a request was refused", 200)?;
         let since = now();
         let mut end = None;
@@ -516,8 +576,8 @@ fn kept_out<M: Machine>(
         }
         ensure(
             lender.holds(all, |_| 7),
-            "the disk wrote outside of its windows",
-            usize::from(with_rings),
+            "the disk wrote to memory that is not its own",
+            times,
         )?;
         // No write on PCIe is answered. So a disk that has its rings may well say that all went well. Without them it says nothing.
         ensure(
@@ -525,7 +585,7 @@ fn kept_out<M: Machine>(
             "a disk without its rings was heard",
             0,
         )?;
-        guard.open(rings, data).map_err(|_| gone)?;
+        guard.open(rings, data)?;
         while caller.driver.blocks().is_none() {
             ensure(
                 now() - since < 60_000_000,
@@ -536,11 +596,11 @@ fn kept_out<M: Machine>(
         }
         let read = caller.does(job)?;
         let right = read == Some(one.length) && lender.holds(one, fresh(0x100_0000));
-        ensure(right, "nothing was read with the windows open", 200)?;
+        ensure(right, "nothing was read with its own memory back", 200)?;
     }
     let _ = writeln!(
         out,
-        "the disk was kept out of memory that is not its own, twice"
+        "the disk was kept out of memory that is not its own, {times} times"
     );
     Ok(())
 }

@@ -28,7 +28,16 @@ pub(crate) const PI: &str = "-machine raspi5b,pcie2-preinit=on -m 4G";
 const DEVICES: &str =
     "CONFIG_RASPI5=y\nCONFIG_RASPI=y\nCONFIG_XLNX_VERSAL=y\nCONFIG_XILINX_AXI=y\nCONFIG_SPLIT_IRQ=y\n\
      CONFIG_SSI_M25P80=y\nCONFIG_GENERIC_LOADER=y\nCONFIG_ARM_GICV5=y\n\
-     CONFIG_USB_HID=y\nCONFIG_USB_HUB=y\nCONFIG_NVME_PCI=y\nCONFIG_ARM_VIRT=y\n";
+     CONFIG_USB_HID=y\nCONFIG_USB_HUB=y\nCONFIG_NVME_PCI=y\nCONFIG_ARM_VIRT=y\nCONFIG_SBSA_REF=y\n";
+/// What is changed in QEMU: a file, what is there once, and what has to be there. The emulated SMMU works out which of up to 16 first tables of
+/// a second stage an address belongs to, and then drops that number by aligning the address of the table to the size of all of them. So
+/// every address of 512 GiB and above is looked up in the wrong one, and the main memory of `sbsa-ref` is there. Arm's
+/// standard has them side by side. QEMU's main branch had the same fault on 28 December 2026 (decision D88).
+const CHANGE: (&str, &str, &str) = (
+    "qemu/hw/arm/smmu-common.c",
+    "    dma_addr_t indexmask = VMSA_IDXMSK(inputsize, stride, level);\n\n    baseaddr &= ~indexmask;",
+    "    dma_addr_t indexmask = (1 << granule_sz) - 1;\n\n    baseaddr &= ~indexmask;",
+);
 /// How it is configured: nothing that the test does not use.
 const CONFIGURE: &str = "--target-list=aarch64-softmmu --disable-docs --disable-user \
      --without-default-features --enable-tcg --enable-fdt=system --enable-slirp --enable-hmp --without-default-devices \
@@ -49,7 +58,7 @@ pub(crate) fn raspi5b() -> PathBuf {
 pub(crate) fn emulator() -> bool {
     let home = home();
     let stamp = home.join("built");
-    let wanted = format!("{COMMIT}\n{DEVICES}{CONFIGURE}\n");
+    let wanted = format!("{COMMIT}\n{DEVICES}{CONFIGURE}\n{}\n", CHANGE.2);
     if fs::read_to_string(&stamp).is_ok_and(|built| built == wanted) {
         println!("the emulated Raspberry Pis are there");
         return true;
@@ -70,6 +79,7 @@ pub(crate) fn emulator() -> bool {
         && git(&format!("fetch --quiet --depth 1 {REPOSITORY} {COMMIT}"))
         && git("checkout --quiet --force FETCH_HEAD")
         && crate::run(&home, "make", &["setup"])
+        && change(&home)
         && fs::write(home.join("tests/configs/odo-drive.mak"), DEVICES).is_ok()
         && crate::run(&home, "make", &["configure", &configure])
         && crate::run(
@@ -78,6 +88,18 @@ pub(crate) fn emulator() -> bool {
             &["--quiet", "-C", "build", "qemu-system-aarch64"],
         )
         && fs::write(stamp, wanted).is_ok()
+}
+
+/// Makes [`CHANGE`], if the place is as it was.
+fn change(home: &Path) -> bool {
+    let (file, old, new) = CHANGE;
+    let path = home.join(file);
+    let text = fs::read_to_string(&path).unwrap_or_default();
+    if text.matches(old).count() != 1 {
+        eprintln!("{file}: what has to be changed there is not there once");
+        return false;
+    }
+    fs::write(path, text.replace(old, new)).is_ok()
 }
 
 /// Builds the emulator and runs the test program on both machines.

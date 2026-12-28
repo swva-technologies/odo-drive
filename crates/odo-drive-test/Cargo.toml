@@ -27,6 +27,8 @@ usb = ["board"]
 net = ["board"]
 # And for that of an NVMe disk.
 nvme = ["board"]
+# For an emulated machine whose memory begins at 1 TiB.
+high = []
 
 [lints]
 workspace = true

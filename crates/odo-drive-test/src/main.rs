@@ -52,6 +52,9 @@ mod sd_machine;
 mod sd_measure;
 mod sd_written;
 mod smmu;
+mod smmu_hostile;
+#[cfg(target_os = "none")]
+mod smmu_machine;
 mod tree;
 mod usb;
 mod usb_hostile;
@@ -75,6 +78,7 @@ fn all() -> Result<[usize; 8], vectors::Failure> {
     usb_hostile::check()?;
     net_hostile::check()?;
     nvme_hostile::check()?;
+    smmu_hostile::check()?;
     Ok([
         agreed,
         sd::replay()?,
