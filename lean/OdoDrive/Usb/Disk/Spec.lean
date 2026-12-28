@@ -326,4 +326,53 @@ def step (s : Words) : Words :=
     else s
   put s At.wake (waits s)
 
+/-! ## As a machine -/
+
+/-- Eight bytes as a word, the lowest first. -/
+def packed (bytes : Nat → UInt8) (i : Nat) : UInt64 :=
+  let b := fun k => (bytes (8 * i + k)).toNat
+  UInt64.ofNat (b 0 + 256 * b 1 + 65536 * b 2 + 16777216 * b 3 + 4294967296 * b 4 + 1099511627776 * b 5 + 281474976710656 * b 6 +
+    72057594037927936 * b 7)
+
+/-- The words with a call in them. -/
+def called (s : Words) (kind a b c : UInt64) : Words := put (put (put (put s 40 kind) 41 a) 42 b) 43 c
+
+/-- And with what a disk sent. -/
+def filled (s : Words) (bytes : Nat → UInt8) : Words := fun j => if 48 ≤ j ∧ j < 56 then packed bytes (j - 48) else s j
+
+/-- The words for what the driver is told. -/
+def told (s : Words) : Told → Words
+  | .time now => called s 0 now 0 0
+  | .plug id slot => called s 1 id slot 0
+  | .gone id => called s 2 id 0 0
+  | .ended out moved bytes =>
+    called (filled s bytes) 3 (if moved = none then 5 else 6) (4 * get s At.slot + (if out then 1 else 2)) (moved.getD 0)
+  | .wants (.read first count) => called s 4 1 first count
+  | .wants (.write first count) => called s 4 2 first count
+  | .wants .flush => called s 4 3 0 0
+
+/-- The 31 bytes in the words from 32 on. -/
+def bytesOf (s : Words) : List UInt8 := (List.range 31).map fun i => UInt8.ofNat ((s (32 + i / 8)).toNat / 256 ^ (i % 8))
+
+/-- What the caller hears, by its word. -/
+def tidingOf (s : Words) : Option Tiding :=
+  if get s At.news = 0 then none else if get s At.news = 1 then some (.ready (get s At.size).toNat (get s At.blocks).toNat)
+  else if get s At.news = 2 then some .done else if get s At.news = 3 then some .failed else if get s At.news = 4 then some .unready
+  else if get s At.news = 5 then some .taken else some .refused
+
+/-- What the driver says, by its words. -/
+def says (s : Words) : Says where
+  transfer := if get s At.some = 0 then none else
+    some ⟨(s 65).toNat, s 66 = 1, (s 69).toNat, if get s At.wrapped = 0 then none else some (bytesOf s)⟩
+  tiding := tidingOf s
+  took := get s At.taken = 1
+  gaveUp := get s At.verdict = 2
+
+/-- The driver of a disk. News that a transfer was accepted, or is over while its buffer is not free, change nothing, and are left out. -/
+abbrev store : Store where
+  State := Words
+  start limit := put (fun _ => 0) At.limit limit
+  step s what := (step (told s what), says (step (told s what)))
+  wake s := (get s At.wake).toNat
+
 end OdoDrive.Usb.Disk
