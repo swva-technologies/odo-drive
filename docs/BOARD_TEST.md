@@ -3,7 +3,7 @@
 
 QEMU shows that the driver talks to a controller as the standard says. It cannot show timing, the electrical
 side, caches, or a write that comes late. These tests are for a Raspberry Pi 5, and nobody has run them yet.
-There is one for the SD card, one for USB and one for Ethernet. That for the SD card also runs on a Raspberry Pi 4: see
+There is one for the SD card, one for USB, one for Ethernet and one for an NVMe disk. That for the SD card also runs on a Raspberry Pi 4: see
 [below](#the-sd-card-on-a-raspberry-pi-4).
 
 ## The SD card
@@ -106,7 +106,7 @@ A real Raspberry Pi 4 is the only one that can show whether the pauses suffice (
 only at times. On either board it also shows whether the controller takes words of 32 bits everywhere (decision D68). The Raspberry Pi 5's Linux
 does not use it so.
 
-The programs for USB and Ethernet refuse to run on a Raspberry Pi 4.
+The programs for USB, Ethernet and NVMe refuse to run on a Raspberry Pi 4.
 
 ## USB
 
@@ -157,6 +157,35 @@ whoever gave it, and 200 requests for an address to everybody.
 Try it at 1000, 100 and 10 Mbit/s, if there is a switch that can be set. Still to measure, with a caller that has interrupts and
 caches: the time and the processor load of frames of 60 and of 1,514 bytes in each direction, and how many are lost.
 
+## An NVMe disk
+
+**The disk loses its first 4 GiB.** Use one with nothing on it that matters. It needs the serial cable, an adapter for the Raspberry Pi 5's PCI Express connector, and a
+disk of 8 GB or more in it. The disk keeps its power during the whole test.
+
+1. `cargo xtask board` makes `target/board/nvme/kernel_2712.img` and `target/board/card.img`. Write the second to the disk with `dd`, as it is, for example
+   under Raspberry Pi OS. **The program writes only where it first read what this put there,** so it leaves a disk alone that was not prepared. Write it again before
+   each run.
+2. Put the first on an SD card with a FAT partition that holds the Pi's firmware files, beside the `config.txt` from above. The Pi has to start from that card.
+3. Turn the Pi on.
+
+| Line | Means |
+|---|---|
+| a line about the bridge or the link, and `it failed` | the connector could not be turned on. Is the adapter seated, and does the disk have power? Tell the maintainer what the line says |
+| `the controller was refused`, after a reason | the controller says something of itself that was not expected. `Commands` can mean that its registers do not answer |
+| `Format { block: 4096, … }` | the disk has blocks of 4,096 bytes. The program begins again with them |
+| `no such disk` | it keeps other bytes beside its blocks, or has a size that is not served. It has to be formatted in another way |
+| `a disk with … blocks …, … bytes at once` | it started. Compare the size with the label. **Write down both numbers** |
+| `other blocks were read`, before anything else went well | the disk was not prepared. Nothing was written |
+| `… calls in 2 seconds in which nothing happened` | up to 4 are right. If the run ends here with a large number, the interrupt does not go down. **Write it down** |
+| `the controller was stopped 20 times, …` | the late write, assumption A3. If none of them had moved blocks, the test showed nothing |
+| `a write came after the end` | **the driver must not be used with this disk,** and the maintainer has to know |
+| `all is well` | the end |
+
+Then run `cargo xtask disk /dev/…` on a computer with the disk in it. It compares the disk with what must be on it, and only reads.
+
+Try disks of different makers: the emulated one says nothing about them. Still to measure, with a caller that has interrupts and caches: the time and the processor load of
+requests of 4 KiB and 1 MiB, one at a time and many at once, and how long the disk takes to start again after a reset.
+
 ## What is not known of these boards
 
 Read in Raspberry Pi's Linux and not seen: that the controller says the same of itself as in QEMU's model, that its clock
@@ -169,3 +198,7 @@ queues the controller has, and how it shows that receiving has stopped.
 For the Raspberry Pi 4, read in Linux and not seen: that the clock of the controller runs at 100 MHz when the firmware is done, that interrupt 126
 shows as pending to a program at EL2, that the firmware lets this program switch the slot, and that its memory at `0x100000` is free for
 the questions to the firmware.
+
+For NVMe on the Raspberry Pi 5, read in Linux and not seen: the whole way in which `crates/odo-drive-test/src/pcie1.rs` turns on the connector, with its order, its waits and the
+tuning of the wires for a clock of 54 MHz; that the memory is at `0x1000000000` there; and that interrupt 251 shows as pending to a program at EL2. The emulated
+board accepts an order that a real one may not.

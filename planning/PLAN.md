@@ -1,11 +1,12 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Plan
 
-The order of work for version 0.1.15 and after. Steps run in order, and each starts when the one before is
+The order of work for version 0.1.16 and after. Steps run in order, and each starts when the one before is
 merged. The numbers are the order.
 
-**Status: step 10 is merged, and step 11 is under review. All three drivers are proved, and each runs on at least two emulated
-machines and on the emulated Raspberry Pi 5. That for SD cards also runs on an emulated Raspberry Pi 4. None has run on a real board.**
+**Status: step 11 is merged, and step 17 is under review. The maintainer paused steps 12 to 16 on 28 December 2026: other kinds of
+controllers come before more hardware of the Raspberry Pi. All four drivers are proved, and each runs on at least two emulated
+machines, one of them the emulated Raspberry Pi 5. That for SD cards also runs on an emulated Raspberry Pi 4. None has run on a real board.**
 
 | Step | Result | Status |
 |---|---|---|
@@ -19,19 +20,20 @@ machines and on the emulated Raspberry Pi 5. That for SD cards also runs on an e
 | 8 | Three gaps in the shared statements: stores under the controller's eyes, a context at zero, unknown registers | merged |
 | 9 | The models compared with Linux and QEMU, and the multiple of 128 MiB | merged |
 | 10 | The chips of [`docs/SOURCES.md`](../docs/SOURCES.md) that do not follow their standard, as proved settings | merged |
-| 11 | Raspberry Pi 4: SD card. The steps from here on are in [`RASPBERRY_PI.md`](RASPBERRY_PI.md) | in review |
-| 12 | Raspberry Pi 4: USB | planned |
-| 13 | Raspberry Pi 4: Ethernet, a new driver for Broadcom's GENET | planned |
-| 14 | SD cards without DMA, for the Pi 3 and older | planned |
-| 15 | USB on a DWC2, for the Pi 3 and older | planned |
-| 16 | The wired network of the Pi 2 and Pi 3, which is a USB device | planned |
+| 11 | Raspberry Pi 4: SD card. The steps from here on are in [`RASPBERRY_PI.md`](RASPBERRY_PI.md) | merged |
+| 12 | Raspberry Pi 4: USB | paused |
+| 13 | Raspberry Pi 4: Ethernet, a new driver for Broadcom's GENET | paused |
+| 14 | SD cards without DMA, for the Pi 3 and older | paused |
+| 15 | USB on a DWC2, for the Pi 3 and older | paused |
+| 16 | The wired network of the Pi 2 and Pi 3, which is a USB device | paused |
+| 17 | NVMe disks | in review |
 
 ## The three layers
 
 | Layer | What it is here |
 |---|---|
-| Device class | what a caller asks for: blocks of a card, acts of a keyboard or mouse, frames. `odo-drive-sd`, `odo-drive-usb`, `odo-drive-net` |
-| Controller | SDHCI, xHCI, GEM. Proved for every configuration that `Valid` accepts. A core reads what the controller says of itself and makes the configuration, or refuses with a reason |
+| Device class | what a caller asks for: blocks of a card or a disk, acts of a keyboard or mouse, frames. `odo-drive-sd`, `odo-drive-usb`, `odo-drive-net`, `odo-drive-nvme` |
+| Controller | SDHCI, xHCI, GEM, NVMe. Proved for every configuration that `Valid` accepts. A core reads what the controller says of itself and makes the configuration, or refuses with a reason |
 | Board part | clocks, resets, the link chip and known faults, as data that a core turns into writes of the board's own registers. These have a type of their own and never carry an address for the device |
 
 A layer is a module until a second controller needs it to be a crate.
@@ -351,6 +353,60 @@ review found that the driver, the model and the test had the codes 24 and 25 mix
 **What the stand-ins show.** With the right setting nothing goes wrong. When the driver takes such a chip for a standard one and has long
 addresses, the stand-in finds itself in other memory, for each of the four kinds. No such chip was tested.
 
+## Step 17: NVMe disks
+
+The maintainer chose this on 28 December 2026. It reads, writes and flushes, and says how large the disk is. That is what the SD card
+driver does, too.
+
+| Row | Work | Needs |
+|---|---|---|
+| 17.1 | What the controller follows: `lean/OdoDrive/Hardware/Nvme/`. The promises: `Nvme.Disk.Promise` | |
+| 17.2 | The core that judges the controller | 17.1 |
+| 17.3 | The driver as a specification: the start, the lists of pages, the requests and the way back after a failure, with proof | 17.1 |
+| 17.4 | Its core and proof | 17.3 |
+| 17.5 | `odo-drive-nvme` | 17.4 |
+| 17.6 | Tests on both machines, hostile controllers, planted faults | 17.5 |
+| 17.7 | Measurements, and the board test | 17.6 |
+| 17.8 | Not built: more queues, more than one namespace, discarding blocks, a normal shutdown. Only if Odo asks for it | |
+
+**What it measured.** Instructions under QEMU, `cargo xtask image`, on 28 December 2026. They are no times.
+
+| Work of the core for a request, in a queue of 16 | Compiled from Lean | Written in Rust |
+|---|---|---|
+| Take a read of 4 KiB | 442 | 802 |
+| Take a read of 1 MiB, in one buffer | 452 | 812 |
+| From the interrupt to the end of a read | 423 | 372 |
+| Take a write of 4 KiB | 454 | 802 |
+| From the interrupt to the end of a write | 420 | 304 |
+
+In a queue of 64 it takes 970 to 982 instructions to take one, and as many as before until it is over: each new buffer is compared with those that are out.
+The test fails if the core takes more than half as many again as the Rust version.
+
+| The whole driver, for a read of 4 KiB | Instructions | The bare accesses, with their addresses checked |
+|---|---|---|
+| One at a time | 3,846 | 448 |
+| Four at once | 2,848 for each | 351 for each |
+
+| Size | |
+|---|---|
+| Machine code of the cores | 7,112 bytes |
+| The cores in Lean | 551 lines |
+| What they have to do, in Lean: the specifications and the hardware | 931 lines |
+| Proofs: that the specifications keep the promises, and that the cores are the specifications | 3,232 and 1,945 lines |
+| The driver in Rust | 548 lines |
+
+**What this says.**
+
+- **A large request costs as much as a small one.** The lists of pages are written once, when the driver starts, and a request only
+  points into them (decision D72).
+- **Most of the whole driver's instructions are not the core's,** as with Ethernet: they go into the lists of actions. A command has 16
+  words, and each goes through the list.
+- **The second machine found a fault.** The driver told the controller at each start that it had read no answers yet. The
+  standard has a controller count a doorbell with an old value as an error, and QEMU 8.2.2 then loses count of its interrupts and never lowers the
+  line. The newer QEMU of the Raspberry Pi did not mind. No promise was broken. The hostile controllers now refuse it too (decision D77).
+- **Planting faults found a gap in the tests.** Nothing noticed when the time of a request began too early. A test of its own does now.
+- **About 9 lines of proof** stand for each line of the cores.
+
 ## Machines for the tests
 
 Each driver has at least two. All exist, so nothing has to be left out of the brief.
@@ -360,6 +416,7 @@ Each driver has at least two. All exist, so nothing has to be left out of the br
 | SD card | `raspi5b` of `swva-technologies/rpi5_machine` | `xlnx-versal-virt` of the same QEMU, SDHCI version 3 with ADMA2 and long addresses | both, with this driver. Also on `raspi4b`, a Raspberry Pi 4 whose controller takes only words of 32 bits, has short addresses and no SDR104, and loses writes that come too soon |
 | USB | `virt` with `qemu-xhci` on PCI | `xlnx-versal-virt`, an xHCI inside a DWC3 as in RP1 | both, with this driver. Also on `raspi5b`, with each of the two controllers in its chip RP1 |
 | Ethernet | `xlnx-versal-virt`, GEM with two queues and long addresses | `xlnx-zcu102`, another revision of it, on Cortex-A53 | both, with this driver. Also on `raspi5b`, in its chip RP1 |
+| NVMe | `virt` with `nvme` on PCI, blocks of 512 bytes and requests of up to 1 MiB | `raspi5b` with `nvme` in its PCI Express connector, blocks of 4,096 bytes and requests of up to 512 KiB | both, with this driver, by the QEMU of `rpi5_machine`. That of Ubuntu 24.04, 8.2.2, crashes at times when a disk is stopped at work |
 
 Cards on `virt` with `sdhci-pci` add a controller that has short addresses only.
 
@@ -374,6 +431,7 @@ board got into the driver. They do not show that it works on other silicon. The 
 | xHCI in Versal | only 2 device slots. So there is one hub there, and the mouse takes the keyboard's place. On `virt` there are two hubs in a row |
 | DWC3 | its own registers mostly just hold what was written |
 | GEM | the link chip is simple, and there is no delay between a clock change and its effect |
+| NVMe | both machines have the same model of a disk. What differs is the way to it: the bridge, the addresses, the interrupt and the settings of the disk. It answers in order more often than a real disk, and its reset takes no time |
 | RP1 in `raspi5b` | Its GEM and its DWC3 are QEMU's own models with the board's numbers. What the GEM says of its configuration is a guess there. The link chip answers without its reset and its clock, and nothing is known of the pins |
 
 **Hostile devices** come from a generator with a fixed seed, in the test program. It stands in for registers
@@ -410,8 +468,9 @@ in Odo's pull request #43, at commit `4531bc9`. They were not yet on its `main`.
 
 | Question | Closes in |
 |---|---|
-| How long a request takes, and whether the three drivers work on a real Raspberry Pi 5 | `docs/BOARD_TEST.md` |
+| How long a request takes, and whether the four drivers work on a real Raspberry Pi 5 | `docs/BOARD_TEST.md` |
 | Whether an SD card runs at 1.8 volts, how fast it is, and whether the controller has to be tuned again as it warms up | `docs/BOARD_TEST.md` |
 | Whether each of RP1's USB controllers has its two ports for USB 2 before the one for USB 3. In the emulated one they come after it. The controller says it itself, and the test reads it there | `docs/BOARD_TEST.md` |
 | Whether a GEM can still write a frame after it says that receiving is off | `docs/BOARD_TEST.md`. RP1's data sheet does not say it |
 | How many queues RP1's GEM has, and how far it reads ahead | `docs/BOARD_TEST.md` |
+| Whether a real NVMe disk works, and whether it writes late after it says that it stands still | `docs/BOARD_TEST.md` |

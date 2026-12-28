@@ -43,6 +43,9 @@ For the Ethernet driver it is a `Board` of `odo-drive-net`, which is data too:
 | `pins` | what goes into the register for the pins to the link chip |
 | `fixes` | up to 4 registers of the link chip: what is written first, which bits are then kept, and which are set |
 
+For the NVMe driver there is one number: the `reach` in its `Board`. It is 64 with `PLAIN`, and 48 with `NITRO`. All else that differs between
+boards is PCI, which is the caller's.
+
 ## How to add one
 
 1. Look up in the board's device tree and in its Linux driver what the controller needs beside the standard. Read
@@ -54,8 +57,8 @@ For the Ethernet driver it is a `Board` of `odo-drive-net`, which is data too:
    and for Ethernet one to that of `odo-drive-net`.
 4. If it needs something else, such as another order of steps or a register that must be read first, it does not fit.
    Tell the maintainer. That is a new field in the configuration, with a promise about it, and not a second driver.
-5. Add the machine to `run` in `crates/odo-drive-test/src/sd_machine.rs`, `usb_machine.rs` or `net_machine.rs`, and to
-   `xtask/src/machines.rs`, `user.rs` or `network.rs` if QEMU has it.
+5. Add the machine to `run` in `crates/odo-drive-test/src/sd_machine.rs`, `usb_machine.rs`, `net_machine.rs` or `nvme_machine.rs`,
+   and to `xtask/src/machines.rs`, `user.rs`, `network.rs` or `disks.rs` if QEMU has it.
 6. Name it in [`HANDOVER.md`](HANDOVER.md), with how it was tested.
 
 ## Shown on several machines
@@ -85,5 +88,14 @@ All run the same program, byte for byte, with the same driver in it: `cargo xtas
 | Lines of code for it | 6 | 0 | 30 |
 | Lines of proof for it | 0 | 0 | 0 |
 | Run | yes, emulated | yes, emulated | yes, emulated |
+
+| NVMe | QEMU's `virt` | Raspberry Pi 5 |
+|---|---|---|
+| Controller | QEMU's `nvme`, on PCI | the same, in the PCI Express connector |
+| Board part | `PLAIN` | `PLAIN` |
+| Lines of code for it | 0 | 0 |
+| Lines of proof for it | 0 | 0 |
+| In the test program | its address and its interrupt | the same, and 150 lines that turn on the connector |
+| Run | yes, emulated | yes, emulated |
 
 On a real Versal board, high speed may need delays that its platform controller sets. That was not looked at.

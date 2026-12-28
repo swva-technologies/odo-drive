@@ -76,6 +76,15 @@ technical choice made while planning; the maintainer can change any of them. Num
 | D68 | The SD card driver writes and reads registers only as words of 32 bits, on every controller. Registers that share a word are written together. The configuration has no field for it | Default |
 | D69 | While the card's clock is off or at most 400 kHz, a pause of 10 microseconds follows each write to a register, on every controller. The caller supplies the pause (duty C14) | Default |
 | D70 | Where a controller has SDR50 and no SDR104, the card is asked for SDR50. This changes D50 | Default |
+| D71 | NVMe uses one queue of 16, 32, 48 or 64 entries for requests, beside the admin queue, and the first namespace only | Default |
+| D72 | The addresses of all pages for buffers are written into lists once, when the driver starts. A request points into them | Default |
+| D73 | The caller says how large a block of the disk is, and the driver checks it before it takes a request. The caller can ask again with the size that the disk gave | Default |
+| D74 | If one request takes too long, all of them end and the controller is started again. The command to give up one request is not used | Default |
+| D75 | The driver sets up no interrupt. It looks at the queue at each call, and asks to be called once a second when nothing is open | Default |
+| D76 | A flush is about the writes that were over when it was handed over. Requests that are open at one time have no order | Default |
+| D77 | A doorbell gets only values that it does not have | Default |
+| D78 | A list of pages that reaches the last place of its page may lead anywhere in the model. The driver never makes one | Default |
+| D79 | Both machines for NVMe are run by the QEMU that is built from source, which got `virt` for it | Default |
 
 ## D7: a core that lists actions
 
@@ -314,3 +323,39 @@ more states. The caller supplies the pause, because only it has a clock. A drive
 The way to 1.8 volts is the same for SDR50 and SDR104: only the speed that the card is asked for first differs. Up to 0.1.14 the driver
 went that way only for SDR104. Now it reads both bits, and asks for the faster one that the controller has. The controller is tuned for SDR50 also
 where it says that this is not needed, which does no harm.
+
+## D72: lists that are written once
+
+A command names two addresses. If a request has more pages than that, the second is the address of a list of the others. Most drivers write a
+list for each request. Here the memory for buffers is one range, so its pages follow each other, and one list of them all serves every request: the command
+points to the place in it where the request goes on. Then nothing that a controller may be reading is ever written again, the
+proof has one fact about lists and not one for each request, and a request of 1 MiB costs what one of 4 KiB does.
+
+A list may not go on in another page (decision D78). So each page of lists holds the addresses of 512 pages, and the next one begins 256 pages later. Any
+1 MiB lies whole in one of them. This takes 4 KiB for each MiB of buffers, written in small pieces so that no call takes long.
+
+## D73: the size of a block
+
+The controller moves as many bytes as the blocks of the disk have. If the driver took them for smaller, the device would go past the end of a buffer. So
+the size is part of the main theorem, and `format_checked` promises that no request is taken before the disk has said the same. A disk that says
+otherwise, or that keeps other bytes beside its blocks, is `unfit`: the controller is stopped, and the caller hears the size. A controller that lies about it is
+outside of what any driver can check (assumption A1).
+
+## D74: one way to handle an error, again
+
+The standard has a command that asks a controller to give up another one. It need not do so, and its answer does not end the first. A reset ends everything
+for certain. The price is that one slow request costs all others that are open. They fail, and the disk is back after the reset. Any answer that
+the driver did not expect ends in the same way.
+
+## D77: a doorbell with an old value
+
+The standard lists it among the errors of a doorbell that the value is the one written before. A doorbell is 0 after a reset, and the driver wrote 0 to
+the one for answers at each start. QEMU 8.2.2 then counted its interrupts wrongly and never lowered the line. Newer ones do not mind. Linux writes a doorbell only when there
+is something new. Now the driver does so too, and the stand-in for the controller refuses the other. This is not among the promises, because
+it is not about memory.
+
+## D78: the last place of a list
+
+By the standard, the last address in a page of a list is that of another list only if there are more pages than places. Some controllers take it for
+one in any case: Linux keeps lists away from the end of a page for one by O2 Micro (`NVME_QUIRK_DMAPOOL_ALIGN_512`). So
+the model lets a controller go anywhere from such a list. The driver's lists never reach that place, and this needs no setting.

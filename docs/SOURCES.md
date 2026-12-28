@@ -14,6 +14,9 @@ with sources that this project did not write.
 | Linux 6.18: `sdhci-iproc.c`, `gpio-raspberrypi-exp.c`, `bcm2835-mailbox.c`, `bcm2711*.dts*` | the Raspberry Pi 4, on 28 December 2026 |
 | Raspberry Pi's Linux, branch `rpi-6.18.y`: `sdhci-brcmstb.c`, `rp1.dtsi` and what they use | the board parts |
 | QEMU at the commit that `rpi5_machine` pins: `sdhci.c`, `sd.c`, `cadence_gem.c`, `hcd-xhci.c`, `dev-hub.c`, `dev-hid.c` | in what order a controller reads, and what it writes back |
+| Linux: `include/linux/nvme.h`, `drivers/nvme/host/core.c`, `pci.c`, `nvme.h`, and for the connector of the Raspberry Pi 5 `pcie-brcmstb.c`, `reset-brcmstb.c`, `reset-brcmstb-rescal.c` and `bcm2712.dtsi` of 6.18 | NVMe, on 28 December 2026 |
+| QEMU at the commit that `rpi5_machine` pins, and 8.2.2: `hw/nvme/ctrl.c`, `include/block/nvme.h` | the same: when a controller takes a command, what it does with a doorbell, and what a reset clears |
+| NVM Express: the base specification 2.0e in part, and the transport over PCI Express 1.0d | the same. Only the first 120,000 characters of the first could be read, so what comes later is known from Linux and QEMU |
 | AMD's list of registers for the Zynq UltraScale+ | the design register of the GEM |
 | The SD Host Controller Simplified Specification 3.00 and 4.20, in part | Transfer Mode, Command and the map of the registers |
 
@@ -29,10 +32,14 @@ was not taken as a source. Neither the xHCI standard nor a full manual of the GE
 - **Bit 26 of a GEM's transmit descriptor,** a late collision, is in neither Linux nor QEMU. It ends a request with a failure and leads to no
   address.
 
+- **NVMe, added later:** its registers, commands, bits and orders were compared by reading, not by a script. The driver, the model and the stand-in share the author, so
+  QEMU's disk is the only check from outside. It found one fault (decision D77). What a controller does when it is told to run while it is not yet
+  stopped is not defined. The driver waits first, as Linux does.
+
 ## Controllers that do not follow their standard
 
 Linux has special cases for some controllers. For those that concern memory, `lean/OdoDrive/Hardware/` says what they do, and the main
-theorem holds for them with the right setting (decisions D65 to D69). **Only the BCM2711 is on a board that has a board part here,** and none was tested on
+theorem holds for them with the right setting (decisions D65 to D69 and D78). **Only the BCM2711 is on a board that has a board part here,** and none was tested on
 real hardware: only stand-ins that do the same. The drivers cannot tell them apart by their registers, so whoever adds a board has to
 look. This list is what was found in Linux 6.18 and 7.4, and it is not complete.
 
@@ -46,6 +53,8 @@ look. This list is what was found in Linux 6.18 and 7.4, and it is not complete.
 | xHCI: the VL805 again, and Zhaoxin 9202 and 9203 | reads up to 4 entries ahead, past the end of a ring | nothing. Every controller may do that in the model, up to 256 entries |
 | SDHCI: Broadcom BCM2711, the Raspberry Pi 4 | takes only accesses of 32 bits, and loses a write that comes within two periods of the card's clock after another to the same register | nothing beside a pause (duty C14): the driver does so on every controller (decisions D68 and D69) |
 | SDHCI: NXP eSDHC on i.MX, Samsung S3C, TI OMAP, Nvidia Tegra | some take the length zero for nothing, where the standard has 65,536 bytes | use buffers shorter than 64 KiB, or requests fail |
+| NVMe: Amazon's, PCI vendor `1d0f`, devices `0061`, `0065`, `8061`, `cd00`, `cd01` and `cd02` | uses 48 bits of an address | say `NITRO`. The driver then takes only memory below 256 TiB |
+| NVMe: O2 Micro, PCI `1217:8760`, as in some Steam Decks | seems to take the last address in a page of a list for that of another list, also when it is not | nothing: the driver's lists never reach that place (decision D78). Only a real disk can show that this is all |
 
 **What the settings do not cover.** Linux notes that the uPD72020x can make further accesses when its registers are changed while it
 stands still, and does not say where they go. The model has no such accesses. Below 4 GiB with duty C12 they should reach nothing that

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Threat model
 
-The shared part and the three drivers are built. This says what the drivers protect, from whom, and where
+The shared part and the four drivers are built. This says what the drivers protect, from whom, and where
 the proofs stop.
 
 ## What is protected
@@ -19,6 +19,7 @@ for a request that was not made.
 |---|---|---|---|
 | A USB device | every descriptor, report and answer; its silence; when it is plugged in and out | memory; another device's keys; a driver that hangs | proved readers, limits on time and on devices per port. It costs itself and what is plugged into it |
 | An SD card | its registers, its data, its silence | requests outside the card, a request that never ends | a proved reader of its size; every request has a limit |
+| An NVMe disk | every answer, its size, its silence. It is its own controller: see below | requests outside the disk, a request that never ends, a wrong size of its blocks | a proved check of its size and of the size of its blocks; every request has a limit |
 | Whoever sends frames | every byte and length on the wire | a frame longer than its buffer | a proved check of the length that the controller reports |
 | Shared memory that changes | every word, at any time | a check of one value and the use of another | each word is read once, copied, and then checked. Double reads of a word and of a register are planted, and the tests have to catch them |
 | A controller that reports nonsense | every register and every completion | memory; confusion between requests | the proofs take any value as an answer. A completion counts only for an open request, once |
@@ -39,7 +40,7 @@ Each is a named assumption and a part of the statements' meaning. None is an axi
 | A5 | The Rust part, `carry.rs` and what it calls in `odo-drive-core`, carries out each action as `Action` in `Promises/Spec.lean` describes it: in order, words of a descriptor whole and in the stated order, with the barriers and cache operations that the configuration asks for. It gives an answer to the core before it does anything else | the tests of the order, the barriers and the single reads. Whether the cache operations suffice needs a machine that does not snoop, and QEMU has none |
 | A6 | A bus address in the grant leads to the memory that the caller means, and to nothing else | the caller, or the firmware that set up the bridge |
 | A7 | Lean's kernel and its three standard axioms, its compiler to C, the C compiler, the linker and Rust | |
-| A8 | A controller that finds a descriptor to be the driver's does not use its other words. Before it uses them it reads the word that says whose it is again, or reads it first | a controller that reads the words of a descriptor in another order and does not look again |
+| A8 | A controller that finds a descriptor to be the driver's does not use its other words. Before it uses them it reads the word that says whose it is again, or reads it first. An NVMe controller reads no entry of a queue that its doorbell has not handed over | a controller that reads the words of a descriptor in another order and does not look again |
 | A9 | An SD card's controller takes every write to a register. Some lose one that follows another too soon while the card's clock is slow. Ten microseconds after the one before, or with a fast clock, none is lost | a register that does not hold what was written. The driver does not read them back |
 
 **A8 is all that is left to assume about descriptors that change.** The drivers store nothing where the controller may be
@@ -120,6 +121,22 @@ for the end of receiving. The driver waits for that, and then for the bit that s
 - **The link chip** can say anything. It decides about the speed and about whether there is a link, and nothing else.
 - **A flood of frames** keeps the driver busy for as long as buffers for receiving are there. One call handles each buffer once
   at most, unless the caller hands over new ones. How many it hands over is the caller's to say.
+
+## The NVMe driver
+
+- **The disk and its controller are one device.** What a USB device or a card says goes through a controller that is trusted for A1 to A3.
+  Here the one that is trusted is the device that somebody plugs in. **A hostile disk can read and write whatever its way to the memory lets it.** Only an SMMU,
+  or a bridge that opens no more than the driver's memory, stops that. The main theorem says that the driver never sends it there.
+- **One answer is trusted to end a request** (A3): a new entry with its number in the queue of answers, or the sign that the controller stands
+  still. A disk that lies there writes to a buffer that its caller has back.
+- **An answer to no open request** stops the controller and starts it again. So does an answer that is not as the standard says.
+- **The size of a block** is what the disk says (decision D73). One that says a smaller size than it uses goes past the end of a buffer. This is
+  part of A1.
+- **A disk that lies while it starts** can be called `unfit` when it is not. The driver then does nothing more, and the caller has to begin
+  again. That is meant: a disk that changes its mind about its blocks must not be used.
+- **One slow request costs all that are open** (decision D74). Who shares a disk between guests has to know that.
+- **There is no normal shutdown.** Before the power goes, hand over a flush and wait for it. Some disks take longer to start after that, and count an unsafe
+  shutdown.
 
 ## What is not covered
 

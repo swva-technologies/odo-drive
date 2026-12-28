@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: MIT -->
 # The Raspberry Pi family
 
+**The maintainer paused steps 12 to 16 on 28 December 2026.** Other kinds of controllers come first: [`PLAN.md`](PLAN.md).
+
 Which Raspberry Pis the drivers serve, what each still needs, and how that is built. The steps are numbered on from
 [the plan](PLAN.md), which has their status. The maintainer asked on 27 December 2026 for the Pi 4 next, and then the whole family.
 The rules of the plan hold: a driver is for a kind of controller, no theorem names a board, and a step starts when the one
