@@ -415,6 +415,18 @@ theorem shifted {a b : UInt64} {A B : Nat} (ha : a.toNat = A) (hb : b.toNat = B)
     (a <<< b).toNat = A * 2 ^ B := by
   rw [UInt64.toNat_shiftLeft, ha, hb, Nat.mod_eq_of_lt h1, Nat.shiftLeft_eq, Nat.mod_eq_of_lt h2]
 
+theorem roots_toNat {m : M} (b : (m.words 12).toNat ≤ 43) : (roots m).toNat = 2 ^ ((m.words 12).toNat - 39) := by
+  have p : 2 ^ ((m.words 12).toNat - 39) ≤ 2 ^ 4 := Nat.pow_le_pow_right (by decide) (by omega)
+  unfold roots
+  dsimp only
+  to_nat []
+  split
+  · next c => rw [Nat.sub_eq_zero_of_le c]; rfl
+  · next c =>
+    have d : (m.words 12 - 39).toNat = (m.words 12).toNat - 39 :=
+      UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr (by simp only [UInt64.reduceToNat]; omega))
+    rw [shifted (lit 1) d (by omega) (by simp only [UInt64.reduceToNat]; omega)]; exact Nat.one_mul _
+
 section config
 
 variable (h : Is w m s e l n)
@@ -442,15 +454,7 @@ theorem Is.roots (k : (configOf w).Shaped) : (roots m).toNat = (configOf w).root
   have b := k.2.1
   have p : 2 ^ ((configOf w).memory.addressBits - 39) ≤ 2 ^ 4 := Nat.pow_le_pow_right (by decide) (by omega)
   refine ⟨?_, Nat.two_pow_pos _, p⟩
-  unfold Smmu.roots OdoDrive.Smmu.Config.roots
-  dsimp only
-  to_nat [h.c_bits]
-  split
-  · next c => rw [Nat.sub_eq_zero_of_le c]; rfl
-  · next c =>
-    have d : (m.words 12 - 39).toNat = (configOf w).memory.addressBits - 39 := by
-      rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr (by rw [h.c_bits]; simp only [UInt64.reduceToNat]; omega)), h.c_bits]; rfl
-    rw [shifted (lit 1) d (by omega) (by simp only [UInt64.reduceToNat]; omega)]; exact Nat.one_mul _
+  rw [roots_toNat (by rw [h.c_bits]; exact b.2), h.c_bits]; rfl
 
 theorem Is.entry (k : (configOf w).Shaped) {x : UInt64} {X : Nat} (hx : x.toNat = X) (bX : X < 2 ^ 20) :
     (entry m x).toNat = (configOf w).entry X := by
