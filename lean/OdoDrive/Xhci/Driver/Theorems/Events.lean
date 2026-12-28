@@ -78,13 +78,13 @@ theorem follows_prepared (z : c.Sizes) (k : t.Kept (Allows c)) {p : Place} (h : 
   exact r.follows h k
 
 /-- **A device is disabled.** Then nothing leads to its buffers any more. -/
-theorem free_disabled (z : c.Sizes) (k : t.Kept (Allows c)) {y : Loan Work} {slot lane cycle : Nat} {l : Lane}
+theorem free_disabled (z : c.Sizes) (k : t.Kept (Allows c)) {y : Loan Work} {slot lane cycle target : Nat} {l : Lane}
     {at_ a b d e x1 x2 x3 : Nat} (h : Lent c t slot lane l y) (new : New t at_ [a, b, d, e]) (he : wide a b = c.base + 2048)
-    (h1 : kind e = 33) (h2 : bits d 24 8 = 1) (hc : cycle ≤ 1)
-    (hh : Holds c t 128 [x1, x2, x3, last 10 0 cycle + 2 ^ 24 * slot]) : y.Free driver c (.load at_ [a, b, d, e] 3 :: t) := by
+    (h1 : kind e = 33) (h2 : bits d 24 8 = 1) (hc : cycle ≤ 1 ∧ target < 32)
+    (hh : Holds c t 128 [x1, x2, x3, last 10 0 cycle + 2 ^ 16 * target + 2 ^ 24 * slot]) : y.Free driver c (.load at_ [a, b, d, e] 3 :: t) := by
   have hz := z.slots
   have hs := h.place
-  have kl := kind_last (type := 10) (flags := 0) (cycle := cycle) (slot := slot) (by decide) (by omega) (by omega)
+  have kl := kind_last (type := 10) (flags := 0) (cycle := cycle) (slot := slot) (by decide) (by omega) (by omega) hc.2
   refine free_now h.before fun s hs' => .inl ⟨at_, _, _, rfl, new, rfl, .inr ⟨h1, h2, _, ?_, kl.1, ?_⟩⟩
   · show t.Wrote (wide a b + 12) _
     rw [he, show c.base + 2048 + 12 = c.base + 16 * 128 + 4 * 3 by omega]; exact hh 3 _ rfl
@@ -278,7 +278,7 @@ theorem Good.completes (z : c.Sizes) (g : Good c s t time loans) (hr : s.phase =
     · exact acts_fails g' s
     next hc =>
     have hc : bits d 24 8 = 1 := Decidable.not_not.mp hc
-    obtain ⟨cy, x1, x2, x3, hcy, hh⟩ := g.command.2.1 hw
+    obtain ⟨cy, x1, x2, x3, x4, hcy, hh⟩ := g.command.2.1 hw
     rw [h10] at hh
     have hs := k4 h9
     have free : ∀ e' y, e' < 3 → loans (4 * s.slot + e') = some y → Lent c t s.slot e' (s.lanes (4 * s.slot + e')) y →
@@ -320,6 +320,15 @@ theorem Good.completes (z : c.Sizes) (g : Good c s t time loans) (hr : s.phase =
       repeat' split
       all_goals rfl
   rw [ite_eq_right h10]
+  by_cases h15 : s.kind = 15
+  · rw [ite_eq_left h15]
+    split
+    · -- One endpoint was stopped. The next command says what is left.
+      have g1 := g'.waits s.rest s.look s.batch s.turn s.lap s.given s.port s.status (s.cleared + 1) s.serial
+      obtain ⟨h3, h4⟩ := g1.closes_slot z hr (.inl hw) (k4 h9)
+      exact ⟨⟨n, loans, .nil, id, h3⟩, .inr ⟨hr, rfl, rfl, h4⟩⟩
+    · exact acts_fails g' s
+  rw [ite_eq_right h15]
   split
   · split
     · next h11 =>

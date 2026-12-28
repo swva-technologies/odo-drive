@@ -80,7 +80,7 @@ def Entry (ring i : Nat) (data : Nat → Nat → Prop) (a b d e : Nat) : Prop :=
 /-- What the command may be. -/
 def Command (c : Config) (i a b e : Nat) : Prop :=
   kind e = 0 ∨ kind e = 6 ∧ wide (a / 16 * 16) b = c.base + 2048 ∨
-    i = 0 ∧ (kind e = 9 ∨ kind e = 10 ∨ (kind e = 11 ∨ kind e = 12 ∨ kind e = 13) ∧
+    i = 0 ∧ (kind e = 9 ∨ kind e = 10 ∨ kind e = 15 ∨ (kind e = 11 ∨ kind e = 12 ∨ kind e = 13) ∧
       1 ≤ bits e 24 8 ∧ bits e 24 8 ≤ c.slots ∧ wide (a / 16 * 16) b = c.input (bits e 24 8))
 
 /-- What cell `i` of the memory may hold. -/
@@ -551,7 +551,8 @@ theorem moves {t : Trace} (z : c.Sizes) (k : t.Kept (Allows c)) {p q : Place} (h
     rcases command_okay f hi hx hy hr.1 with h | h | h
     · omega
     · omega
-    · rcases h.2 with h | h | h
+    · rcases h.2 with h | h | h | h
+      · omega
       · omega
       · omega
       · exact ⟨h.2.1, h.2.2.1, h.2.2.2⟩
@@ -565,7 +566,8 @@ theorem moves {t : Trace} (z : c.Sizes) (k : t.Kept (Allows c)) {p q : Place} (h
       rcases command_okay f hi hx' hy' hr.1 with h | h | h
       · omega
       · omega
-      · rcases h.2 with h | h | h
+      · rcases h.2 with h | h | h | h
+        · omega
         · omega
         · omega
         · exact ⟨h.2.1, h.2.2.1⟩

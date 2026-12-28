@@ -156,7 +156,7 @@ structure State where
   slot : Nat
   /-- The ticket of a command or a reset. -/
   ticket : Nat
-  /-- How far the clearing is. -/
+  /-- How far the clearing is, or the stopping of a slot's endpoints. -/
   cleared : Nat
   /-- What the command tells about the device. -/
   shape : Shape
@@ -356,10 +356,25 @@ def contexts (c : Config) (s : State) : List Action :=
       flags (low (1 + 2 ^ q.first.number + if q.second.number = 0 then 0 else 2 ^ q.second.number))
   else []
 
+/-- The endpoint that a command is about. Only one of type 15 is about one: Stop Endpoint, for the lane `cleared`. -/
+def State.target (s : State) : Nat := if s.kind = 15 then (s.lanes (4 * s.slot + s.cleared)).door % 32 else 0
+
 /-- Gives the controller the command that the state names. -/
 def send (c : Config) (s : State) : State × List Action :=
-  let p := if s.kind = 9 ∨ s.kind = 10 then 0 else c.input s.slot
-  command c s [low p, high p, 0, last s.kind 0 s.cycle + 2 ^ 24 * s.slot] (contexts c s)
+  let p := if s.kind = 9 ∨ s.kind = 10 ∨ s.kind = 15 then 0 else c.input s.slot
+  command c s [low p, high p, 0, last s.kind 0 s.cycle + 2 ^ 16 * s.target + 2 ^ 24 * s.slot] (contexts c s)
+
+/-- The next lane to stop, from `cleared` on, or 3 if none is left. Every lane that was opened is stopped, also one without
+a request: that costs one more command when a device goes, and nobody has to know whether its endpoint is at work. -/
+def State.unstopped (s : State) : Nat :=
+  let open_ := fun e => s.cleared ≤ e ∧ (s.lanes (4 * s.slot + e)).mode ≠ 0
+  if open_ 0 then 0 else if open_ 1 then 1 else if open_ 2 then 2 else 3
+
+/-- On the way to give a slot back. The standard leaves open what a controller does that gets a Disable Slot while an endpoint
+of the slot is at work, so each of them is stopped first, one after the other (Stop Endpoint, type 15). -/
+def closing (c : Config) (s : State) : State × List Action :=
+  let e := s.unstopped
+  send c { s with cleared := e, kind := if e = 3 then 10 else 15 }
 
 /-- The next ticket for a lane, or for other work with the number 0. -/
 def State.fresh (s : State) (key : Nat) : Nat := 256 * s.serial + key
@@ -424,7 +439,8 @@ def submit (c : Config) (s : State) (q : Work) : Answer :=
         else if kind = 11 then
           (opened c s 2 kind slot shape, [.read usbStatus], [.accepted k q])
         else
-          let (s, actions) := send c (opened c s 1 kind slot shape)
+          let s := opened c s 1 kind slot shape
+          let (s, actions) := if kind = 10 then closing c s else send c s
           (s, actions, [.accepted k q])
       else refused
     | .reset place =>
@@ -440,7 +456,8 @@ def submit (c : Config) (s : State) (q : Work) : Answer :=
         | some b => b.length
         | none => 0
       let share := c.share slot lane
-      let good : Prop := (1 ≤ slot ∧ slot ≤ c.slots ∧ lane < 3 ∧ l.mode = 1) ∧
+      -- Nothing is asked of a device while a command for its slot is open.
+      let good : Prop := (1 ≤ slot ∧ slot ≤ c.slots ∧ lane < 3 ∧ l.mode = 1 ∧ ¬ (s.work = 1 ∧ s.slot = slot)) ∧
         (∀ b, data = some b → b.start = share.start ∧ 1 ≤ b.length ∧ b.length ≤ share.length)
       let taken := { s.set key { l with mode := 2, cycle := 1 - l.cycle, ticket := s.fresh key, length } with
         serial := s.serial + 1 }
@@ -505,6 +522,12 @@ def completed (c : Config) (s : State) (code slot : Nat) : Answer :=
       (close (close (close (close s' 0) 1) 2) 3, [],
         freed (s.lanes (key + 0)) ++ freed (s.lanes (key + 1)) ++ freed (s.lanes (key + 2)) ++
           closed s.ticket (some 0))
+  else if s.kind = 15 then
+    -- 1: the endpoint was stopped. 12: the device has none like it. 19: it did not run.
+    if code = 1 ∨ code = 12 ∨ code = 19 then
+      let (s, actions) := closing c { s with cleared := s.cleared + 1 }
+      (s, actions, [])
+    else fail s
   -- A device that got no address keeps its slot closed: the controller may still use its context and its ring.
   else if code ≠ 1 then over (if s.kind = 11 then s'.set key { s.lanes key with mode := 4 } else s') none
   else if s.kind = 11 then over (s'.opens key 1) (some 0)
@@ -721,7 +744,7 @@ def Shaped (words : Nat → UInt64) : Prop :=
   (words 14).toNat ≤ 32 ∧ (words 15).toNat ≤ 32 ∧ ((words 17).toNat = 32 ∨ (words 17).toNat = 64) ∧
     (words 18).toNat ≤ 2 ^ 27 ∧ (words 19).toNat ≤ 128 ∧ (words 18).toNat * (words 19).toNat ≤ (words 23).toNat ∧
     (words 23).toNat % 64 = 0 ∧ (words 23).toNat ≤ 2 ^ 64 - 2 ^ 18 ∧ (words 21).toNat ≤ 2 ^ 64 - 2 ^ 18 ∧
-    (words 30).toNat ≤ 13 ∧ (words 31).toNat ≤ 32 ∧ (words 38).toNat < 32 ∧ (words 41).toNat < 32 ∧
+    (words 30).toNat ≤ 15 ∧ (words 31).toNat ≤ 32 ∧ (words 38).toNat < 32 ∧ (words 41).toNat < 32 ∧
     (words 49).toNat ≤ tickets
 
 instance (words : Nat → UInt64) : Decidable (Shaped words) := inferInstanceAs (Decidable (_ ∧ _))

@@ -14,6 +14,9 @@ variable {c : Config} {t : Trace} {J : Plan} {s : State}
 
 /-! ## Words -/
 
+theorem bit_command {type cycle : Nat} (e n : Nat) : bit (last type 0 cycle + 2 ^ 16 * e + 2 ^ 24 * n) 0 = bit cycle 0 := by
+  unfold bit last; rw [Nat.testBit_zero, Nat.testBit_zero]; congr 1; apply propext; omega
+
 theorem bit_last {type flags cycle : Nat} (hf : flags % 2 = 0) (n : Nat := 0) : bit (last type flags cycle + 2 ^ 24 * n) 0 = bit cycle 0 := by
   unfold bit last; rw [Nat.testBit_zero, Nat.testBit_zero]; congr 1; apply propext; omega
 
@@ -288,7 +291,7 @@ theorem does_contexts (z : c.Sizes) (hs : s.kind = 11 ∨ s.kind = 12 ∨ s.kind
 def Plan.sent (J : Plan) (kind slot : Nat) : Plan := { J with stage := .full, cycle := !J.cycle, kind, slot }
 
 /-- **A command is written.** -/
-theorem does_send (z : c.Sizes) (hk : 9 ≤ s.kind ∧ s.kind ≤ 13) (hc : s.cycle ≤ 1) (ht : s.slot ≤ c.slots)
+theorem does_send (z : c.Sizes) (hk : 9 ≤ s.kind ∧ s.kind ≤ 15) (hc : s.cycle ≤ 1) (ht : s.slot ≤ c.slots)
     (hs : s.kind = 11 ∨ s.kind = 12 ∨ s.kind = 13 → 1 ≤ s.slot)
     (two : s.kind = 12 → s.shape.first.good ∧ (s.shape.second.number = 0 ∨ s.shape.second.good ∧ s.shape.second.number ≠ s.shape.first.number))
     (cyc : ∀ k, (s.lanes k).cycle ≤ 1) (idle : J.stage = .idle) (cycle : J.cycle = bit s.cycle 0)
@@ -298,12 +301,12 @@ theorem does_send (z : c.Sizes) (hk : 9 ≤ s.kind ∧ s.kind ≤ 13) (hc : s.cy
   have al := z.aligned.2.2
   have hz := z.slots
   obtain ⟨d1, listed⟩ := does_contexts (t := t) z (fun h => ⟨hs h, ht⟩) two cyc idle turns
-  have kl := kind_last (flags := 0) (cycle := s.cycle) (show s.kind < 64 by omega) (by omega) (show s.slot < 256 by omega)
+  have kl := kind_last (flags := 0) (cycle := s.cycle) (show s.kind < 64 by omega) (by omega) (show s.slot < 256 by omega) (target_small s)
   unfold send command
   simp only
   refine d1.append ?_
   generalize added (contexts c s) ++ t = u at listed
-  generalize (if s.kind = 9 ∨ s.kind = 10 then 0 else c.input s.slot) = p
+  generalize (if s.kind = 9 ∨ s.kind = 10 ∨ s.kind = 15 then 0 else c.input s.slot) = p
   have second : Does c J { J with stage := .linked, cycle := J.cycle, kind := s.kind, slot := s.slot } u
       [.store (c.base + 2048 + 16 * 1) (link (c.base + 2048) s.cycle) 3] :=
     .command z (Nat.le_refl 1) (.inl ⟨idle, rfl⟩) (fun h => rung_link (Nat.le_refl 1) (idle ▸ h.shows.command) (by
@@ -311,11 +314,11 @@ theorem does_send (z : c.Sizes) (hk : 9 ≤ s.kind ∧ s.kind ≤ 13) (hc : s.cy
   refine second.cons ?_
   have third : Does c { J with stage := .linked, cycle := J.cycle, kind := s.kind, slot := s.slot } (J.sent s.kind s.slot)
       (added [.store (c.base + 2048 + 16 * 1) (link (c.base + 2048) s.cycle) 3] ++ u)
-      [.store (c.base + 2048 + 16 * 0) [low p, high p, 0, last s.kind 0 s.cycle + 2 ^ 24 * s.slot] 3] := by
+      [.store (c.base + 2048 + 16 * 0) [low p, high p, 0, last s.kind 0 s.cycle + 2 ^ 16 * s.target + 2 ^ 24 * s.slot] 3] := by
     refine .command (kind := s.kind) (slot := s.slot) (g := .full) (y := !J.cycle) z (by decide) (.inr ⟨rfl, by decide⟩) (fun h => ?_)
       (fun _ _ s => spot_first s) (fun _ h => ?_)
     · refine rung_first (Nat.le_refl 1) h.shows.command ⟨?_, ?_, ?_⟩ fun i h1 h2 => by omega
-      · rw [cycle]; exact bit_last rfl _
+      · rw [cycle]; exact bit_command _ _
       · rw [kl.1]; omega
       · rw [kl.1, ite_eq_right (by omega)]; exact ⟨rfl, rfl⟩
     · refine ⟨rfl, kl.1, kl.2, fun gives => ⟨hs gives, ?_⟩⟩

@@ -113,7 +113,7 @@ theorem Good.opens (g : Good c s t time loans) (hw : s.work = 0) (hr : s.phase =
     lanes := fun k hk => by rw [Loans.set_other _ _ (by omega)]; exact g.lanes k hk
     control := ⟨fun e => (by have e : work = 5 := e; omega), fun slot e => absurd e (g.no_control (by omega) slot)⟩
     settling := ⟨fun e => (by have e : work = 6 := e; omega), fun k e => absurd e (g.no_settling (by omega) k)⟩
-    command := ⟨fun e => hk (by have e : work = 1 ∨ work = 2 := e; omega), fun e => (by have e : work = 1 := e; omega), fun e => (by have e : work = 3 := e; omega)⟩ }
+    command := ⟨fun e => (hk (by have e : work = 1 ∨ work = 2 := e; omega)).imp id (·.imp .inl id), fun e => (by have e : work = 1 := e; omega), fun e => (by have e : work = 3 := e; omega)⟩ }
 
 /-! ## One lane changes -/
 
@@ -201,8 +201,8 @@ theorem Good.sets {P : Nat → Prop} (g : Good c s t time loans) (hr : s.phase =
           · obtain ⟨b1, b2⟩ := a7 h
             rw [m, m, ite_eq_right (by rintro rfl; exact w6 b1), ite_eq_right (by rintro rfl; exact w6 b2)]
             exact ⟨b1, b2⟩
-        · obtain ⟨cy, a, b, d, h1, h2⟩ := g.command.2.1 h
-          exact ⟨cy, a, b, d, h1, k.holds _ _ (by simp) (fun hx => hp hx h) h2⟩
+        · obtain ⟨cy, a, b, d, x, h1, h2⟩ := g.command.2.1 h
+          exact ⟨cy, a, b, d, x, h1, k.holds _ _ (by simp) (fun hx => hp hx h) h2⟩
         · rw [m, ite_eq_right (by omega)]; exact g.command.2.2 h
       · exact ⟨fun h => by omega, fun h => by omega, fun h => by omega⟩ }
 
@@ -494,8 +494,13 @@ theorem Good.submits (z : c.Sizes) (g : Good c s t time loans)
     · next h11 =>
       exact ⟨⟨_, _, says, fun _ => by simp only [opened]; omega, g.opens hw hr rfl (.inl rfl) fun _ => hk⟩, fun _ => tr⟩
     · have o := g.opens hw hr (work := 2) (q := .command kind slot shape) rfl (.inl rfl) fun _ => hk
-      obtain ⟨h3, h4⟩ := o.sends z hr rfl
-      exact ⟨⟨_, _, says, fun _ => (show 256 * s.serial + 1 ≤ 256 * (s.serial + 1) by omega), h3⟩, fun _ => h4 _ _ tr⟩
+      by_cases h10 : kind = 10
+      · rw [ite_eq_left h10]
+        obtain ⟨h3, h4⟩ := o.closes_slot z hr (.inr rfl) (hk.2.2.2.1 (by omega))
+        exact ⟨⟨_, _, says, fun _ => (show 256 * s.serial + 1 ≤ 256 * (s.serial + 1) by omega), h3⟩, fun _ => h4 _ _ tr⟩
+      · rw [ite_eq_right h10]
+        obtain ⟨h3, h4⟩ := o.sends z hr rfl
+        exact ⟨⟨_, _, says, fun _ => (show 256 * s.serial + 1 ≤ 256 * (s.serial + 1) by omega), h3⟩, fun _ => h4 _ _ tr⟩
   | reset place =>
     simp only
     split
@@ -528,7 +533,7 @@ theorem Good.submits (z : c.Sizes) (g : Good c s t time loans)
         (due := OdoDrive.Xhci.later s.now c.limit) (length := match (generalizing := false) data with
           | some b => b.length
           | none => 0)
-        ⟨h1.imp id (·.imp id (·.1)), h1.2.2.2, by
+        ⟨h1.imp id (·.imp id (·.1)), h1.2.2.2.1, by
           cases data with
           | none => rfl
           | some b => exact ⟨(h2 b rfl).1, (h2 b rfl).2.1, (h2 b rfl).2.2, rfl⟩, by simp, .inr ⟨rfl, hw, rfl, rfl, rfl⟩⟩
@@ -557,7 +562,7 @@ theorem Good.submits (z : c.Sizes) (g : Good c s t time loans)
         exact ⟨⟨trivial, interrupt_fine z hs h1.2.2.1 cy (h2 b rfl)⟩, by simpa using fine_bell⟩
       obtain ⟨l1, l2⟩ := g.lends hr hn z (slot := slot) (lane := lane) (setup := none) (data := some b) (work := s.work)
         (slot' := s.slot) (due := s.due) (length := b.length)
-        ⟨h1.imp id (·.imp id (·.1)), h1.2.2.2, ⟨(h2 b rfl).1, (h2 b rfl).2.1, (h2 b rfl).2.2, rfl⟩, by simp [h3],
+        ⟨h1.imp id (·.imp id (·.1)), h1.2.2.2.1, ⟨(h2 b rfl).1, (h2 b rfl).2.1, (h2 b rfl).2.2, rfl⟩, by simp [h3],
           .inl ⟨h3, rfl, rfl, rfl⟩⟩
         (keeps_actions fine) (by
           intro b' e

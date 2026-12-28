@@ -410,7 +410,7 @@ theorem settled_completed (code slot : Nat) : Settled s.phase (completed c s cod
   unfold completed
   simp only
   exact settled_ite (settled_ite (.inl rfl) (settled_ite (.inl rfl) settled_fails)) (settled_ite (settled_ite settled_fails (.inl rfl))
-    (settled_ite (.inl (by split <;> rfl)) (settled_ite (.inl settled_opens) (settled_ite (.inl (settled_opens.trans settled_opens)) (.inl rfl)))))
+    <| settled_ite (settled_ite (.inl rfl) settled_fails) (settled_ite (.inl (by split <;> rfl)) (settled_ite (.inl settled_opens) (settled_ite (.inl (settled_opens.trans settled_opens)) (.inl rfl)))))
 
 theorem settled_event (a b d e : Nat) : Settled s.phase (event c s a b d e) := by
   unfold event
@@ -432,6 +432,14 @@ theorem settled_event (a b d e : Nat) : Settled s.phase (event c s a b d e) := b
   split
   · exact settled_fails
   · exact .inl rfl
+
+/-- An event with the cycle bit that the driver waits for is new. -/
+theorem Turned.new {turn lap a b d e : Nat} (tr : Turned c t turn lap) (h : e % 2 = lap) : New t (c.event turn) [a, b, d, e] := by
+  refine (tr.seen turn tr.small).new ?_
+  show bit e 0 ≠ _
+  unfold bit; rw [Nat.testBit_zero, h, ite_eq_right (Nat.lt_irrefl _)]
+  have := tr.cycle
+  rcases (by omega : lap = 0 ∨ lap = 1) with h | h <;> rw [h] <;> decide
 
 /-- **An event was read,** or something that was not asked for. -/
 theorem Kempt.loadeds (z : c.Sizes) (g : Good c s t time loans) (tu : s.phase = starting ∨ s.phase = running → Turned c t s.turn s.lap)
@@ -468,14 +476,7 @@ theorem Kempt.loadeds (z : c.Sizes) (g : Good c s t time loans) (tu : s.phase = 
     obtain ⟨J, live, f⟩ := k'.live (.inr hr)
     exact Works.kempt (a := (_, _, [])) (Does.works live (.slight z (by simpa using hl')) f) k'.careful kn (.inl hr)
   next h4 =>
-  have h2 : e % 2 = s.lap := Decidable.not_not.mp h4
-  have new : New t at_ [a, b, d, e] := by
-    subst h1
-    refine (tr.seen s.turn tr.small).new ?_
-    show bit e 0 ≠ _
-    unfold bit; rw [Nat.testBit_zero, h2, ite_eq_right (Nat.lt_irrefl _)]
-    have := tr.cycle
-    rcases (by omega : s.lap = 0 ∨ s.lap = 1) with h | h <;> rw [h] <;> decide
+  have new : New t at_ [a, b, d, e] := h1 ▸ tr.new (Decidable.not_not.mp h4)
   obtain ⟨J, live, f⟩ := k.live (.inr hr)
   have w := works_event z g live f new kr
   have st := settled_event (c := c) (s := s) a b d e

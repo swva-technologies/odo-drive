@@ -665,6 +665,10 @@ structure Host.Promise (host : Host) : Prop where
   wakes_in_time : ∀ (c : Config) (h : History host.driver) k work t n most, c.Valid →
     host.driver.Happens c h → h.Accepted k work t n → host.driver.limit c work = some most →
       k ∉ h.finished → host.wake h.state ≤ n + most
+  /-- A slot is given back only when none of its endpoints is at work, and none is asked for anything before the controller
+  took the slot. The standard leaves open what a controller does otherwise. -/
+  disables_idle : ∀ (c : Config) (h : History host.driver), c.Valid → host.driver.Happens c h → ∀ t, t <:+ h.trace →
+    ∀ slot endpoint, 1 ≤ slot → Disables c.chip t slot → ¬ Busy t slot endpoint
 
 end Xhci
 

@@ -102,11 +102,11 @@ structure Good (c : Config) (s : State) (t : Trace) (time : Nat) (loans : Loans 
   settling : (s.work = 6 → 1 ≤ s.slot ∧ (s.lanes (4 * s.slot)).mode = 3) ∧
     ∀ k, (s.lanes k).mode = 3 → s.work = 6 ∧ k = 4 * s.slot
   /-- The command that is open is the one in the ring. -/
-  command : (s.work = 1 ∨ s.work = 2 → 9 ≤ s.kind ∧ s.kind ≤ 13 ∧ s.slot ≤ c.slots ∧ (s.kind ≠ 9 → 1 ≤ s.slot) ∧
+  command : (s.work = 1 ∨ s.work = 2 → 9 ≤ s.kind ∧ (s.kind ≤ 13 ∨ s.kind = 15) ∧ s.slot ≤ c.slots ∧ (s.kind ≠ 9 → 1 ≤ s.slot) ∧
       (s.kind = 12 → s.shape.first.good ∧ (s.shape.second.number = 0 ∨ s.shape.second.good)) ∧
       (s.kind = 11 → (s.lanes (4 * s.slot)).mode = 0) ∧
       (s.kind = 12 → (s.lanes (4 * s.slot + 1)).mode = 0 ∧ (s.lanes (4 * s.slot + 2)).mode = 0)) ∧
-    (s.work = 1 → ∃ cycle a b d, cycle ≤ 1 ∧ Holds c t 128 [a, b, d, last s.kind 0 cycle + 2 ^ 24 * s.slot]) ∧
+    (s.work = 1 → ∃ cycle a b d e, (cycle ≤ 1 ∧ e < 32) ∧ Holds c t 128 [a, b, d, last s.kind 0 cycle + 2 ^ 16 * e + 2 ^ 24 * s.slot]) ∧
     -- Only an Address Device is ever stopped.
     (s.work = 3 → s.kind = 11 ∧ 1 ≤ s.slot ∧ s.slot ≤ c.slots ∧ (s.lanes (4 * s.slot)).mode = 0)
 
@@ -194,7 +194,7 @@ theorem Good.keeps {P : Nat → Prop} (g : Good c s t time loans) (k : Keeps c P
   control := g.control
   settling := g.settling
   command := ⟨g.command.1, fun h => by
-    obtain ⟨cy, a, b, d, h1, h2⟩ := g.command.2.1 h
-    exact ⟨cy, a, b, d, h1, k.holds _ _ (by simp) (fun hx => (hp _ hx).1 rfl h) h2⟩, g.command.2.2⟩
+    obtain ⟨cy, a, b, d, e, h1, h2⟩ := g.command.2.1 h
+    exact ⟨cy, a, b, d, e, h1, k.holds _ _ (by simp) (fun hx => (hp _ hx).1 rfl h) h2⟩, g.command.2.2⟩
 
 end OdoDrive.Xhci

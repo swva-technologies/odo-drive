@@ -345,4 +345,35 @@ def hardware (chip : Chip) : Hardware where
   Uses := Uses chip
   Known := Known
 
+/-! ## What the standard forbids before Disable Slot
+
+Section 4.6.4: before a driver gives the slot of a device back, every endpoint of the slot has to be stopped or idle, "otherwise
+undefined behavior may occur". Nothing of the above says anything about a controller whose behavior is undefined, so a driver has
+to promise that it never comes to that. -/
+
+/-- The bell of this endpoint was rung since the entry at this address was last written. -/
+def RungSince (t : Trace) (at_ slot endpoint : Nat) : Prop :=
+  ∃ later v before, t = later ++ .write (doorbell slot) v :: before ∧ v % 256 = endpoint ∧
+    ∀ e ∈ later, ∀ words n, e ≠ .store at_ words n
+
+/-- This event, after this trace, says that the endpoint does not work any more: a Stop Endpoint for it (type 15) is over, and
+nothing was asked of the endpoint since that command was written. Code 1 is success. With 12 the device has no such endpoint
+that is enabled, and with 19 the endpoint did not run (section 4.6.9). -/
+def Halts (e : Event) (t : Trace) (slot endpoint : Nat) : Prop :=
+  ∃ words last, Tells e t words ∧ kind (words.getD 3 0) = 33 ∧ code words ∈ [1, 12, 19] ∧ t.Wrote (about words + 12) last ∧
+    kind last = 15 ∧ bits last 24 8 = slot ∧ bits last 16 5 = endpoint ∧ ¬ RungSince t (about words) slot endpoint
+
+/-- The endpoint with this number may be at work: its bell was rung, and it was not stopped since, nor was the whole controller
+reset. The standard is content with an endpoint that has nothing left to do. That is not said here, because it takes a
+look at the whole ring to know it. -/
+def Busy : Trace → (slot endpoint : Nat) → Prop
+  | [], _, _ => False
+  | e :: t, slot, endpoint =>
+    (∃ v, e = .write (doorbell slot) v ∧ v % 256 = endpoint) ∨
+      Busy t slot endpoint ∧ resets e = false ∧ ¬ Halts e t slot endpoint
+
+/-- The controller is at a Disable Slot (type 10) for this slot, which it has not said to be over. -/
+def Disables (chip : Chip) (t : Trace) (slot : Nat) : Prop :=
+  ∃ a cycle last, (hardware chip).At t (.command a cycle) ∧ Ready t a cycle last ∧ kind last = 10 ∧ bits last 24 8 = slot
+
 end OdoDrive.Xhci
