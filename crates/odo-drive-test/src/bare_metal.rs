@@ -71,7 +71,8 @@ extern "C" fn run(tree: *const u8) -> ! {
         measure(&mut out)?;
         crate::sd_measure::measure(&mut out, retired)?;
         crate::usb_measure::measure(&mut out, retired)?;
-        crate::net_measure::measure(&mut out, retired)
+        crate::net_measure::measure(&mut out, retired)?;
+        crate::nvme_measure::measure(&mut out, retired)
     });
     finish(result)
 }

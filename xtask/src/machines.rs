@@ -24,12 +24,12 @@ const COMMIT: &str = "38a93449258eef6551042b6fb73a61aa9464a64f";
 /// The emulated Raspberry Pi 5, for QEMU. It starts as the firmware leaves a real one with `pciex4_reset=0`: with the
 /// way to the chip RP1 open.
 pub(crate) const PI: &str = "-machine raspi5b,pcie2-preinit=on -m 4G";
-/// What that QEMU has: the machines, the device that loads a program, what every build of it needs, and what the user of USB
-/// puts in.
+/// What that QEMU has: the machines, the device that loads a program, what every build of it needs, what the user of USB
+/// puts in, and an NVMe disk.
 const DEVICES: &str =
     "CONFIG_RASPI5=y\nCONFIG_RASPI=y\nCONFIG_XLNX_VERSAL=y\nCONFIG_XILINX_AXI=y\nCONFIG_SPLIT_IRQ=y\n\
      CONFIG_SSI_M25P80=y\nCONFIG_GENERIC_LOADER=y\nCONFIG_ARM_GICV5=y\n\
-     CONFIG_USB_HID=y\nCONFIG_USB_HUB=y\n";
+     CONFIG_USB_HID=y\nCONFIG_USB_HUB=y\nCONFIG_NVME_PCI=y\n";
 /// How it is configured: nothing that the test does not use.
 const CONFIGURE: &str = "--target-list=aarch64-softmmu --disable-docs --disable-user \
      --without-default-features --enable-tcg --enable-fdt=system --enable-slirp --enable-hmp --without-default-devices \

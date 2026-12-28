@@ -36,6 +36,8 @@ mod net_packets;
 mod net_written;
 mod nvme;
 mod nvme_hostile;
+mod nvme_measure;
+mod nvme_written;
 #[cfg(target_os = "none")]
 mod pi4;
 mod sd;
@@ -100,6 +102,7 @@ fn main() -> Result<(), vectors::Failure> {
     sd_measure::measure(&mut String::new(), || 0)?;
     usb_measure::measure(&mut String::new(), || 0)?;
     net_measure::measure(&mut String::new(), || 0)?;
+    nvme_measure::measure(&mut String::new(), || 0)?;
     println!("hostile devices, registers and shared memory: as they should be");
     Ok(())
 }

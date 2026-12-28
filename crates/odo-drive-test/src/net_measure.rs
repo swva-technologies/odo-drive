@@ -199,7 +199,7 @@ fn whole(out: &mut impl Write, retired: fn() -> u64) -> Result<(), Failure> {
     let no = Failure("the driver did not go on", 0);
     let mut memory = [0; ROOM];
     // SAFETY: as above.
-    let machine = unsafe { constant(start, &one, [Gem; 2], &ANSWERS) }.ok_or(no)?;
+    let machine = unsafe { constant(start, &one, [Gem; 2], &ANSWERS, 1536) }.ok_or(no)?;
     let board = Board {
         chip: 1,
         clock: 100,
@@ -254,7 +254,7 @@ fn whole(out: &mut impl Write, retired: fn() -> u64) -> Result<(), Failure> {
         *spent /= EACH;
     }
     // SAFETY: as above, and the driver is not used any more.
-    let mut machine = unsafe { constant(start, &other, [Gem; 2], &ANSWERS) }.ok_or(no)?;
+    let mut machine = unsafe { constant(start, &other, [Gem; 2], &ANSWERS, 1536) }.ok_or(no)?;
     let mut bare = [0; 2];
     for (bare, burst) in bare.iter_mut().zip(BURSTS) {
         let before = retired();

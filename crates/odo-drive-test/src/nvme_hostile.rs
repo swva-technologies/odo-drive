@@ -854,7 +854,7 @@ impl Disk<'_> {
             address: start,
             length,
         };
-        let job = if self.dice.rarely(2) {
+        if self.dice.rarely(2) {
             Job::Read {
                 first,
                 blocks,
@@ -866,8 +866,7 @@ impl Disk<'_> {
                 blocks,
                 buffer,
             }
-        };
-        job
+        }
     }
 
     /// Whether a request makes sense for the disk as it is now.

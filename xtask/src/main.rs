@@ -133,7 +133,7 @@ fn lint(root: &Path) -> bool {
     let everything = "--workspace --all-targets".to_owned();
     // The code that only the target has.
     let there = format!(
-        "-p odo-drive-core -p odo-drive-sd -p odo-drive-usb -p odo-drive-net -p odo-drive-test \
+        "-p odo-drive-core -p odo-drive-sd -p odo-drive-usb -p odo-drive-net -p odo-drive-nvme -p odo-drive-test \
                  --target {TARGET}"
     );
     let board = format!("-p odo-drive-test --features usb --target {TARGET}");
