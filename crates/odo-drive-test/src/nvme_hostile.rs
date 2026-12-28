@@ -1250,11 +1250,11 @@ pub(crate) fn check() -> Result<(), Failure> {
     let mut memory = [0; odo_drive_nvme::ROOM];
     judges(&mut memory)?;
     formats(&mut memory)?;
-    overdue(&mut memory)?;
     let mut seen = Seen::default();
     for seed in 0..LIVES {
         life(seed, &mut memory, &mut seen).map_err(|what| Failure(what, seed as usize))?;
     }
+    overdue(&mut memory)?;
     // A life in which nothing happens would show nothing.
     let enough = [
         (seen.counts.done[0], 5),
