@@ -112,4 +112,18 @@ Disks on USB need nothing more from a board than the numbers of its ports. They 
 | In the test program | its address, and the stream of the disk | the same |
 | Run | yes, emulated | yes, emulated |
 
+| Serial port | QEMU's `virt` | Raspberry Pi 5, its debug port |
+|---|---|---|
+| Controller | a PL011, revision r1p4 | the same model. The caller says that it is an r1p5 |
+| Board part | none | none |
+| Lines of proof for it | 0 | 0 |
+| In the test program | its address, its interrupt and its clock | the same, and its identity |
+
+| Random numbers | Raspberry Pi 4 | Raspberry Pi 5 |
+|---|---|---|
+| Controller | QEMU's model of an RNG200 | that of `rpi5_machine` |
+| Board part | none | none |
+| Lines of proof for it | 0 | 0 |
+| In the test program | its address | its address |
+
 On a real Versal board, high speed may need delays that its platform controller sets. That was not looked at.

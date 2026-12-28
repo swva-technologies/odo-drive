@@ -4,8 +4,8 @@
 The order of work for version 0.1.21 and after. Steps run in order, and each starts when the one before is
 merged. The numbers are the order.
 
-**Status: step 19 and its correction (decision D91) are merged, and step 20 is under review. The maintainer paused steps 12 to 16 on 28 December 2026: other kinds of
-controllers come before more hardware of the Raspberry Pi. All four drivers are proved, and each runs on at least two emulated
+**Status: step 20 is merged, and step 21 is under review. The maintainer paused steps 12 to 16 on 28 December 2026: other kinds of
+controllers come before more hardware of the Raspberry Pi. All drivers are proved, and each runs on at least two emulated
 machines, one of them the emulated Raspberry Pi 5. That for SD cards also runs on an emulated Raspberry Pi 4. None has run on a real board.**
 
 | Step | Result | Status |
@@ -29,7 +29,8 @@ machines, one of them the emulated Raspberry Pi 5. That for SD cards also runs o
 | 17 | NVMe disks | merged |
 | 18 | A disk behind the Raspberry Pi 5's bridge reaches its own memory and nothing else | merged |
 | 19 | The same with an SMMU, on boards that have one | merged, with its correction |
-| 20 | Disks and sticks on USB, whose controller is not the disk's own | in review |
+| 20 | Disks and sticks on USB, whose controller is not the disk's own | merged |
+| 21 | Serial ports (PL011) and random numbers (RNG200), for a console and for keys | in review |
 
 ## The three layers
 
@@ -502,6 +503,42 @@ The test fails if a read or a write takes more than 30,000. An NVMe disk takes 3
 - **More than a third of the proofs is about that one rule,** that nothing is at work when a slot is given back. The code for it is short, but the proof has to follow every endpoint through every step.
 - **A request takes three calls of the driver,** one for each transfer. Row 20.4 has what would lessen that.
 
+## Step 21: a serial port and random numbers
+
+Two small devices that Odo needs, for its console (its row VM16.1) and for keys (VM16.4). Neither reaches memory by itself.
+
+| Row | Work | Needs |
+|---|---|---|
+| 21.1 | What both kinds of chips say and do: `lean/OdoDrive/Hardware/Pl011/` and `Rng200/`. Section 10 of the promises, for drivers of devices that reach no memory | |
+| 21.2 | The driver of a serial port, its judge, their cores and proofs | 21.1 |
+| 21.3 | The driver of a random number generator, its core and proofs | 21.1 |
+| 21.4 | `odo-drive-serial` and `odo-drive-random`, with vectors, hostile stand-ins, two machines each, planted faults | 21.2, 21.3 |
+| 21.5 | Not built, and only if Odo asks for it: control of the flow by RTS and CTS, other shapes of a character than 8 bits without parity, the small serial port of the Raspberry Pi 4 and older, a program that tests both on a real board | |
+
+**What step 21 measured.** Instructions under QEMU, `cargo xtask image`, on 28 December 2026. They are no times, and only those of the cores are counted.
+
+| Work of the core, in one call of the driver | Compiled from Lean | Written in Rust |
+|---|---|---|
+| Serial port: nothing to do | 180 | 153 |
+| 32 bytes sent | 347 | 413 |
+| 16 characters heard | 2,740 | 2,341 |
+| 16 random words | 1,878 | 1,585 |
+
+The test fails if a core takes more than half as many again as the Rust version. What the registers cost is more: 32 bytes take 33 writes and a read, and each character that comes takes two reads. Only a real board can say how long they take.
+
+| Size | |
+|---|---|
+| Machine code of the cores | 15,602 bytes for the serial port and 7,477 for random numbers, with their constants |
+| The cores in Lean | 374 lines |
+| What they have to do, in Lean: the specifications, the hardware and the promises | 969 lines |
+| Proofs: that the specifications keep the promises, and that the cores are the specifications | 1,797 and 1,618 lines |
+| The drivers in Rust | 499 lines |
+
+**What this says.**
+
+- **Without memory a driver is small, but its promises are not.** Here they are about what the caller gets: that no byte is lost on the way out, that each character is told once, that a random word is never given twice.
+- **An interrupt that does not come is the main risk of a serial port.** The one for "there is room" comes only if the queue was fuller than its level before. So the driver also names a time, and the test calls it only for a reason.
+
 ## Machines for the tests
 
 Each driver has at least two. All exist, so nothing has to be left out of the brief.
@@ -514,6 +551,8 @@ Each driver has at least two. All exist, so nothing has to be left out of the br
 | NVMe | `virt` with `nvme` on PCI, blocks of 512 bytes and requests of up to 1 MiB | `raspi5b` with `nvme` in its PCI Express connector, blocks of 4,096 bytes and requests of up to 512 KiB | both, with this driver, by the QEMU of `rpi5_machine`. That of Ubuntu 24.04, 8.2.2, crashes at times when a disk is stopped at work |
 | USB disks | `virt` with `qemu-xhci` and `usb-storage`, blocks of 512 bytes | `xlnx-versal-virt`, blocks of 4,096 bytes | both, with this driver. Also on `raspi5b`, with each of the two controllers in its chip RP1. The second disk ends beyond 2 TiB |
 | SMMU | `virt` with `iommu=smmuv3` and `nvme` behind it, the main memory at 1 GiB | `sbsa-ref` with `nvme`, the main memory at 1 TiB, so the first table is four pages | both, with this driver and that of the disk, by the QEMU of `rpi5_machine` with one line corrected |
+| Serial port | `virt`, revision r1p4 with queues of 16 | `raspi5b`, its debug port. The caller says that it is an r1p5 with queues of 32, as the device tree does | both, with this driver. A program at the other end of the line sends everything back |
+| Random numbers | `raspi4b` | `raspi5b` | both, with this driver. Their models of the chip have nothing in common |
 
 Cards on `virt` with `sdhci-pci` add a controller that has short addresses only.
 
@@ -530,6 +569,8 @@ board got into the driver. They do not show that it works on other silicon. The 
 | GEM | the link chip is simple, and there is no delay between a clock change and its effect |
 | NVMe | both machines have the same model of a disk. What differs is the way to it: the bridge, the addresses, the interrupt and the settings of the disk. It answers in order more often than a real disk, and its reset takes no time |
 | `usb-storage` | it stops an endpoint only for a driver that breaks the rules, answers in good order and at once, and has one unit. The stand-in for a disk does what it leaves out |
+| PL011 | it sends at once, so its queue for sending is never full, and it interrupts for every character that comes. Its queues have 16 places whatever its revision. The stand-in has a line with a speed, and levels |
+| RNG200 | the numbers are the host's, and no test of the chip ever fails. On `raspi4b` the chip stops after 32 KiB, and the driver starts it anew |
 | RP1 in `raspi5b` | Its GEM and its DWC3 are QEMU's own models with the board's numbers. What the GEM says of its configuration is a guess there. The link chip answers without its reset and its clock, and nothing is known of the pins |
 
 **Hostile devices** come from a generator with a fixed seed, in the test program. It stands in for registers
@@ -574,4 +615,5 @@ in Odo's pull request #43, at commit `4531bc9`. They were not yet on its `main`.
 | Whether the real bridge of a Raspberry Pi 5 keeps a disk out of memory that no window leads to, and how it answers the disk | `docs/BOARD_TEST.md` |
 | Whether a real SMMU keeps a disk to its memory. No board with one is at hand | a board with an SMMU of version 3 |
 | Whether real USB sticks and disks work, and how much time the three transfers of a request cost | row 20.5 |
+| Whether the serial port and the random number generator of a real board work, and how fast that generator is | row 21.5 |
 | Whether a real NVMe disk works, and whether it writes late after it says that it stands still | `docs/BOARD_TEST.md` |

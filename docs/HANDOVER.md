@@ -1,17 +1,17 @@
 <!-- SPDX-License-Identifier: MIT -->
 # For Odo
 
-What Odo needs to use these drivers. There are four: SD cards, USB keyboards, mice and disks, Ethernet, and
-NVMe disks. Two more crates keep a disk to its own memory: one on a Raspberry Pi 5, one on a board with an SMMU.
+What Odo needs to use these drivers. There are six: SD cards, USB keyboards, mice and disks, Ethernet,
+NVMe disks, serial ports, and random numbers. Two more crates keep a disk to its own memory: one on a Raspberry Pi 5, one on a board with an SMMU.
 
 ## What to pin
 
-The commit on `main` that merges version 0.1.20. Lean 4.37.1, Rust 1.94.1, no dependencies. It holds the drivers for SD
-cards, USB, Ethernet and NVMe.
+The commit on `main` that merges version 0.1.21. Lean 4.37.1, Rust 1.94.1, no dependencies. It holds the drivers for SD
+cards, USB, Ethernet, NVMe, serial ports and random numbers.
 
 | | |
 |---|---|
-| Crates | `odo-drive-core`, `odo-drive-sd`, `odo-drive-usb`, `odo-drive-net`, `odo-drive-nvme`, `odo-drive-bridge`, `odo-drive-smmu` |
+| Crates | `odo-drive-core`, `odo-drive-sd`, `odo-drive-usb`, `odo-drive-net`, `odo-drive-nvme`, `odo-drive-bridge`, `odo-drive-smmu`, `odo-drive-serial`, `odo-drive-random` |
 | Lean library | `OdoDrive`. It imports only Lean core and `Std` |
 
 ## Theorems to import: SD card
@@ -86,8 +86,40 @@ All in the module `OdoDrive.Sdhci.Driver.Theorems.Promises`, unless another is n
 | `OdoDrive.Smmu.judge_keeps` | `OdoDrive.Smmu.Judge.Theorems` | only an SMMU and memory that the driver can serve are accepted |
 | `OdoDrive.Core.Smmu.stepper_keeps`, `viewer_keeps`, `judger_keeps` and `Closing.closer_keeps` | `OdoDrive.Smmu.Driver.Refinement.Keeps`, `OdoDrive.Smmu.Judge.Refinement`, `OdoDrive.Smmu.Closing.Refinement` | the linked code answers what the specifications say, on any content of its memory, with bounded work |
 
+## Theorems to import: a serial port and random numbers
+
+| Theorem | In the module | Says |
+|---|---|---|
+| `OdoDrive.Pl011.driver_keeps` | `OdoDrive.Pl011.Driver.Theorems` | all of `Plain.Promise`: **the port is given no address,** one thing is asked for at a time, and a call ends after 130 reads of registers at most, whatever the port says |
+| `OdoDrive.Pl011.line_keeps` | the same | all of `Pl011.Line.Promise`: **no byte is written to a full queue, the bytes that count as sent are those that were sent, and each character that was taken is told once, as it came.** No interrupt is lost, a character that waits is noticed, and the port gets ready whatever it says |
+| `OdoDrive.Pl011.judge_keeps` | `OdoDrive.Pl011.Judge.Theorems` | only a PL011 of Arm's is accepted, and its speed is the nearest that it has |
+| `OdoDrive.Rng200.driver_keeps` | `OdoDrive.Rng200.Driver.Theorems` | all of `Plain.Promise`, with 20 reads at most |
+| `OdoDrive.Rng200.source_keeps` | the same | all of `Rng200.Source.Promise`: **each word is given out once, and only after the chip said that its tests found nothing.** A chip that failed is not believed until it was started again, and the caller hears it |
+| `OdoDrive.Core.Pl011.stepper_keeps`, `judger_keeps` and `OdoDrive.Core.Rng200.stepper_keeps` | the `Refinement` beside each | the linked code answers what the specifications say, on any content of its memory, with bounded work |
+
 All of these use only `propext`, `Classical.choice` and `Quot.sound`. The list with their exact statements is
 `lean/OdoDriveAudit/Kept.lean`, and the words they use are defined in `lean/OdoDrive/Promises/Spec.lean`.
+
+## New in 0.1.21
+
+**Drivers for serial ports of the kind PL011 and for the random number generator RNG200** (decisions D99 to D104): the crates `odo-drive-serial` and `odo-drive-random`, and section 10 of `Promises/Spec.lean` with `Hardware/Pl011/` and
+`Hardware/Rng200/`. No earlier statement changed, nor did the linked code or the Rust interface of the other drivers.
+
+What Odo has to do for the console:
+
+- **Decide who has the port.** seLe4n prints on the debug port of the Raspberry Pi 5, at `0x107d001000`. Two owners spoil each other's work (duty C18). So the kernel gives it up once the console's program runs, or the
+  console uses another port.
+- **Call in time** after the interrupt, before 16 more characters came. At 115,200 bits a second that is 1.4 milliseconds.
+- **Take a guest's text for hostile** before it goes to a real terminal.
+- **On the Raspberry Pi 5:** interrupt 121 of the devices, a clock of 9,216,000 Hz, and the identity `0x00341011`.
+
+And for random numbers:
+
+- **Mix.** Hash what this chip gives together with at least one other source. Never use a word by itself.
+- **One generator for each guest,** seeded from that mix, so that no guest learns from another's numbers or empties the chip.
+- **On the Raspberry Pi 5** the chip is at `0x107d208000`, on the Raspberry Pi 4 at `0xfe104000`. Only one program gets it.
+
+New to assume is A13 of the [threat model](THREAT_MODEL.md), about the length of a port's queues.
 
 ## New in 0.1.20
 
@@ -254,7 +286,7 @@ A proof that builds a `Hardware` or a `Driver.Promise` of its own has to fill th
 
 ## What Odo has to do
 
-[`CALLER.md`](CALLER.md), duties C1 to C17 and the section on each driver. In short: its own memory for the
+[`CALLER.md`](CALLER.md), duties C1 to C18 and the section on each driver. In short: its own memory for the
 device with true bus addresses, cache operations or uncached memory, interrupts, the time, a pause, and the switches of the SD card's slot.
 
 ## What works, and how it was tested
@@ -273,6 +305,10 @@ device with true bus addresses, cache operations or uncached memory, interrupts,
 | NVM Express over PCI Express | none | on QEMU's `virt`, by the QEMU of `rpi5_machine`, with blocks of 512 bytes |
 | the same | Raspberry Pi 5, in its connector | on the emulated board of `rpi5_machine`, with blocks of 4,096 and of 512 bytes, also with the program for a real board. **Not on a real one, and with no real disk** |
 | Arm SMMU of version 3 | none | on QEMU's `virt`, with the main memory at 1 GiB, and on `sbsa-ref`, with it at 1 TiB, by the QEMU of `rpi5_machine`. Both have QEMU's model of an SMMU. **On no real one** |
+| PL011 | none | on QEMU's `virt`, version 8.2.2 |
+| the same | Raspberry Pi 5, its debug port | on the emulated board of `rpi5_machine`. **Not on a real one** |
+| RNG200 | Raspberry Pi 5 | on the emulated board of `rpi5_machine`. **Not on a real one** |
+| the same | Raspberry Pi 4 | on QEMU's own `raspi4b`, by the QEMU of `rpi5_machine`. **Not on a real one** |
 
 **Do not use a version before 0.1.9 for USB with a DWC3,** which is what the Raspberry Pi 5 has. It told the controller the address
 of a table in an order that a DWC3 does not follow. So it heard nothing there, and the controller could reach for memory that it
@@ -338,19 +374,26 @@ one that belonged to another device, and worked on with nothing at all: not a by
 linked code, and 40 SMMUs met the whole driver, with devices behind them that tried addresses all the time. For each word of its tables such an SMMU used what was there, or anything that it had been since the last flush. It lied, stalled and was slow, and what it had taken in before it was off went on until the next flush.
 The model was compared with Arm's standard, which found two faults that no test had shown: see [`SOURCES.md`](SOURCES.md). QEMU's own SMMU had a fault with addresses from 512 GiB on, which was corrected for this test (decision D88).
 
+**The serial port.** On both machines 5,000 bytes went out and came back changed by one, each compared, and then a break. The program called the driver only after an interrupt, at the time that the driver named, or with something new to send. Beside that, 6,860 answers of the specifications were
+compared with the linked code, and 100 ports met the whole driver. Each had a line with a speed, a user who types, and firmware's characters in its queue. Some lied, and some callers came too late. Every byte had to arrive, in order, and every loss had to be told.
+
+**Random numbers.** 20,480 words on each machine, half of whose bits have to be 1. On the emulated Raspberry Pi 4 the chip stopped twice, as it does there, and was started again. Beside that, 14,000 answers of the specification were compared with the linked code, and 200 chips
+met the whole driver. They lied, failed, stopped or gave a word twice, and no word was given out twice, too early or from a chip that had failed.
+**The numbers are those of the host.** Nothing here says how good a real chip's are.
+
 [`BOARD_TEST.md`](BOARD_TEST.md) holds the tests on a real board. [`ADDING_A_BOARD.md`](ADDING_A_BOARD.md) says how to
 serve another.
 
 ## Measurements
 
-In [the plan](../planning/PLAN.md), steps 3 to 7 and 17 to 20. They are instruction counts and say nothing about time.
+In [the plan](../planning/PLAN.md), steps 3 to 7 and 17 to 21. They are instruction counts and say nothing about time.
 
 ## What is trusted or not proved
 
-- **Assumptions A1 to A12** of the [threat model](THREAT_MODEL.md). The one to know: when the controller says that it is
+- **Assumptions A1 to A13** of the [threat model](THREAT_MODEL.md). The one to know: when the controller says that it is
   done, it is (A3).
 - **That the files say what the standard means:** `lean/OdoDrive/Hardware/Sdhci/Spec.lean`, the same for
-  `Xhci`, `Storage`, `Gem`, `Nvme`, `Bridge` and `Smmu`, and the specifications.
+  `Xhci`, `Storage`, `Gem`, `Nvme`, `Bridge`, `Smmu`, `Pl011` and `Rng200`, and the specifications.
 - **That a real board works.** The facts about the Raspberry Pi 5 come from reading Linux, and the emulated board was
   built from the same source.
 - **That a device is found.** The promises allow a driver that hears nothing. The tests show the rest.
@@ -365,4 +408,4 @@ In [the plan](../planning/PLAN.md), steps 3 to 7 and 17 to 20. They are instruct
   device.
   The same files of `crates/odo-drive-nvme/src/` do for NVMe what those for the SD card do. None of them touches a device, and its `board.rs` names no
   register. In `crates/odo-drive-bridge/src/`, `registers.rs` says where the registers of the windows are and `cores.rs` calls the core. In `crates/odo-drive-smmu/src/`, these two files do the same, `driver.rs` hands answers from one side to the other, and `closing.rs` writes the few registers that shut an SMMU, as
-  its core says.
+  its core says. The files of `crates/odo-drive-serial/src/` and `crates/odo-drive-random/src/` do for their devices what those for the SD card do. `driver.rs` of the second also erases the words that it gave.

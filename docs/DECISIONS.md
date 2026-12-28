@@ -515,3 +515,51 @@ leave it alone. It now looks at the sign for "something changed" before it gives
 - USB Attached SCSI (D95), and the older ways without bulk endpoints.
 - Hubs of USB 3. Behind a hub a disk of USB 3 runs at the speed of USB 2, over the hub's other half.
 - A disk that says it is protected against writing gets the write, and refuses it.
+
+## D99: drivers of devices that reach no memory
+
+A serial port and a random number generator are registers and nothing else. For them the main theorem would say nothing, and tickets, grants and a second memory for rings would only be in the way. So section 10 of the promises has a
+kind of driver of its own, `Plain`: it is called, it asks for registers one after the other, and it stops after a stated number of answers, whatever they are. **That the device gets no address is still a theorem** (`Plain.Promise.registers_only`): the driver
+writes only the registers of its list, and none of them takes one.
+
+What these drivers promise is about the caller's data instead. `Alone` of `odo-drive-core`, made for the bridge, carries out their actions.
+
+## D100: a serial port without DMA
+
+A PL011 can ask a DMA controller to move its characters. The driver turns that off. A DMA controller would bring a second device that writes to memory, with a driver and a proof of its own, to save a few reads of registers on a line that carries 11,520
+characters in a second. Nothing here is worth that.
+
+The port interrupts when its queue for what comes is half full, or when nothing more came for a short while. For sending it interrupts when its queue is down to an eighth, and only while bytes wait. A driver that fills an empty queue writes 32 bytes after one look.
+
+**The interrupt for room is not enough.** It comes when the queue falls to its level, so never if it was not above it. While bytes wait, the driver also asks to be called after the time that a full queue takes. The tests call the driver only for a reason, so
+that a lost interrupt shows.
+
+## D101: how much room there is
+
+A full queue drops what is written to it, and says nothing. Two signs give proof of room: the flag "empty", and the state "down to an eighth", which counts only while that is the level that the driver set. The driver uses no other sign, and never writes more than they
+allow (`Line.Promise.room`). It could look at the flag "full" before each byte, as Linux does. That is a read of a register for each byte, and reads are slow.
+
+How long the queues are, the port says by its revision. Some boards know it better: the Raspberry Pi 5's port is an r1p5 by its device tree. Then the caller says so, and the port is not believed.
+
+## D102: a port that firmware used
+
+Firmware prints until the last moment. The driver first lets the port send what is in its queue, for as long as that can take at most, then switches it off, and waits for a character more, because one can be under way without a sign. Only then does it change the
+speed. Arm's manual asks for that. If the port says for ever that it is busy, it is set up all the same (`Line.Promise.soon`).
+
+## D103: what counts as a random word
+
+The driver starts the chip as Linux does, with the longer warm-up of Raspberry Pi's version, and then adds this:
+
+- the first 32 words after each start are thrown away;
+- a word is given out only after the next one was read, and only if they differ;
+- the chip's own verdict is read before words are taken and again after, and words are given only if both are good.
+
+After a failure the driver throws away what it had, says so, and starts the chip again, once in a second at most. It never gives up, because a caller without other sources would wait for ever. It also never hides it: `Failed` is news.
+
+**The test for equal words is a weak one,** and meant to be. It finds a chip that hangs or a bus that is dead, and costs one comparison. A better test needs to know how the noise is made, and Broadcom does not say. The words that the chip gives are already
+worked on by it, so a test on them would show little.
+
+## D104: no hash here
+
+The driver gives raw words and says so. To mix them with other sources, by a hash and a generator that is made for keys, is the caller's part, for three reasons: only the caller has other sources, Odo has a proved SHA-256 already (`lean-sha256`), and
+a driver that gave "good" numbers would invite its caller to rely on one chip.
