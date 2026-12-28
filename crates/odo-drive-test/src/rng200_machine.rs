@@ -56,5 +56,6 @@ pub(crate) fn run(name: &str, out: &mut impl Write) -> Result<bool, Failure> {
     let off = (2 * ones).abs_diff(bits);
     ensure(off * off <= 100 * bits, "they are not random", ones)?;
     ensure(failed <= 5, "the chip failed too often", failed)?;
+    let _ = writeln!(out, "all is well");
     Ok(true)
 }

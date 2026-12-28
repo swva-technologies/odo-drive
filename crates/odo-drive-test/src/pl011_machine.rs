@@ -141,5 +141,7 @@ fn on(place: &Place, out: &mut impl Write) -> Result<(), Failure> {
         out,
         "{TEXT} bytes went there and back in {calls} calls, {interrupts} of them after an interrupt"
     );
-    ensure(interrupts != 0, "there was no interrupt", calls)
+    ensure(interrupts != 0, "there was no interrupt", calls)?;
+    let _ = writeln!(out, "all is well");
+    Ok(())
 }
