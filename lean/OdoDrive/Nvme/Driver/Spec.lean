@@ -320,7 +320,7 @@ def talked (c : Config) (s : State) (words : List Nat) : Answer :=
       -- Bits 21 and 22 say that the format is none of the first sixteen.
       if bits g 21 2 ≠ 0 then refuse s 0
       else
-        let s := { s with step := 4, blocks := OdoDrive.wide a b, found := bits g 16 4 }
+        let s := { s with step := 4, blocks := OdoDrive.wide (low a) (low b), found := bits g 16 4 }
         (s, [c.looks s], [])
     | _ => fail c s
   else if s.step = 4 then match words with
@@ -425,9 +425,8 @@ def heard (c : Config) (s : State) (register v : Nat) : Answer :=
 def watch (c : Config) (s : State) : Answer :=
   if s.rest ≤ s.now then ({ s with rest := later s.now 1000000 }, [.read status], []) else (s, [c.next s], [])
 
-/-- It is now this late. -/
-def tick (c : Config) (s : State) (now : Nat) : Answer :=
-  let s := { s with now := max now s.now }
+/-- What there is to do at this time. -/
+def passed (c : Config) (s : State) : Answer :=
   if s.phase = running then
     if s.due ≤ s.now then
       let first := s.first c.depth
@@ -448,6 +447,9 @@ def tick (c : Config) (s : State) (now : Nat) : Answer :=
     if s.step < 4 + c.depth / 4 then ({ s with step := s.step + 1, rest := s.now }, [.store (c.cleared s.step) zeros 0], [])
     else enable c s
   else quiet s
+
+/-- It is now this late. -/
+def tick (c : Config) (s : State) (now : Nat) : Answer := passed c { s with now := max now s.now }
 
 /-- One call. -/
 def step (c : Config) (s : State) (i : Input Job) : Answer :=

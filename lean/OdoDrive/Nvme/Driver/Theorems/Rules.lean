@@ -97,9 +97,9 @@ theorem tails (c : Config) : ∃ d, 4 ≤ d ∧ c.chip.tail 0 = 0x1000 ∧ c.chi
 
 /-- A request that may be written to the queue. -/
 def Fit (c : Config) : Job → Prop
-  | .read first count b | .write first count b =>
+  | .read _ count b | .write _ count b =>
     (1 ≤ count ∧ count ≤ 2048 ∧ b.length = count * 2 ^ c.chip.shift ∧ b.length ≤ 2 ^ 20) ∧
-      (c.data ≤ b.start ∧ b.start % 512 = 0 ∧ b.start + b.length ≤ c.data + 4096 * c.pages) ∧ first < 2 ^ 64
+      (c.data ≤ b.start ∧ b.start % 512 = 0 ∧ b.start + b.length ≤ c.data + 4096 * c.pages)
   | .flush => True
 
 /-- The words of a list, by their numbers. -/
@@ -481,7 +481,7 @@ theorem data_whole (z : c.Sizes) {word : Nat → Nat → Prop} {w : Nat → Nat}
 
 /-- The buffer of a job. -/
 theorem Fit.lies {first count : Nat} {b : Span} (h : Fit c (.read first count b)) : Lies c b := by
-  obtain ⟨⟨h1, h2, h3, h4⟩, ⟨h5, h6, h7⟩, -⟩ := h
+  obtain ⟨⟨h1, h2, h3, h4⟩, ⟨h5, h6, h7⟩⟩ := h
   exact ⟨by rw [h3]; exact Nat.mul_pos h1 (Nat.two_pow_pos _), h4, h5, h6, h7⟩
 
 /-- A part of the memory for rings, or of the buffers. -/
