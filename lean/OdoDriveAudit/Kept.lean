@@ -135,4 +135,28 @@ theorem smmu_closing : Smmu.Closing.Promise Smmu.close := Smmu.close_keeps
 /-- The code that says it. -/
 theorem smmu_closer : Core.Smmu.Closing.closer.Promise := Core.Smmu.Closing.closer_keeps
 
+/-- The driver of a serial port, as every driver of a device that reaches no memory. -/
+theorem serial_driver : Pl011.line.driver.Promise := Pl011.driver_keeps
+
+/-- And its own promises. -/
+theorem serial_line : Pl011.line.Promise := Pl011.line_keeps
+
+/-- The judge of a serial port. -/
+theorem serial_judge : Pl011.Judge.Promise Pl011.judge := Pl011.judge_keeps
+
+/-- The code of that judge. -/
+theorem serial_judging : Core.Pl011.judger.Promise := Core.Pl011.judger_keeps
+
+/-- The code of the driver of a serial port. -/
+theorem serial_stepper : Core.Pl011.stepper.Promise := Core.Pl011.stepper_keeps
+
+/-- The driver of a random number generator, as every driver of a device that reaches no memory. -/
+theorem random_driver : Rng200.source.driver.Promise := Rng200.driver_keeps
+
+/-- And its own promises. -/
+theorem random_source : Rng200.source.Promise := Rng200.source_keeps
+
+/-- The code of the driver of a random number generator. -/
+theorem random_stepper : Core.Rng200.stepper.Promise := Core.Rng200.stepper_keeps
+
 end OdoDriveAudit
