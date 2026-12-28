@@ -76,8 +76,8 @@ theorem tidy_status (v : Nat) : Tidy (status c s v) := by
     · exact ⟨by asks, rfl⟩
   · exact ⟨by unfold quiet; asks, rfl⟩
 
-theorem mute_endpoint {a slot lane interval type packet cycle : Nat} :
-    Mute (c.endpoint a slot lane interval type packet cycle) := by unfold Config.endpoint; mute
+theorem mute_endpoint {a slot lane cycle : Nat} {p : Endpoint} :
+    Mute (c.endpoint a slot lane p cycle) := by unfold Config.endpoint; mute
 
 theorem mute_send : Mute (send c s).2 := by
   unfold send command

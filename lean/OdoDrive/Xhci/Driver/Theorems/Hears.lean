@@ -172,9 +172,9 @@ theorem input_cell (z : c.Sizes) {slot i a b d e lane : Nat} (hs : 1 ≤ slot �
   · unfold Ring at hr; omega
 
 /-- The context of an endpoint in the input context, which leads to the ring of its lane. -/
-theorem endpoint_fine (z : c.Sizes) {slot e lane interval type packet cycle : Nat} (hs : 1 ≤ slot ∧ slot ≤ c.slots)
+theorem endpoint_fine (z : c.Sizes) {slot e lane cycle : Nat} {p : Endpoint} (hs : 1 ≤ slot ∧ slot ≤ c.slots)
     (he : 1 ≤ e ∧ e < 32) (hl : lane < 3) (hc : cycle ≤ 1) :
-    ∀ a ∈ c.endpoint (c.input slot + (e + 1) * c.context) slot lane interval type packet cycle, Fine c (ForCommand slot) a := by
+    ∀ a ∈ c.endpoint (c.input slot + (e + 1) * c.context) slot lane p cycle, Fine c (ForCommand slot) a := by
   have ha := z.aligned.2.2
   have hr : c.ring slot lane % 64 = 0 := by unfold Config.ring; omega
   have hw : wide ((low (c.ring slot lane) + cycle) / 16 * 16) (high (c.ring slot lane)) = c.ring slot lane := by
@@ -219,7 +219,7 @@ theorem contexts_fine (z : c.Sizes) (g : Good c s t time loans)
     have hc := z.context
     exact ⟨input_cell (lane := 0) z hs (by omega) (by omega) fun _ h => by omega, nofun⟩
   have cyc := fun k => g.cycles.2 k
-  have one : ∀ a ∈ c.endpoint (c.input s.slot + 2 * c.context) s.slot 0 0 4 s.shape.packet (s.lanes (4 * s.slot + 0)).cycle,
+  have one : ∀ a ∈ c.endpoint (c.input s.slot + 2 * c.context) s.slot 0 ⟨1, 0, s.shape.packet, 4, 0⟩ (s.lanes (4 * s.slot + 0)).cycle,
       Fine c (ForCommand s.slot) a := endpoint_fine z hs (e := 1) (by decide) (by decide) (cyc _)
   unfold contexts
   simp only
@@ -242,12 +242,12 @@ theorem contexts_fine (z : c.Sizes) (g : Good c s t time loans)
     simp only [List.mem_append] at ha
     rcases ha with ((ha | ha) | ha) | ha
     · exact slot a ha
-    · exact endpoint_fine z hs ⟨by have := f1.1; omega, f1.2⟩ (by decide) (cyc _) a ha
+    · exact endpoint_fine z hs ⟨by have := f1.1.1; omega, f1.1.2⟩ (by decide) (cyc _) a ha
     · split at ha
       · cases ha
       · next hn =>
         have f2 := f2.resolve_left hn
-        exact endpoint_fine z hs ⟨by have := f2.1; omega, f2.2⟩ (by decide) (cyc _) a ha
+        exact endpoint_fine z hs ⟨by have := f2.1.1; omega, f2.1.2⟩ (by decide) (cyc _) a ha
     · exact flags _ a ha
   · exact nofun
 

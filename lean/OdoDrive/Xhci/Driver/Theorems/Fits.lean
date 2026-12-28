@@ -202,7 +202,7 @@ theorem works_transferred (z : c.Sizes) (g : Good c s t time loans) (hl : Live c
   have cy := f.turn slot lane hs.2.1 hs.2.2
   have rg := f.ring slot lane hs.2.1 hs.2.2
   have dt := f.data slot lane hs.2.1 hs.2.2
-  have refresh : ∀ {J' : Plan}, Does c J' J' (.load at_ [a, b, d, e] 3 :: t) [.refresh (c.share slot lane)] :=
+  have refresh : ∀ {J' : Plan}, Does c J' J' (.load at_ [a, b, d, e] 3 :: t) [.refresh ⟨(c.place slot lane (s.lanes (4 * slot + lane)).length).start, (s.lanes (4 * slot + lane)).length⟩] :=
     .slight z (by simp only [List.forall_mem_cons]; exact ⟨slight_refresh _, nofun⟩)
   -- What the lane's ring holds is over, and it waits.
   have over : ∀ {l : List Action} {news : List (News Work)} {L : Lane}, (∀ J' : Plan, Does c J' J' (.load at_ [a, b, d, e] 3 :: t) l) → J.ring slot lane = .full →
@@ -644,7 +644,7 @@ theorem works_submit (z : c.Sizes) (g : Good c s t time loans) (ports : ∀ p �
       next h =>
       obtain ⟨⟨⟨h1, h2, h3, m1, -⟩, -⟩, rfl, hw, -⟩ := h
       have idle : J.stage = .idle := by rw [f.stage, ite_eq_right (by omega)]
-      have d := does_control (J := J) (t := added [.clean (c.share slot 0)] ++ t) z (setup := setup) data ⟨h1, h2⟩ (g.cycles.2 (4 * slot + 0)) ((f.ring slot 0 h2 h3).2.1 (.inr m1))
+      have d := does_control (J := J) (t := added [.clean ⟨(c.place slot 0 (lengthOf data)).start, lengthOf data⟩] ++ t) z (setup := setup) data ⟨h1, h2⟩ (g.cycles.2 (4 * slot + 0)) ((f.ring slot 0 h2 h3).2.1 (.inr m1))
         (f.turn slot 0 h2 h3) (fun gv => by have := gv.1; rw [idle] at this; cases this)
       refine Does.works hl (((Does.slight (l := [_]) z ?_).append d).append (.slight z ?_)) ?_
       · simp only [List.forall_mem_cons]; exact ⟨slight_clean _, nofun⟩
@@ -658,9 +658,9 @@ theorem works_submit (z : c.Sizes) (g : Good c s t time loans) (ports : ∀ p �
       rotate_left
       · exact refused
       next h =>
-      obtain ⟨⟨⟨h1, h2, h3, m1, -⟩, hb⟩, h0⟩ := h
+      obtain ⟨⟨⟨h1, h2, h3, m1, -⟩, hb, -⟩, h0⟩ := h
       obtain ⟨-, b1, -⟩ := hb b rfl
-      have d := does_interrupt (J := J) (t := added [.clean (c.share slot lane)] ++ t) z b ⟨h1, h2⟩ ⟨h3, h0⟩ (g.cycles.2 (4 * slot + lane)) ((f.ring slot lane h2 h3).2.1 (.inr m1))
+      have d := does_interrupt (J := J) (t := added [.clean b] ++ t) z b ⟨h1, h2⟩ ⟨h3, h0⟩ (g.cycles.2 (4 * slot + lane)) ((f.ring slot lane h2 h3).2.1 (.inr m1))
         (f.turn slot lane h2 h3) (fun gv hs nm => by
           have w : s.work = 1 ∨ s.work = 3 := Decidable.byContradiction fun x => by
             have := gv.1; rw [f.stage, ite_eq_right x] at this; cases this

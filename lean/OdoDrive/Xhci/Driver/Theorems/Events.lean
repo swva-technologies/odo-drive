@@ -67,7 +67,7 @@ theorem free_transfer {y : Loan Work} {slot lane : Nat} {l : Lane} {at_ a b d e 
       · show t.Wrote (wide a b + 8) _
         rw [he]; exact hh 2 _ rfl
       · rw [wide_low_high]
-        have : s.length ≤ 512 := by unfold shareLength at hl2; split at hl2 <;> omega
+        have := place_short c slot lane s.length
         simp only [bits]; omega
 
 /-- The rules hold for what the controller follows, too. -/
@@ -102,15 +102,14 @@ theorem free_disabled (z : c.Sizes) (k : t.Kept (Allows c)) {y : Loan Work} {slo
         obtain ⟨⟨p1, lane', i, p2, p3, rfl⟩, -, f, -⟩ := follows_prepared z k hf
         obtain ⟨w0, w1, hw0, hw1, rfl⟩ := hq
         simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
-        have within : (⟨wide (w0 / 2 ^ 0 * 2 ^ 0) w1, bits size 0 17⟩ : Span).Within (c.share slot' lane') := by
+        have within : c.Owns slot' lane' ⟨wide (w0 / 2 ^ 0 * 2 ^ 0) w1, bits size 0 17⟩ := by
           rcases lane_okay f p1 p2 p3 hw0 hw1 hd hr.1 with h | h | ⟨-, h | h | h⟩
           · omega
           · omega
           · simpa using h.2
           · omega
           · omega
-        refine shares_apart hs.2.2 p2 (.inl (fun e => ne e.symm)) (.inr ⟨by rw [h5.1]; exact Nat.le_refl _, ?_⟩) within
-        rw [h5.1]; exact Nat.add_le_add_left h5.2.2.1 _
+        exact owns_apart z ⟨hs.1, hs.2.1⟩ p1 hs.2.2 p2 (fun e => ne e.symm) (owns_place ⟨h5.1, h5.2.1, h5.2.2.1⟩) within
 
 /-! ## An endpoint has news -/
 
@@ -166,7 +165,7 @@ theorem Good.transfers (g : Good c s t time loans) (hr : s.phase = running) {slo
       refine acts_fine (P := fun _ => False) (says _ free hm) id ?_ hr ⟨rfl, rfl⟩ fine spare_none
       exact g'.sets (P := fun _ => False) hr .rfl key (l := { s.lanes (4 * slot + lane) with mode }) cy ((has_none a1 a3).mpr rfl)
         (fun h => h.elim) (fun _ _ _ _ _ h => h) ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ (fun _ => rfl) (turns _ _ a1 a2)
-    have share : ∀ a ∈ ([.refresh (c.share slot lane)] : List Action), Fine c (fun _ => False) a := by
+    have share : ∀ a ∈ ([.refresh ⟨(c.place slot lane (s.lanes (4 * slot + lane)).length).start, (s.lanes (4 * slot + lane)).length⟩] : List Action), Fine c (fun _ => False) a := by
       simp only [List.forall_mem_cons]; exact ⟨trivial, nofun⟩
     obtain ⟨setup, data, r1, r2, r3⟩ := l3.request
     by_cases h0 : (s.lanes (4 * slot + lane)).length ≠ 0 ∧ entry = if lane = 0 then 1 else 0

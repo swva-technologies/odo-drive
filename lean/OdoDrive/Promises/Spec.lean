@@ -553,6 +553,8 @@ structure Config where
   scratchpads : Nat
   /-- How long a device may take to answer. -/
   limit : Nat
+  /-- Whether each slot has 64 KiB more for buffers, which an endpoint that moves data in bulk needs. -/
+  large : Bool
 
 /-- The configurations that the driver accepts. -/
 structure Config.Valid (c : Config) : Prop where
@@ -575,7 +577,9 @@ structure Config.Valid (c : Config) : Prop where
   /-- The buffers are one range, with 1 KiB for each slot and one more, and begin at such a step. So no
   buffer crosses a boundary of 64 KiB, which one entry of a ring may not do. -/
   buffers : ∃ data, c.memory.grant.buffers = [data] ∧ data.start % 1024 = 0 ∧
-    (c.slots + 1) * 1024 ≤ data.length
+    (c.slots + 1) * 1024 ≤ data.length ∧
+    -- The large buffers have 64 KiB for each slot, after the 64 KiB in which the small ones lie.
+    (c.large = true → data.start % 65536 = 0 ∧ (c.slots + 1) * 65536 ≤ data.length)
   /-- If the cache needs care, its lines divide the 256 bytes at which the parts of the memory begin. -/
   lines : (∀ n, c.memory.rings = .lines n → 256 % n = 0) ∧
     ∀ n, c.memory.buffers = .lines n → 256 % n = 0
@@ -592,14 +596,19 @@ def Config.Agrees (c : Config) (registers : Nat → Nat) : Prop :=
 /-- The registers that `Config.Agrees` reads. -/
 def capabilities : List Nat := [structural1, structural2, capabilities1, pageSize]
 
-/-- An endpoint that sends to the host by interrupts, as a command describes it. -/
+/-- An endpoint beside the control endpoint, as a command describes it. -/
 structure Endpoint where
   /-- Its number in the controller's contexts, 2 to 31, or 0 if there is none. -/
   number : Nat
   /-- How often it is asked, as the exponent that the context has. -/
   interval : Nat
-  /-- The largest packet it sends. -/
+  /-- The largest packet. -/
   packet : Nat
+  /-- What it does, as the controller's contexts number it. 2: it takes data in bulk. 6: it sends data in bulk. 7: it sends
+  by interrupts. -/
+  type : Nat
+  /-- How many more packets may follow a packet at once, for a device that is fast enough for that. -/
+  burst : Nat
   deriving DecidableEq, Repr
 
 /-- What a command tells the controller about a device. None of it is an address in memory. -/
@@ -609,7 +618,7 @@ structure Shape where
   slot : Nat × Nat × Nat
   /-- The largest packet of the control endpoint. -/
   packet : Nat
-  /-- The two endpoints that a driver of keyboards, mice and hubs may need. -/
+  /-- The two endpoints that a driver of keyboards, mice, hubs and disks may need. -/
   first : Endpoint
   /-- The second one. -/
   second : Endpoint
@@ -642,7 +651,8 @@ structure Host where
   wake : State → Nat
 
 /-- As one of the drivers of section 3. That a keyboard sends nothing for a day is no fault, so a wait
-for its next report has no limit. All other work has one. -/
+for its next report has no limit. Nor has a transfer in bulk: how long a disk may take, the driver of the disk
+knows. All other work has one. -/
 abbrev Host.driver (host : Host) : Driver where
   hardware c := hardware c.chip
   Config := Config

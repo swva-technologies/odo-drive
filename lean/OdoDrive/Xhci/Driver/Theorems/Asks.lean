@@ -220,7 +220,7 @@ theorem Fine.mono {P Q : Nat → Prop} {a : Action} (h : Fine c P a) (pq : ∀ i
 
 /-- An entry of a lane's ring, by its number. -/
 theorem lane_entry (z : c.Sizes) {slot lane j a b d e : Nat} (hs : 1 ≤ slot ∧ slot ≤ c.slots) (hl : lane < 3) (hj : j < 4)
-    (h : Entry (c.ring slot lane) j (fun start length => Span.Within ⟨start, length⟩ (c.share slot lane)) a b d e) {at_ : Nat}
+    (h : Entry (c.ring slot lane) j (fun start length => c.Owns slot lane ⟨start, length⟩) a b d e) {at_ : Nat}
     (ha : at_ = c.base + 16 * (cellOf slot lane + j)) :
     Fine c (fun i => i = cellOf slot lane + j) (.store at_ [a, b, d, e] 3) := by
   have hz := z.slots
@@ -237,7 +237,7 @@ theorem lane_entry (z : c.Sizes) {slot lane j a b d e : Nat} (hs : 1 ≤ slot �
   · unfold Ring cellOf; omega
 
 theorem lane_cell (z : c.Sizes) {slot lane j a b d e : Nat} (hs : 1 ≤ slot ∧ slot ≤ c.slots) (hl : lane < 3) (hj : j < 4)
-    (h : Entry (c.ring slot lane) j (fun start length => Span.Within ⟨start, length⟩ (c.share slot lane)) a b d e) {at_ : Nat}
+    (h : Entry (c.ring slot lane) j (fun start length => c.Owns slot lane ⟨start, length⟩) a b d e) {at_ : Nat}
     (ha : at_ = c.base + 16 * (cellOf slot lane + j)) : Fine c (OfLane slot lane) (.store at_ [a, b, d, e] 3) :=
   (lane_entry z hs hl hj h ha).mono fun i e => by unfold OfLane; omega
 
@@ -259,21 +259,33 @@ theorem skip_entry (z : c.Sizes) {slot lane j cycle : Nat} (hc : cycle ≤ 1) (d
   .inr (.inl ⟨kind_of (by decide) (by omega), .inr (wide_aligned 4 rfl (by decide)
     (by have := z.aligned.2.2; unfold Config.ring; omega))⟩)
 
+/-- No buffer is longer than an entry can say. -/
+theorem place_short (c : Config) (slot lane length : Nat) : (c.place slot lane length).length ≤ 65536 := by
+  unfold Config.place Config.window Config.share shareLength; split
+  · exact Nat.le_refl _
+  · simp only; split <;> omega
+
+/-- A lane's buffer lies where it may. -/
+theorem owns_place {slot lane : Nat} {b : Span} (hb : b.start = (c.place slot lane b.length).start ∧ 1 ≤ b.length ∧
+    b.length ≤ (c.place slot lane b.length).length) : c.Owns slot lane b := by
+  by_cases h : c.Big lane b.length
+  · rw [show c.place slot lane b.length = c.window slot from ite_eq_left h] at hb
+    exact .inr ⟨h.1, h.2.1, .inr (by omega)⟩
+  · rw [show c.place slot lane b.length = c.share slot lane from ite_eq_right h] at hb
+    exact .inl (.inr (by omega))
+
 /-- An entry that names the buffer. -/
 theorem data_entry {slot lane j type flags cycle : Nat} {b : Span} (hj : j < 3)
     (ht : type = 1 ∨ type = 3) (hf : flags % 65536 + cycle < 1024)
-    (hb : b.start = (c.share slot lane).start ∧ 1 ≤ b.length ∧ b.length ≤ (c.share slot lane).length) :
-    Entry (c.ring slot lane) j (fun start length => Span.Within ⟨start, length⟩ (c.share slot lane)) (low b.start) (high b.start)
+    (hb : b.start = (c.place slot lane b.length).start ∧ 1 ≤ b.length ∧ b.length ≤ (c.place slot lane b.length).length) :
+    Entry (c.ring slot lane) j (fun start length => c.Owns slot lane ⟨start, length⟩) (low b.start) (high b.start)
       b.length (last type flags cycle) := by
   refine .inr (.inr ⟨hj, .inl ⟨by rw [kind_of (by omega) hf]; exact ht, ?_⟩⟩)
   rw [wide_low_high]
-  have : b.length ≤ 512 := by
-    have := hb.2.2; unfold Config.share shareLength at this; (try simp only at this); split at this <;> omega
+  have := place_short c slot lane b.length
   have e : bits b.length 0 17 = b.length := by unfold bits; omega
   rw [e]
-  unfold Span.Within
-  simp only
-  omega
+  exact owns_place hb
 
 /-- The share of a lane belongs to no other lane. -/
 theorem shares_apart {slot lane slot' lane' : Nat} (hl : lane < 3) (hl' : lane' < 3) (h : slot ≠ slot' ∨ lane ≠ lane') {b b' : Span}
@@ -283,13 +295,62 @@ theorem shares_apart {slot lane slot' lane' : Nat} (hl : lane < 3) (hl' : lane' 
   simp only at *
   split at hb <;> split at hb' <;> omega
 
+/-- What the lanes of one slot may use is no other slot's. -/
+theorem owns_apart (z : c.Sizes) {slot lane slot' lane' : Nat} (hs : 1 ≤ slot ∧ slot ≤ c.slots) (hs' : 1 ≤ slot' ∧ slot' ≤ c.slots)
+    (hl : lane < 3) (hl' : lane' < 3) (h : slot ≠ slot') {b b' : Span}
+    (hb : c.Owns slot lane b) (hb' : c.Owns slot' lane' b') : b.Apart b' := by
+  have := z.slots
+  rcases hb with hb | ⟨-, -, hb⟩ <;> rcases hb' with hb' | ⟨-, -, hb'⟩
+  · exact shares_apart hl hl' (.inl h) hb hb'
+  rotate_left 2
+  · unfold Config.window windowLength Span.Within at *
+    unfold Span.Apart
+    simp only at *
+    omega
+  all_goals
+    unfold Config.share shareStart shareLength Config.window windowLength Span.Within at *
+    unfold Span.Apart
+    simp only at *
+    (try split at hb) <;> (try split at hb') <;> omega
+
+/-- The large buffer of a slot is with one of its lanes at a time. -/
+theorem places_apart (z : c.Sizes) {slot lane slot' lane' : Nat} (hs : 1 ≤ slot ∧ slot ≤ c.slots) (hs' : 1 ≤ slot' ∧ slot' ≤ c.slots)
+    (hl : lane < 3) (hl' : lane' < 3) {b b' : Span}
+    (h : slot ≠ slot' ∨ lane ≠ lane' ∧ (c.Big lane b.length → ¬ c.Big lane' b'.length))
+    (hb : b.start = (c.place slot lane b.length).start ∧ 1 ≤ b.length ∧ b.length ≤ (c.place slot lane b.length).length)
+    (hb' : b'.start = (c.place slot' lane' b'.length).start ∧ 1 ≤ b'.length ∧ b'.length ≤ (c.place slot' lane' b'.length).length) :
+    b.Apart b' := by
+  rcases h with h | ⟨h, nb⟩
+  · exact owns_apart z hs hs' hl hl' h (owns_place hb) (owns_place hb')
+  have := z.slots
+  have small : ∀ {slot lane : Nat} {b : Span}, b.start = (c.place slot lane b.length).start ∧ 1 ≤ b.length ∧
+      b.length ≤ (c.place slot lane b.length).length → ¬ c.Big lane b.length → b.Within (c.share slot lane) := fun {slot lane b} hb nb => by
+    rw [show c.place slot lane b.length = c.share slot lane from ite_eq_right nb] at hb; exact .inr (by omega)
+  by_cases big : c.Big lane b.length
+  · have w := small hb' (nb big)
+    rcases owns_place hb with hb | ⟨-, -, hb⟩
+    · exact shares_apart hl hl' (.inr h) hb w
+    · clear nb big small
+      unfold Config.share shareStart shareLength Config.window windowLength Span.Within at *
+      unfold Span.Apart
+      simp only at *
+      split at w <;> omega
+  · have w := small hb big
+    rcases owns_place hb' with hb' | ⟨-, -, hb'⟩
+    · exact shares_apart hl hl' (.inr h) w hb'
+    · clear nb big small
+      unfold Config.share shareStart shareLength Config.window windowLength Span.Within at *
+      unfold Span.Apart
+      simp only at *
+      split at w <;> omega
+
 theorem setup_entry {ring j setup flags cycle : Nat} (hj : j < 3) (hc : cycle ≤ 1) (hf : flags % 65536 = 64) {data : Nat → Nat → Prop} :
     Entry ring j data (low setup) (high setup) 8 (last 2 flags cycle) := by
   refine .inr (.inr ⟨hj, .inr (.inl ⟨kind_of (by decide) (by omega), ?_⟩)⟩)
   unfold bit last; rw [Nat.testBit_eq_decide_div_mod_eq, decide_eq_true_eq]; omega
 
 theorem control_fine (z : c.Sizes) {slot cycle setup : Nat} (hs : 1 ≤ slot ∧ slot ≤ c.slots) (hc : cycle ≤ 1) {data : Option Span}
-    (hd : ∀ b, data = some b → b.start = (c.share slot 0).start ∧ 1 ≤ b.length ∧ b.length ≤ (c.share slot 0).length) :
+    (hd : ∀ b, data = some b → b.start = (c.place slot 0 b.length).start ∧ 1 ≤ b.length ∧ b.length ≤ (c.place slot 0 b.length).length) :
     ∀ a ∈ control (c.ring slot 0) cycle setup data, Fine c (OfLane slot 0) a := by
   have hp := ring_place (c := c) slot 0
   cases data with
@@ -309,7 +370,7 @@ theorem control_fine (z : c.Sizes) {slot cycle setup : Nat} (hs : 1 ≤ slot ∧
       lane_cell z hs (by decide) (j := 0) (by decide) (setup_entry (by decide) hc (by decide)) (by omega), nofun⟩
 
 theorem interrupt_fine (z : c.Sizes) {slot lane cycle : Nat} (hs : 1 ≤ slot ∧ slot ≤ c.slots) (hl : lane < 3) (hc : cycle ≤ 1) {b : Span}
-    (hd : b.start = (c.share slot lane).start ∧ 1 ≤ b.length ∧ b.length ≤ (c.share slot lane).length) :
+    (hd : b.start = (c.place slot lane b.length).start ∧ 1 ≤ b.length ∧ b.length ≤ (c.place slot lane b.length).length) :
     ∀ a ∈ interrupt (c.ring slot lane) cycle b, Fine c (OfLane slot lane) a := by
   have hp := ring_place (c := c) slot lane
   unfold interrupt
@@ -340,7 +401,9 @@ structure Lends (c : Config) (s : State) (slot lane length work slot' due : Nat)
   /-- The buffer. -/
   data : match data with
     | none => length = 0
-    | some b => b.start = (c.share slot lane).start ∧ 1 ≤ b.length ∧ b.length ≤ (c.share slot lane).length ∧ length = b.length
+    | some b => b.start = (c.place slot lane b.length).start ∧ 1 ≤ b.length ∧ b.length ≤ (c.place slot lane b.length).length ∧ length = b.length
+  /-- The large buffer of the slot is not with its other lane. -/
+  shut : c.Big lane length → ¬ s.Shut slot lane
   /-- Only the control endpoint has a setup packet. -/
   setup : setup = none ↔ lane ≠ 0
   /-- The work. -/
@@ -358,14 +421,10 @@ theorem Good.lends (g : Good c s t time loans) (hr : s.phase = running) (hn : n 
       Good c { s.set key { s.lanes key with mode := 2, cycle := 1 - (s.lanes key).cycle, ticket := s.fresh key, length } with
         serial := s.serial + 1, work, slot := slot', due } t' time (loans.set key (some x)) := by
   intro key x
-  obtain ⟨h1, h2, h3, h4, h5⟩ := h
+  obtain ⟨h1, h2, h3, h6, h4, h5⟩ := h
   have hkey : key = 4 * slot + lane := rfl
   have hk1 : 1 ≤ key := by omega
   have free : loans key = none := (has_none (l := s.lanes key) (by rw [h2]; decide) (by rw [h2]; decide)).mp (g.lanes key hk1)
-  have inside : ∀ b, data = some b → b.Within (c.share slot lane) := by
-    rintro b rfl
-    simp only at h3
-    right; omega
   constructor
   · refine .takes key (s.fresh key) _ free (by unfold State.fresh; omega) ?_ ?_ ?_ .nil
     · intro b hb
@@ -375,13 +434,7 @@ theorem Good.lends (g : Good c s t time loans) (hr : s.phase = running) (hn : n 
         cases hb with
         | tail _ hb => cases hb
         | head =>
-          obtain ⟨_, _, d, hd1, hd2, hd3⟩ := z.data
-          refine ⟨d, hd1, ?_⟩
-          simp only at h3
-          unfold Config.share shareStart shareLength at h3
-          unfold Span.Within
-          simp only at h3
-          split at h3 <;> omega
+          exact owns_covered z h1.2.1 h1.2.2 (owns_place ⟨h3.1, h3.2.1, h3.2.2.1⟩)
     · cases data <;> simp [Work.buffers]
     · intro j y hy b hb b' hb'
       cases data with
@@ -413,12 +466,20 @@ theorem Good.lends (g : Good c s t time loans) (hr : s.phase = running) (hn : n 
             cases hb' with
             | tail _ hb' => cases hb'
             | head =>
-              refine shares_apart h1.2.2 lent.place.2.2 (slot := slot) (lane := lane) (c := c) ?_ (inside _ rfl)
-                (.inr ⟨by rw [hd.1]; exact Nat.le_refl _, by
-                  have := hd.2.2.1
-                  rw [hd.1]; exact Nat.add_le_add_left this _⟩)
-              have : j ≠ key := by rintro rfl; rw [free] at hy; cases hy
-              omega
+              have ne : j ≠ key := by rintro rfl; rw [free] at hy; cases hy
+              refine places_apart z ⟨h1.1, h1.2.1⟩ ⟨lent.place.1, lent.place.2.1⟩ h1.2.2 lent.place.2.2 ?_
+                ⟨h3.1, h3.2.1, h3.2.2.1⟩ ⟨hd.1, hd.2.1, hd.2.2.1⟩
+              by_cases es : slot = j / 4
+              rotate_left
+              · exact .inl es
+              refine .inr ⟨by omega, fun big big' => ?_⟩
+              rw [← h3.2.2.2] at big
+              refine h6 big ?_
+              have ho : 4 * slot + (3 - lane) = j := by have := big.2.1; have := big'.2.1; have := lent.place.2.2; have := h1.2.2; omega
+              unfold State.Shut
+              simp only [ho]
+              exact Decidable.byContradiction fun m => by
+                rw [(has_none (fun x => m (.inl x)) (fun x => m (.inr x))).mp hl] at hy; cases hy
   · refine g.sets hr k hk1 (l := { s.lanes key with mode := 2, cycle := 1 - (s.lanes key).cycle, ticket := s.fresh key, length })
       (Nat.sub_le _ _) ?_ (fun h => by unfold OfLane cellOf at h; omega) (fun j hj a1 a2 a3 hx => ?_) ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
       (fun _ => rfl) ?_
@@ -522,21 +583,19 @@ theorem Good.submits (z : c.Sizes) (g : Good c s t time loans)
       rotate_left
       · exact no _
       next h =>
-      obtain ⟨⟨h1, h2⟩, rfl, hw, -⟩ := h
+      obtain ⟨⟨h1, h2, h4⟩, rfl, hw, -⟩ := h
       have hs : 1 ≤ slot ∧ slot ≤ c.slots := ⟨h1.1, h1.2.1⟩
       have cy := g.cycles.2 (4 * slot + 0)
-      have fine : ∀ a ∈ (.clean (c.share slot 0) :: OdoDrive.Xhci.control (c.ring slot 0) (s.lanes (4 * slot + 0)).cycle setup data ++
+      have fine : ∀ a ∈ (.clean ⟨(c.place slot 0 (lengthOf data)).start, lengthOf data⟩ :: OdoDrive.Xhci.control (c.ring slot 0) (s.lanes (4 * slot + 0)).cycle setup data ++
           [.write (doorbell slot) 1] : List Action), Fine c (OfLane slot 0) a := by
         rw [List.forall_mem_append, List.forall_mem_cons]
-        exact ⟨⟨trivial, control_fine z hs cy h2⟩, by simpa using fine_bell⟩
+        exact ⟨⟨trivial, control_fine z hs cy fun b e => by have := h2 b e; rw [e] at this; exact this⟩, by simpa using fine_bell⟩
       obtain ⟨l1, l2⟩ := g.lends hr hn z (slot := slot) (lane := 0) (setup := some setup) (data := data) (work := 5) (slot' := slot)
-        (due := OdoDrive.Xhci.later s.now c.limit) (length := match (generalizing := false) data with
-          | some b => b.length
-          | none => 0)
+        (due := OdoDrive.Xhci.later s.now c.limit) (length := lengthOf data)
         ⟨h1.imp id (·.imp id (·.1)), h1.2.2.2.1, by
           cases data with
           | none => rfl
-          | some b => exact ⟨(h2 b rfl).1, (h2 b rfl).2.1, (h2 b rfl).2.2, rfl⟩, by simp, .inr ⟨rfl, hw, rfl, rfl, rfl⟩⟩
+          | some b => exact ⟨(h2 b rfl).1, (h2 b rfl).2.1, (h2 b rfl).2.2, rfl⟩, h4, by simp, .inr ⟨rfl, hw, rfl, rfl, rfl⟩⟩
         (keeps_actions fine) (by
           rintro b rfl
           refine Holds.first (e := last 3 (65536 + 32 + 4) (s.lanes (4 * slot + 0)).cycle) ?_
@@ -553,16 +612,16 @@ theorem Good.submits (z : c.Sizes) (g : Good c s t time loans)
       rotate_left
       · exact no _
       next h =>
-      obtain ⟨⟨h1, h2⟩, h3⟩ := h
+      obtain ⟨⟨h1, h2, h4⟩, h3⟩ := h
       have hs : 1 ≤ slot ∧ slot ≤ c.slots := ⟨h1.1, h1.2.1⟩
       have cy := g.cycles.2 (4 * slot + lane)
-      have fine : ∀ a ∈ (.clean (c.share slot lane) :: interrupt (c.ring slot lane) (s.lanes (4 * slot + lane)).cycle b ++
+      have fine : ∀ a ∈ (.clean b :: interrupt (c.ring slot lane) (s.lanes (4 * slot + lane)).cycle b ++
           [.write (doorbell slot) (s.lanes (4 * slot + lane)).door] : List Action), Fine c (OfLane slot lane) a := by
         rw [List.forall_mem_append, List.forall_mem_cons]
         exact ⟨⟨trivial, interrupt_fine z hs h1.2.2.1 cy (h2 b rfl)⟩, by simpa using fine_bell⟩
       obtain ⟨l1, l2⟩ := g.lends hr hn z (slot := slot) (lane := lane) (setup := none) (data := some b) (work := s.work)
         (slot' := s.slot) (due := s.due) (length := b.length)
-        ⟨h1.imp id (·.imp id (·.1)), h1.2.2.2.1, ⟨(h2 b rfl).1, (h2 b rfl).2.1, (h2 b rfl).2.2, rfl⟩, by simp [h3],
+        ⟨h1.imp id (·.imp id (·.1)), h1.2.2.2.1, ⟨(h2 b rfl).1, (h2 b rfl).2.1, (h2 b rfl).2.2, rfl⟩, h4, by simp [h3],
           .inl ⟨h3, rfl, rfl, rfl⟩⟩
         (keeps_actions fine) (by
           intro b' e

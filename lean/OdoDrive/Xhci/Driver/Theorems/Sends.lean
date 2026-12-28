@@ -157,8 +157,8 @@ theorem Does.input (z : c.Sizes) {x a b d e n i : Nat} (hx : x = c.input n + 16 
   rw [show x = c.base + 16 * (256 * n + i) by rw [hx]; unfold Config.input; omega]
   exact .context z hn (.inl ⟨by rw [idle]; decide, by omega, by omega⟩) fun g => by have := g.1; rw [idle] at this; cases this
 
-theorem does_endpoint (z : c.Sizes) {x n i lane interval type packet cycle : Nat} (hx : x = c.input n + 16 * i) (hn : 1 ≤ n ∧ n ≤ c.slots)
-    (hi : i < 191) (idle : J.stage = .idle) : Does c J J t (c.endpoint x n lane interval type packet cycle) :=
+theorem does_endpoint (z : c.Sizes) {x n i lane cycle : Nat} {p : Endpoint} (hx : x = c.input n + 16 * i) (hn : 1 ≤ n ∧ n ≤ c.slots)
+    (hi : i < 191) (idle : J.stage = .idle) : Does c J J t (c.endpoint x n lane p cycle) :=
   (Does.input (i := i) z hx hn (by omega) idle).cons (Does.input (i := i + 1) z (by omega) hn (by omega) idle)
 
 /-- What an endpoint's context says of its ring. -/
@@ -242,7 +242,7 @@ theorem does_contexts (z : c.Sizes) (hs : s.kind = 11 ∨ s.kind = 12 ∨ s.kind
   by_cases h12 : s.kind = 12
   · rw [ite_eq_left h12, h12]
     have hs := hs (.inr (.inl h12))
-    obtain ⟨⟨f1, f2⟩, two⟩ := two h12
+    obtain ⟨⟨⟨f1, f2⟩, -⟩, two⟩ := two h12
     have p1 := place s.shape.first.number
     have q1 := small _ f2
     by_cases h0 : s.shape.second.number = 0
@@ -260,7 +260,7 @@ theorem does_contexts (z : c.Sizes) (hs : s.kind = 11 ∨ s.kind = 12 ∨ s.kind
         have : 2 ≤ (s.shape.first.number + 1) * m := by rcases hm' with rfl | rfl <;> omega
         exact cell_other (by omega) (cell_other (by omega) (ring 1 (by decide)))
     · rw [ite_eq_right h0, ite_eq_right h0]
-      obtain ⟨⟨g1, g2⟩, ne⟩ := two.resolve_left h0
+      obtain ⟨⟨⟨g1, g2⟩, -⟩, ne⟩ := two.resolve_left h0
       have p2 := place s.shape.second.number
       have q2 := small _ g2
       constructor

@@ -29,7 +29,7 @@ structure Lent (c : Config) (t : Trace) (slot lane : Nat) (l : Lane) (x : Loan W
   request : ∃ setup data, x.request = .transfer slot lane setup data ∧ (setup = none ↔ lane ≠ 0) ∧
     match data with
     | none => l.length = 0
-    | some b => b.start = (c.share slot lane).start ∧ 1 ≤ b.length ∧ b.length ≤ shareLength lane ∧ l.length = b.length ∧
+    | some b => b.start = (c.place slot lane b.length).start ∧ 1 ≤ b.length ∧ b.length ≤ (c.place slot lane b.length).length ∧ l.length = b.length ∧
         Holds c t (cellOf slot lane + if lane = 0 then 1 else 0) [low b.start, high b.start, b.length]
 
 /-- What the lane with this number has to do with the loan of the same number. -/

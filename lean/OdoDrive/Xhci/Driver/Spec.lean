@@ -26,7 +26,8 @@ raise, and a long piece of work, such as clearing memory, is many calls.
 | 4096 × (slots + 1) + 2048 × slot | the device context of that slot |
 
 **A lane** is one endpoint of one slot: 0 is the control endpoint, 1 and 2 are endpoints that send by
-interrupts. It has one ring, one share of the memory for buffers, and at most one request. So two requests can
+interrupts or move data in bulk. It has one ring, one share of the memory for buffers, and at most one request. The two last
+ones can have a large buffer too, one for both, and only one of them at a time gets it. So two requests can
 never meet, in any ring or buffer, and no request is ever searched for.
 
 **A failure** of a lane ends its request and closes the lane until the slot is given back. If the controller
@@ -67,6 +68,21 @@ def shareLength (lane : Nat) : Nat := if lane = 0 then 512 else 256
 /-- The share of a lane in the memory for buffers. -/
 def Config.share (c : Config) (slot lane : Nat) : Span :=
   ⟨c.data + 1024 * slot + shareStart lane, shareLength lane⟩
+
+/-- How long a large buffer may be. One entry of a ring names no more, and may not cross a multiple of it. -/
+abbrev windowLength : Nat := 65536
+
+/-- The large buffer of a slot. Its two endpoints share it, so only one of them can use it at a time. -/
+def Config.window (c : Config) (slot : Nat) : Span := ⟨c.data + 65536 * slot, windowLength⟩
+
+/-- Whether a buffer of this length has to be the large one. -/
+def Config.Big (c : Config) (lane length : Nat) : Prop := c.large = true ∧ lane ≠ 0 ∧ shareLength lane < length
+
+instance (c : Config) (lane length : Nat) : Decidable (c.Big lane length) := inferInstanceAs (Decidable (_ ∧ _))
+
+/-- Where a buffer of this length begins that a lane is given, and how long it can be at most. -/
+def Config.place (c : Config) (slot lane length : Nat) : Span :=
+  if c.Big lane length then c.window slot else c.share slot lane
 
 /-! ## Words -/
 
@@ -182,7 +198,7 @@ structure State where
   lanes : Nat → Lane
 
 /-- No command says anything about a device. -/
-def Shape.empty : Shape := ⟨(0, 0, 0), 0, ⟨0, 0, 0⟩, ⟨0, 0, 0⟩⟩
+def Shape.empty : Shape := ⟨(0, 0, 0), 0, ⟨0, 0, 0, 0, 0⟩, ⟨0, 0, 0, 0, 0⟩⟩
 
 /-- The driver at the start. Its first call stops the controller. -/
 def start (_ : Config) : State where
@@ -330,18 +346,19 @@ def command (c : Config) (s : State) (words : List Nat) (before : List Action) :
     before ++ [.store (c.base + 2064) (link (c.base + 2048) s.cycle) 3, .store (c.base + 2048) words 3,
       .write (doorbell 0) 0])
 
-/-- The context of an endpoint: how it is asked, its largest packet and the ring of its lane. -/
-def Config.endpoint (c : Config) (at_ slot lane interval type packet cycle : Nat) : List Action :=
-  [.store at_ [65536 * (interval % 256), 65536 * (packet % 65536) + 8 * type + 6,
+/-- The context of an endpoint: how it is asked, its largest packet and the ring of its lane. The first word of the second
+half says how much it moves: at most in one of its turns, if it has turns, and on the average in one entry. -/
+def Config.endpoint (c : Config) (at_ slot lane : Nat) (e : Endpoint) (cycle : Nat) : List Action :=
+  [.store at_ [65536 * (e.interval % 256), 65536 * (e.packet % 65536) + 256 * (e.burst % 256) + 8 * (e.type % 8) + 6,
       low (c.ring slot lane) + cycle, high (c.ring slot lane)] 3,
-    .store (at_ + 16) [65536 * (packet % 65536) + 8, 0, 0, 0] 3]
+    .store (at_ + 16) [if e.type = 2 ∨ e.type = 6 then 3072 else 65536 * (e.packet % 65536) + 8, 0, 0, 0] 3]
 
 /-- What a command for a device needs in the input context. The flags come last. -/
 def contexts (c : Config) (s : State) : List Action :=
   let q := s.shape
   let at_ := c.input s.slot
   let cycle := fun e => (s.lanes (4 * s.slot + e)).cycle
-  let one := c.endpoint (at_ + 2 * c.context) s.slot 0 0 4 q.packet (cycle 0)
+  let one := c.endpoint (at_ + 2 * c.context) s.slot 0 ⟨1, 0, q.packet, 4, 0⟩ (cycle 0)
   let slot : List Action := [.store (at_ + c.context)
     [q.slot.1 % 2 ^ 32, q.slot.2.1 % 2 ^ 32, q.slot.2.2 % 2 ^ 32, 0] 3]
   let flags := fun n : Nat => ([.store at_ [0, n, 0, 0] 3] : List Action)
@@ -349,10 +366,9 @@ def contexts (c : Config) (s : State) : List Action :=
   else if s.kind = 13 then one ++ flags 2
   else if s.kind = 12 then
     slot ++
-      c.endpoint (at_ + (q.first.number + 1) * c.context) s.slot 1 q.first.interval 7 q.first.packet (cycle 1) ++
+      c.endpoint (at_ + (q.first.number + 1) * c.context) s.slot 1 q.first (cycle 1) ++
       (if q.second.number = 0 then [] else
-        c.endpoint (at_ + (q.second.number + 1) * c.context) s.slot 2 q.second.interval 7 q.second.packet
-          (cycle 2)) ++
+        c.endpoint (at_ + (q.second.number + 1) * c.context) s.slot 2 q.second (cycle 2)) ++
       flags (low (1 + 2 ^ q.first.number + if q.second.number = 0 then 0 else 2 ^ q.second.number))
   else []
 
@@ -385,7 +401,7 @@ def opened (c : Config) (s : State) (work kind slot : Nat) (shape : Shape) : Sta
            due := later s.now c.limit }
 
 /-- Whether an endpoint can be one that a command describes. -/
-def Endpoint.good (e : Endpoint) : Prop := 2 ≤ e.number ∧ e.number < 32
+def Endpoint.good (e : Endpoint) : Prop := (2 ≤ e.number ∧ e.number < 32) ∧ (e.type = 2 ∨ e.type = 6 ∨ e.type = 7)
 
 instance (e : Endpoint) : Decidable e.good := inferInstanceAs (Decidable (_ ∧ _))
 
@@ -416,7 +432,7 @@ def control (at_ cycle setup : Nat) : Option Span → List Action
       .store (at_ + 16) [low setup, high setup, 8, last 2 64 cycle] 3,
       .store at_ [low (at_ + 16), high (at_ + 16), 0, last 6 0 cycle] 3]
 
-/-- The entries of a wait for a report. -/
+/-- The entries of a transfer that has only data. -/
 def interrupt (at_ cycle : Nat) (b : Span) : List Action :=
   [.store (at_ + 16) (link at_ cycle) 3,
     .store at_ [low b.start, high b.start, b.length, last 1 (32 + 4) cycle] 3]
@@ -424,6 +440,18 @@ def interrupt (at_ cycle : Nat) (b : Span) : List Action :=
 /-- So many requests may be made. At a million each second they last for a thousand years, and every ticket has
 room in 64 bits. -/
 abbrev tickets : Nat := 2 ^ 55
+
+/-- How long a transfer's buffer is. -/
+def lengthOf : Option Span → Nat
+  | some b => b.length
+  | none => 0
+
+/-- Whether the large buffer of a slot is with the other of its two endpoints. -/
+def State.Shut (s : State) (slot lane : Nat) : Prop :=
+  let mode := (s.lanes (4 * slot + (3 - lane))).mode
+  mode = 2 ∨ mode = 5
+
+instance (s : State) (slot lane : Nat) : Decidable (s.Shut slot lane) := inferInstanceAs (Decidable (_ ∨ _))
 
 /-- The caller wants something. -/
 def submit (c : Config) (s : State) (q : Work) : Answer :=
@@ -452,25 +480,24 @@ def submit (c : Config) (s : State) (q : Work) : Answer :=
     | .transfer slot lane setup data =>
       let key := 4 * slot + lane
       let l := s.lanes key
-      let length := match data with
-        | some b => b.length
-        | none => 0
-      let share := c.share slot lane
+      let length := lengthOf data
+      let share := c.place slot lane length
       -- Nothing is asked of a device while a command for its slot is open.
       let good : Prop := (1 ≤ slot ∧ slot ≤ c.slots ∧ lane < 3 ∧ l.mode = 1 ∧ ¬ (s.work = 1 ∧ s.slot = slot)) ∧
-        (∀ b, data = some b → b.start = share.start ∧ 1 ≤ b.length ∧ b.length ≤ share.length)
+        (∀ b, data = some b → b.start = share.start ∧ 1 ≤ b.length ∧ b.length ≤ share.length) ∧
+        (c.Big lane length → ¬ s.Shut slot lane)
       let taken := { s.set key { l with mode := 2, cycle := 1 - l.cycle, ticket := s.fresh key, length } with
         serial := s.serial + 1 }
       match setup, data with
       | some setup, _ =>
         if good ∧ lane = 0 ∧ s.work = 0 ∧ setup < 2 ^ 64 then
           ({ taken with work := 5, slot, due := later s.now c.limit },
-            .clean share :: control (c.ring slot 0) l.cycle setup data ++ [.write (doorbell slot) 1],
+            .clean ⟨share.start, length⟩ :: control (c.ring slot 0) l.cycle setup data ++ [.write (doorbell slot) 1],
             [.accepted (s.fresh key) q])
         else refused
       | none, some b =>
         if good ∧ lane ≠ 0 then
-          (taken, .clean share :: interrupt (c.ring slot lane) l.cycle b ++ [.write (doorbell slot) l.door],
+          (taken, .clean b :: interrupt (c.ring slot lane) l.cycle b ++ [.write (doorbell slot) l.door],
             [.accepted (s.fresh key) q])
         else refused
       | none, none => refused
@@ -483,7 +510,7 @@ def transferred (c : Config) (s : State) (slot lane entry code left : Nat) : Ans
   let l := s.lanes key
   let good := code = 1 ∨ code = 13
   let free := { s with work := if lane = 0 then 0 else s.work }
-  let share : Action := .refresh (c.share slot lane)
+  let share : Action := .refresh ⟨(c.place slot lane l.length).start, l.length⟩
   if l.mode = 2 then
     if l.length ≠ 0 ∧ entry = (if lane = 0 then 1 else 0) then
       let moved := if good ∧ left ≤ l.length then some (l.length - left) else none
@@ -671,6 +698,7 @@ that the theorem about the core is about every content that they can have.
 | 23 | where the driver's own part of the memory begins |
 | 24 to 52 | the fields of `State`, in their order, without the lanes |
 | 53, 54 | how many bits of an address the chip can use, and whether it keeps upper halves (0 no) |
+| 55 | whether each slot has a large buffer (0 no) |
 | 56 | the answer: 1 if there is one |
 | 57 to 68 | the news: up to four, each with its kind, its ticket and how many bytes |
 | 72 to 84 | the call: what it is, and its numbers |
@@ -702,6 +730,15 @@ def configOf (words : Nat → UInt64) : Config where
   page := (words 18).toNat
   scratchpads := (words 19).toNat
   limit := (words 20).toNat
+  large := words 55 ≠ 0
+
+/-- An endpoint in three words. The last one holds the largest packet, and from bit 16 and bit 24 on its type and its burst. -/
+def endpointOf (number interval more : UInt64) : Endpoint where
+  number := number.toNat
+  interval := interval.toNat
+  packet := more.toNat % 65536
+  type := more.toNat / 65536 % 256
+  burst := more.toNat / 16777216 % 256
 
 /-- The lane with this number in some words. -/
 def laneOf (words : Nat → UInt64) (key : Nat) : Lane where
@@ -726,8 +763,8 @@ def stateOf (words : Nat → UInt64) : State where
   shape :=
     { slot := ((words 34).toNat, (words 35).toNat, (words 36).toNat)
       packet := (words 37).toNat
-      first := ⟨(words 38).toNat, (words 39).toNat, (words 40).toNat⟩
-      second := ⟨(words 41).toNat, (words 42).toNat, (words 43).toNat⟩ }
+      first := endpointOf (words 38) (words 39) (words 40)
+      second := endpointOf (words 41) (words 42) (words 43) }
   cycle := (words 44).toNat % 2
   turn := (words 45).toNat % 32
   lap := (words 46).toNat % 2
@@ -757,7 +794,8 @@ def callOf (words : Nat → UInt64) : Option (Input Work) :=
   | 1 => some (.register (n 73) (n 74))
   | 2 => some (.words (n 73) [n 75, n 76, n 77, n 78] (n 74))
   | 3 => some (.submit (.reset (n 73)))
-  | 4 => some (.submit (.command (n 73) (n 74) ⟨(n 75, n 76, n 77), n 78, ⟨n 79, n 80, n 81⟩, ⟨n 82, n 83, n 84⟩⟩))
+  | 4 => some (.submit (.command (n 73) (n 74) ⟨(n 75, n 76, n 77), n 78, endpointOf (words 79) (words 80) (words 81),
+      endpointOf (words 82) (words 83) (words 84)⟩))
   | 5 => some (.submit (.transfer (n 73) (n 74) (some (n 75)) none))
   | 6 => some (.submit (.transfer (n 73) (n 74) (some (n 75)) (some ⟨n 76, n 77⟩)))
   | 7 => some (.submit (.transfer (n 73) (n 74) none (some ⟨n 76, n 77⟩)))

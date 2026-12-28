@@ -658,7 +658,7 @@ theorem rests_transferred (r : Rested c s t) (g : Good c s t' time loans) (hp : 
       Rests c t (({ s with work := w }.set (4 * slot + lane) { s.lanes (4 * slot + lane) with mode := m }), acts, news) := fun {m w acts news} hm h0 hw ha => by
     refine Rested.plains ?_ ha
     exact r.lane (l := { s.lanes (4 * slot + lane) with mode := m }) hp (by omega) ⟨h0, rfl⟩ (by omega) ⟨hp, rfl, rfl, rfl⟩ hw fun _ => rfl
-  have share : ∀ a ∈ ([.refresh (c.share slot lane)] : List Action), Plains c a := by simp only [List.forall_mem_cons]; exact ⟨plains_refresh _, nofun⟩
+  have share : ∀ a ∈ ([.refresh ⟨(c.place slot lane (s.lanes (4 * slot + lane)).length).start, (s.lanes (4 * slot + lane)).length⟩] : List Action), Plains c a := by simp only [List.forall_mem_cons]; exact ⟨plains_refresh _, nofun⟩
   -- Lane 0 has a request only while that is the work with a limit.
   have free : (s.lanes (4 * slot + lane)).mode = 2 ∨ (s.lanes (4 * slot + lane)).mode = 3 →
       (if lane = 0 then 0 else s.work) = s.work ∨ s.work ≠ 1 ∧ (if lane = 0 then 0 else s.work) ≠ 1 := fun hm => by
@@ -801,7 +801,7 @@ theorem rests_completed (z : c.Sizes) (r : Rested c s t) (g : Good c s t time lo
     have w : (State.opens (State.opens { s with work := 0 } (4 * s.slot + 1) s.shape.first.number) (4 * s.slot + 2) s.shape.second.number).work = 0 :=
       (opens_rest ..).1.trans (opens_rest ..).1
     refine over h10 (settled_opens.trans (settled_opens.trans hp)) (by simp only [w]; decide) (fun k _ h => ?_)
-      (doors_opens (doors_opens r.doors q1.2 (by omega)) (q2.elim (fun q => by omega) fun q => q.2) (by omega))
+      (doors_opens (doors_opens r.doors q1.1.2 (by omega)) (q2.elim (fun q => by omega) fun q => q.1.2) (by omega))
     rcases pl k with y | ⟨rfl, -⟩
     · rcases ol k with x | ⟨rfl, -⟩
       · exact y.trans x
