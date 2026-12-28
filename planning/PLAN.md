@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Plan
 
-The order of work for version 0.1.16 and after. Steps run in order, and each starts when the one before is
+The order of work for version 0.1.17 and after. Steps run in order, and each starts when the one before is
 merged. The numbers are the order.
 
-**Status: step 11 is merged, and step 17 is under review. The maintainer paused steps 12 to 16 on 28 December 2026: other kinds of
+**Status: step 17 is merged, and step 18 is under review. The maintainer paused steps 12 to 16 on 28 December 2026: other kinds of
 controllers come before more hardware of the Raspberry Pi. All four drivers are proved, and each runs on at least two emulated
 machines, one of them the emulated Raspberry Pi 5. That for SD cards also runs on an emulated Raspberry Pi 4. None has run on a real board.**
 
@@ -26,7 +26,10 @@ machines, one of them the emulated Raspberry Pi 5. That for SD cards also runs o
 | 14 | SD cards without DMA, for the Pi 3 and older | paused |
 | 15 | USB on a DWC2, for the Pi 3 and older | paused |
 | 16 | The wired network of the Pi 2 and Pi 3, which is a USB device | paused |
-| 17 | NVMe disks | in review |
+| 17 | NVMe disks | merged |
+| 18 | A disk behind the Raspberry Pi 5's bridge reaches its own memory and nothing else | in review |
+| 19 | The same with an SMMU, on boards that have one | next |
+| 20 | Disks and sticks on USB, whose controller is not the disk's own | after 19 |
 
 ## The three layers
 
@@ -407,6 +410,42 @@ The test fails if the core takes more than half as many again as the Rust versio
 - **Planting faults found a gap in the tests.** Nothing noticed when the time of a request began too early. A test of its own does now.
 - **About 9 lines of proof** stand for each line of the cores.
 
+## Steps 18 to 20: disks that are not trusted
+
+An NVMe disk is its own controller, so no driver can stop a hostile one. The maintainer asked on 28 December 2026 for all the ways to lessen that:
+
+| Way | Where |
+|---|---|
+| The bridge above the disk leads to the driver's memory only | step 18 |
+| The disk is cut off before its driver starts, when it is done, and when it failed | step 18, duty C16 |
+| An SMMU, where a board has one | step 19 |
+| A disk on USB: the controller that reaches the memory is the board's, and what the disk says is data | step 20 |
+| Encryption and authentication, by the guest that owns the data | Odo's guests: [`HANDOVER.md`](../docs/HANDOVER.md), "New in 0.1.17" |
+
+| Row | Work | Needs |
+|---|---|---|
+| 18.1 | What the windows of the bridge do: `lean/OdoDrive/Hardware/Bridge/`. The promise: `Bridge.Promise` | |
+| 18.2 | Which windows, as a specification, with proof | 18.1 |
+| 18.3 | Its core and proof | 18.2 |
+| 18.4 | `odo-drive-bridge` | 18.3 |
+| 18.5 | Tests: a stand-in for the bridge, the emulated Raspberry Pi 5 with a disk that is sent outside, planted faults | 18.4 |
+| 19.1 | Who has the SMMU: the kernel, or a driver with its registers. seLe4n has no support for one today. The maintainer decides | |
+| 19.2 | What an SMMUv3 follows, and the promise that a device reaches its own memory only: with the general theorem, the tables are memory of the driver's as well | 19.1 |
+| 19.3 | The tables, the core, the crate, and the tests on `virt` with `iommu=smmuv3` | 19.2 |
+| 20.1 | Transfers in bulk in the xHCI driver, with buffers of the caller's | |
+| 20.2 | The protocol of USB disks (bulk only, with the commands of SCSI) as a core that reads hostile bytes: size, reads, writes, flushes | 20.1 |
+| 20.3 | The crate, and the tests with `usb-storage` on two machines | 20.2 |
+
+**What step 18 measured.** Instructions under QEMU, `cargo xtask image`, on 28 December 2026. They are no times.
+
+| Work of the core | Compiled from Lean | Written in Rust |
+|---|---|---|
+| Shut all windows | 681 | 816 |
+| Open them for 32 KiB and 1.5 MiB | 942 | 1,067 |
+
+This happens when a disk is started or cut off. **A request costs nothing more,** because the bridge does the rest. The specification and the hardware have 153 lines of Lean,
+the core 109, and the proofs 856.
+
 ## Machines for the tests
 
 Each driver has at least two. All exist, so nothing has to be left out of the brief.
@@ -473,4 +512,5 @@ in Odo's pull request #43, at commit `4531bc9`. They were not yet on its `main`.
 | Whether each of RP1's USB controllers has its two ports for USB 2 before the one for USB 3. In the emulated one they come after it. The controller says it itself, and the test reads it there | `docs/BOARD_TEST.md` |
 | Whether a GEM can still write a frame after it says that receiving is off | `docs/BOARD_TEST.md`. RP1's data sheet does not say it |
 | How many queues RP1's GEM has, and how far it reads ahead | `docs/BOARD_TEST.md` |
+| Whether the real bridge of a Raspberry Pi 5 keeps a disk out of memory that no window leads to, and how it answers the disk | `docs/BOARD_TEST.md` |
 | Whether a real NVMe disk works, and whether it writes late after it says that it stands still | `docs/BOARD_TEST.md` |

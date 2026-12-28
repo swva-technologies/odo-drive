@@ -9,6 +9,7 @@
 //! * [`Machine`] is what an action needs of a machine, in the smallest steps.
 //! * [`Device`] is the real one: the registers of one controller, those of its board part, which are of
 //!   another type, and the memory that the driver shares with the device.
+//! * [`Alone`] is a device that shares no memory with the processor, such as a bridge.
 //! * [`Cache`] is the one place that knows whether the device sees what the processor wrote.
 //!
 //! Nothing here waits, allocates or keeps a state of its own.
@@ -28,7 +29,7 @@ mod shared;
 
 pub use actions::{next_action, Action, Buffer, Malformed, Words};
 pub use carry::{carry_out, Answer, Loaded, MOST_LOADED};
-pub use device::Device;
+pub use device::{Alone, Device};
 pub use machine::{Fault, Lines, Machine};
 pub use registers::{BoardRegisters, Layout, NoRegisters, Place, Registers, Width};
 pub use shared::{Cache, Region, Same};

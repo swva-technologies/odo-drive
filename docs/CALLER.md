@@ -23,6 +23,7 @@ theorems hold only if the duties are kept.
 | C13 | Say truthfully which chip a controller is: `Chip` for USB, `reach` in the `Board` for an SD card. Look in [`SOURCES.md`](SOURCES.md). The controller does not say it |
 | C14 | Give the registers of an SD card's controller a way to pause: `Registers::with_pause`. It returns after at least as many microseconds as it is told, by a clock that runs whatever the device does. On Arm, put a `dsb` before looking at the clock |
 | C15 | For a controller on PCI, such as NVMe: bring up the bridge and the link, give the controller's registers an address, and let it reach the memory (bits 1 and 2 of the Command register of its PCI configuration). Send its interrupt to where the driver is called: the pin, or one message for all queues. If it is a message, its address is the caller's, and no theorem covers it |
+| C16 | If the bridge above such a controller has windows, as the Raspberry Pi 5's has, use them: `odo_drive_bridge::Windows::shut` before the link comes up, `open` for exactly the driver's memory before `Driver::new`, and `close` when the driver is done, when its controller did not stop (C9), and before the memory is used for anything else. Nobody else writes these registers. Without this a hostile device reaches all that the bridge lets through |
 
 ## The SD card driver
 
@@ -142,6 +143,24 @@ at the speed for which the clock is set.
 - **The interrupt** can come once more than needed. The driver lowers it by telling the controller how far it read the queue, and uses no register to mask it.
 - **Not the driver's:** PCI, the power of the disk, partitions, who may read or write which block, and a normal shutdown.
 
+## The windows of a bridge
+
+`odo_drive_bridge::Windows` says what a device behind the bridge `pcie1` of a Raspberry Pi 5 reaches. It is proved that this is the memory of its driver and nothing else
+(`Bridge.Promise`), if the bridge does what its registers say (assumption A10).
+
+1. Hold the device in reset. Make a machine of the bridge's registers: `Alone(Registers::new(bridge, length, Bcm2712))`.
+2. `Windows::shut` shuts all ten windows, whatever firmware had left there. Now bring up the link. The device reaches no memory.
+3. `open` gets the memory for rings and the memory for buffers, by their bus addresses, as `Machine::rings` and `Machine::buffers` give them. All other memory is shut in the same call.
+   A window has a power of two of bytes and begins at a multiple of that, and there are ten. If they do not suffice, the answer is `Refused::Windows` and
+   all are shut. **Memory that begins at a multiple of its length, which is a power of two, takes one window.** 1.5 MiB at a multiple of 512 KiB takes two.
+4. `close` cuts the device off. When it returns, the bridge has heard of it. What the device sent before may still be on its way to the memory: stop the driver first where that
+   can be, and reset the link where it cannot, before the memory is used again.
+
+- **Use the pin for the interrupt.** A message needs one more window, to a register of the processor's, and this opens none.
+- **One device for each bridge.** Two behind one switch share its windows.
+- **Give a disk nothing else in those pages.** Whatever lies in a range that is opened, the disk can read and change at any time.
+- **On a board with an SMMU,** use that in place of the windows, or beside them. There is no driver for one here yet: see the [plan](../planning/PLAN.md).
+
 ## Caches
 
 Descriptors ("rings") and data buffers are separate, because they need different care on a machine whose
@@ -200,6 +219,7 @@ sheet. None of it was checked on a board.
 - **NVMe.** The disk is in the PCI Express connector, which the device tree calls `pcie1`. Its registers in the bridge are at `0x1000110000`. Bus address
   `0x10_0000_0000` leads to the RAM at 0, as with RP1, so take 40 bits for the addresses. The bridge's first interrupt line is 219 of the devices (251
   counted from 0). The firmware leaves this connector off unless it starts from it. `crates/odo-drive-test/src/pcie1.rs` turns it on, from what Linux does.
+  Linux and the firmware open a window to all of the memory there. Shut it (duty C16).
 
 ## What is assumed of a Raspberry Pi 4
 

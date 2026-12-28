@@ -553,4 +553,24 @@ example (d : Driver) (hd : d.Promise) (c : d.Config) (h : History d) (hv : d.Val
   ⟨fun hf => hk ((hd.finishes_once c h hv hh).2 k hf),
     fun hr => hk ((hd.returns_once c h hv hh).2 k hr)⟩
 
+/-! ## The windows of a bridge -/
+
+-- The sizes that Linux writes: 4 KiB, 32 KiB, 64 KiB and 64 GiB.
+#guard [28, 31, 1, 21].map Bridge.sizeOf = [4096, 32768, 65536, 2 ^ 36].map some
+-- The registers of the first, the third, the fourth and the last window, as Linux has them.
+#guard [0, 2, 3, 9].map Bridge.target = [0x402c, 0x403c, 0x40d4, 0x4104]
+#guard [0, 2, 3, 9].map Bridge.place = [0x40ac, 0x40bc, 0x410c, 0x413c]
+
+/-- What the firmware and Linux set up for all of the main memory: a device reaches the kernel's memory, wherever that is. -/
+example (main : Nat) (h : main < 2 ^ 36) :
+    Bridge.Reaches (Bridge.after (fun _ => 0) [.write 0x4030 16, .write 0x40ac 1, .write 0x402c 21]) (main + 2 ^ 36) main := by
+  refine ⟨0, by decide, ?_⟩
+  simp [Bridge.Leads, Bridge.after, Bridge.target, Bridge.place, Bridge.sizeOf, bits, wide]
+  omega
+
+/-- Windows for a device that has no memory, and that still lead somewhere. -/
+example (plan : Nat → Span → Span → Bool × List Action) (hp : Bridge.Promise plan) (above bus main : Nat) (registers : Nat → Nat) :
+    ¬ Bridge.Reaches (Bridge.after registers (plan above ⟨above, 0⟩ ⟨above, 0⟩).2) bus main :=
+  hp.cut_off _ _ _ _ _ _ (.inr ⟨rfl, rfl⟩)
+
 end OdoDriveAudit

@@ -227,6 +227,14 @@ const FAULTS: &[Fault] = &[
         "Nvme/Judge/Theorems.lean",
     ),
     replaced(
+        "a bridge with a window that nobody shuts",
+        "lean/OdoDrive/Bridge/Windows/Spec.lean",
+        "def shut : List Action := (List.range windows).map",
+        "def shut : List Action := (List.range (windows - 1)).map",
+        Gate::Build,
+        "Windows/Refinement.lean",
+    ),
+    replaced(
         "a register for an address that counts as known",
         "lean/OdoDrive/Hardware/Sdhci/Spec.lean",
         "def registers : List Nat :=\n  [",
@@ -602,6 +610,22 @@ const FAULTS: &[Fault] = &[
         "over budget",
     ),
     replaced(
+        "a bridge that hears of one range only",
+        "crates/odo-drive-bridge/src/lib.rs",
+        "copy_from_slice(&[a, b, c, d, self.above])",
+        "copy_from_slice(&[a, b, a, b + 0 * (c + d), self.above])",
+        Gate::Host,
+        "a device reaches something else",
+    ),
+    replaced(
+        "the core for a bridge over its budget",
+        "crates/odo-drive-test/src/bridge.rs",
+        "const BUDGET: u64 = 3;",
+        "const BUDGET: u64 = 1;",
+        Gate::Emulated,
+        "over budget",
+    ),
+    replaced(
         "a register of a network controller that is missing",
         "crates/odo-drive-net/src/registers.rs",
         "0x440..=0x458 | 0x480..=0x498 |",
@@ -682,6 +706,14 @@ const FAULTS: &[Fault] = &[
         "        unsafe { address(place.registers + 0x1010).cast::<u32>().write_volatile(0) };\n        let _ = writeln!(out, \"all is well\");",
         Gate::Machines,
         "the disk was used wrongly",
+    ),
+    replaced(
+        "a disk that reaches more than its rings",
+        NVME_MACHINE,
+        "let nothing = Buffer { length: 0, ..data };",
+        "let nothing = data;",
+        Gate::Machines,
+        "the disk wrote outside of its windows, after 1",
     ),
     replaced(
         "a program that expects more of the disk than was written",

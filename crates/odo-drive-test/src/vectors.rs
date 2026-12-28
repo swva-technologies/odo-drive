@@ -54,6 +54,11 @@ impl Vectors {
         Self::new(include_str!(concat!(env!("OUT_DIR"), "/nvme.vectors")))
     }
 
+    /// The vectors of the windows of a bridge.
+    pub(crate) fn bridge() -> Self {
+        Self::new(include_str!(concat!(env!("OUT_DIR"), "/bridge.vectors")))
+    }
+
     fn new(text: &'static str) -> Self {
         Self {
             numbers: text.split_ascii_whitespace(),

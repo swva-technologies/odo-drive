@@ -3,6 +3,7 @@ import OdoDrive.Hardware.Sdhci.Spec
 import OdoDrive.Hardware.Xhci.Spec
 import OdoDrive.Hardware.Gem.Spec
 import OdoDrive.Hardware.Nvme.Spec
+import OdoDrive.Hardware.Bridge.Spec
 
 /-!
 # What odo-drive promises
@@ -1214,5 +1215,43 @@ structure Disk.Promise (disk : Disk) : Prop where
     h.Accepted k job t n → k ∉ h.finished → disk.wake h.state ≤ n + c.limit
 
 end Nvme
+
+/-! ## 8. What a device behind a bridge reaches
+
+A device on PCI Express is its own controller. One that is hostile goes where it likes, whatever its driver told it. So this
+is not about what a driver asks for, but about what the bridge lets through.
+-/
+
+namespace Bridge
+
+/-- What the registers of the bridge hold after these actions. -/
+def after (registers : Nat → Nat) : List Action → Nat → Nat
+  | [] => registers
+  | .write r v :: rest => after (fun x => if x = r then v else registers x) rest
+  | _ :: rest => after registers rest
+
+/-- This address of the bus is in one of the two ranges, and leads to the byte that the caller means. -/
+def Meant (above : Nat) (rings data : Span) (bus main : Nat) : Prop :=
+  bus = main + above ∧ (rings.Holds bus ∨ data.Holds bus)
+
+/-- What is promised of the windows: `plan` gets how far the main memory is above its own addresses on the bus and the two ranges of a
+driver's memory. It says whether the device has them, and what has to be done. -/
+structure Promise (plan : (above : Nat) → (rings data : Span) → Bool × List Action) : Prop where
+  /-- **The device reaches its own memory and nothing else.** That holds whatever the registers held before, whether the answer is yes or no, and
+  at each moment from the time when the first ten actions are done, which shut all windows. -/
+  inside : ∀ above rings data registers k bus main, windows ≤ k →
+    Reaches (after registers ((plan above rings data).2.take k)) bus main → Meant above rings data bus main
+  /-- After the first ten actions, nothing is reached at all. -/
+  shut_first : ∀ above rings data registers bus main,
+    ¬ Reaches (after registers ((plan above rings data).2.take windows)) bus main
+  /-- If the answer is yes, the device reaches all of its memory in the end. -/
+  whole : ∀ above rings data registers bus main, (plan above rings data).1 = true → Meant above rings data bus main →
+    Reaches (after registers (plan above rings data).2) bus main
+  /-- If it is no, or both ranges are empty, nothing is reached in the end. So this cuts a device off, too. -/
+  cut_off : ∀ above rings data registers bus main,
+    (plan above rings data).1 = false ∨ rings.length = 0 ∧ data.length = 0 →
+      ¬ Reaches (after registers (plan above rings data).2) bus main
+
+end Bridge
 
 end OdoDrive

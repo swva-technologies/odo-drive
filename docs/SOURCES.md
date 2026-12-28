@@ -36,6 +36,9 @@ was not taken as a source. Neither the xHCI standard nor a full manual of the GE
   QEMU's disk is the only check from outside. It found one fault (decision D77). What a controller does when it is told to run while it is not yet
   stopped is not defined. The driver waits first, as Linux does.
 
+- **The bridge of the BCM2712, added later:** the numbers of its registers and the codes of its sizes are those of `pcie-brcmstb.c` (`set_inbound_win_registers`, `brcm_pcie_encode_ibar_size`). They were
+  compared by reading, and with the emulated bridge of `rpi5_machine`, which was built from the same file. No manual was found.
+
 ## Controllers that do not follow their standard
 
 Linux has special cases for some controllers. For those that concern memory, `lean/OdoDrive/Hardware/` says what they do, and the main

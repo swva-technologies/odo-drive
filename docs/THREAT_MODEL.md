@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Threat model
 
-The shared part and the four drivers are built. This says what the drivers protect, from whom, and where
+The shared part, the four drivers and the windows of a bridge are built. This says what the drivers protect, from whom, and where
 the proofs stop.
 
 ## What is protected
@@ -19,7 +19,7 @@ for a request that was not made.
 |---|---|---|---|
 | A USB device | every descriptor, report and answer; its silence; when it is plugged in and out | memory; another device's keys; a driver that hangs | proved readers, limits on time and on devices per port. It costs itself and what is plugged into it |
 | An SD card | its registers, its data, its silence | requests outside the card, a request that never ends | a proved reader of its size; every request has a limit |
-| An NVMe disk | every answer, its size, its silence. It is its own controller: see below | requests outside the disk, a request that never ends, a wrong size of its blocks | a proved check of its size and of the size of its blocks; every request has a limit |
+| An NVMe disk | every answer, its size, its silence. It is its own controller: see below | memory; requests outside the disk, a request that never ends, a wrong size of its blocks | behind the Raspberry Pi 5's bridge, windows that are proved to lead to its own memory only (A10). A proved check of its size and of the size of its blocks; every request has a limit |
 | Whoever sends frames | every byte and length on the wire | a frame longer than its buffer | a proved check of the length that the controller reports |
 | Shared memory that changes | every word, at any time | a check of one value and the use of another | each word is read once, copied, and then checked. Double reads of a word and of a register are planted, and the tests have to catch them |
 | A controller that reports nonsense | every register and every completion | memory; confusion between requests | the proofs take any value as an answer. A completion counts only for an open request, once |
@@ -42,6 +42,7 @@ Each is a named assumption and a part of the statements' meaning. None is an axi
 | A7 | Lean's kernel and its three standard axioms, its compiler to C, the C compiler, the linker and Rust | |
 | A8 | A controller that finds a descriptor to be the driver's does not use its other words. Before it uses them it reads the word that says whose it is again, or reads it first. An NVMe controller reads no entry of a queue that its doorbell has not handed over | a controller that reads the words of a descriptor in another order and does not look again |
 | A9 | An SD card's controller takes every write to a register. Some lose one that follows another too soon while the card's clock is slow. Ten microseconds after the one before, or with a fast clock, none is lost | a register that does not hold what was written. The driver does not read them back |
+| A10 | The bridge of the BCM2712 lets a device reach only what `lean/OdoDrive/Hardware/Bridge/Spec.lean` says. What lies in none of its ten windows leads nowhere | a device that reaches memory outside of the windows. `docs/BOARD_TEST.md` has a test. Broadcom has published no manual, and the registers are Linux's |
 
 **A8 is all that is left to assume about descriptors that change.** The drivers store nothing where the controller may be
 at work (`Driver.Promise.stores_free`), so it never finds a mix of old and new words in a descriptor that is its own. What it
@@ -125,8 +126,16 @@ for the end of receiving. The driver waits for that, and then for the bit that s
 ## The NVMe driver
 
 - **The disk and its controller are one device.** What a USB device or a card says goes through a controller that is trusted for A1 to A3.
-  Here the one that is trusted is the device that somebody plugs in. **A hostile disk can read and write whatever its way to the memory lets it.** Only an SMMU,
-  or a bridge that opens no more than the driver's memory, stops that. The main theorem says that the driver never sends it there.
+  Here the one that is trusted is the device that somebody plugs in. **A hostile disk can read and write whatever its way to the memory lets it.** The main theorem says
+  that the driver never sends it elsewhere, which does not stop a disk that goes by itself.
+- **On a Raspberry Pi 5 the bridge stops it** (`Bridge.Promise`, decisions D80 to D83). With `odo-drive-bridge` its windows lead to the driver's memory and nowhere else, at every moment, whatever
+  firmware had left there. That rests on A10 and on duty C16. On another board it takes an SMMU, or a bridge with windows of its own. Without either, use only disks
+  that are trusted.
+- **What a confined disk can still do:** read and change its own rings and buffers at any time, return wrong data, keep what was written, or stop working. So data that matter
+  are encrypted and authenticated by the guest that owns them. That does not find an old copy that the disk gives back as new: a guest that has to know keeps a count or a
+  hash of its own elsewhere.
+- **A write that the bridge refuses is not reported.** No write on PCI Express is answered, so a disk can say in good faith that it filled a buffer that no window leads to. The
+  buffer then holds what it held before.
 - **One answer is trusted to end a request** (A3): a new entry with its number in the queue of answers, or the sign that the controller stands
   still. A disk that lies there writes to a buffer that its caller has back.
 - **An answer to no open request** stops the controller and starts it again. So does an answer that is not as the standard says.

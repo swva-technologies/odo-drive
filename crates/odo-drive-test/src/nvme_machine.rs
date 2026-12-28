@@ -35,9 +35,12 @@ const USED: u64 = 4 << 30;
 const DEPTH: u64 = 32;
 const OPEN: usize = DEPTH as usize - 1;
 
-/// Memory for the device, which begins with a page.
-#[repr(C, align(4096))]
-struct Lent<const BYTES: usize>([u8; BYTES]);
+/// Memory for rings, which one window can have.
+#[repr(C, align(0x8000))]
+struct Rings([u8; rings_length(BUFFERS)]);
+/// Memory for buffers, which two can have: one of 1 MiB and one of 512 KiB.
+#[repr(C, align(0x8_0000))]
+struct Data([u8; BUFFERS]);
 
 /// The parts of a machine that a caller has to know.
 struct Place {
@@ -48,37 +51,41 @@ struct Place {
     /// How far the device's addresses of the main memory are above ours, and how many bits they have.
     above: u64,
     bits: u64,
+    /// What says which memory the disk reaches, if the bridge above it can.
+    guard: Option<pcie1::Guard>,
 }
 
 /// Runs everything on the machine with this name. `false` if it has no controller that is known here.
 pub(crate) fn run(name: &str, out: &mut impl Write) -> Result<bool, Failure> {
-    let place = if name.contains("nvme-virt") {
+    let mut place = if name.contains("nvme-virt") {
         crate::usb_machine::plug_in();
         Place {
             registers: crate::usb_machine::WINDOW,
             pending: pending(0x0800_0000, 3 + 1),
             above: 0,
             bits: 64,
+            guard: None,
         }
     } else if name.contains("nvme-pi5") {
-        pcie1::turn_on()?;
+        let guard = Some(pcie1::turn_on()?);
         Place {
             registers: pcie1::WINDOW,
             pending: pending(0x10_7fff_9000, 219),
             above: pcie1::ABOVE,
             bits: 40,
+            guard,
         }
     } else {
         return Ok(false);
     };
-    on(&place, out)?;
+    on(&mut place, out)?;
     Ok(true)
 }
 
 /// Everything on one machine.
-fn on(place: &Place, out: &mut impl Write) -> Result<(), Failure> {
-    let mut rings = Lent([0; rings_length(BUFFERS)]);
-    let mut data = Lent([0; BUFFERS]);
+fn on(place: &mut Place, out: &mut impl Write) -> Result<(), Failure> {
+    let mut rings = Rings([0; rings_length(BUFFERS)]);
+    let mut data = Data([0; BUFFERS]);
     let mut memory = [0; ROOM];
     let (rings_at, data_at) = (
         NonNull::from(&mut rings.0).cast::<u8>(),
@@ -110,6 +117,11 @@ fn on(place: &Place, out: &mut impl Write) -> Result<(), Failure> {
                 data: Counting(&bytes),
             }
         };
+        let whole = (machine.descriptors.buffer(), machine.buffers[0].buffer());
+        if let Some(guard) = &mut place.guard {
+            let opened = guard.open(whole.0, whole.1);
+            opened.map_err(|_| Failure("the windows were refused", 0))?;
+        }
         let settings = Settings {
             block,
             depth: DEPTH,
@@ -160,6 +172,13 @@ fn on(place: &Place, out: &mut impl Write) -> Result<(), Failure> {
         refuses(&mut caller, &lender, disk)?;
         idle(&mut caller, out)?;
         stopped(&mut caller, &lender, disk, out)?;
+        if let Some(guard) = &mut place.guard {
+            kept_out(&mut caller, &lender, disk, guard, whole, out)?;
+            // A caller that is done with a disk cuts it off.
+            guard
+                .close()
+                .map_err(|_| Failure("the bridge is gone", 0))?;
+        }
         let _ = writeln!(out, "all is well");
         return Ok(());
     }
@@ -464,6 +483,66 @@ fn stopped<M: Machine>(
     let read = caller.does(disk.job(true, 0x100_0000, one))?;
     let right = read == Some(PAGE as u64) && lender.holds(one, fresh(0x100_0000));
     ensure(right, "nothing was read after a stop", 0)
+}
+
+/// The disk is asked to write to memory that its windows do not lead to, as if it did so by itself: once with windows for the rings alone, and
+/// once with none. Not a byte may change there: assumption A10 of `docs/THREAT_MODEL.md`. Then all goes on as before.
+fn kept_out<M: Machine>(
+    caller: &mut Caller<'_, M>,
+    lender: &Lender,
+    disk: Disk,
+    guard: &mut pcie1::Guard,
+    (rings, data): (Buffer, Buffer),
+    out: &mut impl Write,
+) -> Result<(), Failure> {
+    let gone = Failure("the windows were refused", 1);
+    let all = lender.buffer(0, BUFFERS);
+    let one = lender.buffer(0, 0x1_0000);
+    let job = disk.job(true, 0x100_0000, one);
+    for with_rings in [true, false] {
+        lender.fill(all, |_| 7);
+        if with_rings {
+            let nothing = Buffer { length: 0, ..data };
+            guard.open(rings, nothing).map_err(|_| gone)?;
+        } else {
+            guard.close().map_err(|_| gone)?;
+        }
+        ensure(caller.hand(job)?.is_some(), "a request was refused", 200)?;
+        let since = now();
+        let mut end = None;
+        while caller.open.iter().any(Option::is_some) {
+            ensure(now() - since < 60_000_000, "a buffer never came back", 200)?;
+            end = caller.turn()?.or(end);
+        }
+        ensure(
+            lender.holds(all, |_| 7),
+            "the disk wrote outside of its windows",
+            usize::from(with_rings),
+        )?;
+        // No write on PCIe is answered. So a disk that has its rings may well say that all went well. Without them it says nothing.
+        ensure(
+            with_rings || end == Some(Err(Failed)),
+            "a disk without its rings was heard",
+            0,
+        )?;
+        guard.open(rings, data).map_err(|_| gone)?;
+        while caller.driver.blocks().is_none() {
+            ensure(
+                now() - since < 60_000_000,
+                "the disk did not start again",
+                200,
+            )?;
+            caller.turn()?;
+        }
+        let read = caller.does(job)?;
+        let right = read == Some(one.length) && lender.holds(one, fresh(0x100_0000));
+        ensure(right, "nothing was read with the windows open", 200)?;
+    }
+    let _ = writeln!(
+        out,
+        "the disk was kept out of memory that is not its own, twice"
+    );
+    Ok(())
 }
 
 /// Reaches the buffers while they are not lent.
