@@ -30,9 +30,10 @@ jobs:
           - lean
           - gates lean
           - gates program
-          - gates machines
+          - gates machines first
+          - gates machines second
     runs-on: ubuntu-24.04
-    # The faults on the emulated machines take from 30 minutes to more than 45, as fast as the runner is.
+    # The faults on the emulated machines took up to an hour in one job, so they are in two.
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,11 +42,11 @@ jobs:
       - name: Install zstd and shellcheck
         run: sudo apt-get update -qq && sudo apt-get install -y -qq zstd shellcheck
       - name: Install QEMU
-        if: matrix.part == 'image' || matrix.part == 'gates program' || endsWith(matrix.part, 'machines')
+        if: matrix.part == 'image' || matrix.part == 'gates program' || contains(matrix.part, 'machines')
         run: sudo apt-get install -y -qq qemu-system-arm
       # The emulated Raspberry Pi 5 is built from source, by its pinned commit.
       - name: Install what QEMU is built with
-        if: endsWith(matrix.part, 'machines')
+        if: contains(matrix.part, 'machines')
         run: >
           sudo apt-get install -y -qq ninja-build pkg-config python3-venv libglib2.0-dev libfdt-dev
           libpixman-1-dev libslirp-dev

@@ -20,6 +20,15 @@ pub(crate) enum Part {
     Machines,
 }
 
+/// Every second fault of a part, which CI tries in a job of its own because all of them take too long for one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Half {
+    /// The first fault, the third and so on.
+    First,
+    /// The others.
+    Second,
+}
+
 /// The gate that has to catch a fault.
 #[derive(Clone, Copy)]
 enum Gate {
@@ -1032,7 +1041,7 @@ const ALLOCATES: &str =
     "  else if (toString count).length = 99 then m.tick else m\n\nend OdoDrive.Test";
 
 /// Plants every fault of one part, or of all, and says whether every gate caught its own.
-pub(crate) fn all_caught(root: &Path, part: Option<Part>) -> bool {
+pub(crate) fn all_caught(root: &Path, part: Option<Part>, half: Option<Half>) -> bool {
     let wanted = |gate: Gate| part.is_none_or(|part| gate.part() == part);
     if wanted(Gate::Machines) && !crate::machines::emulator() {
         return false;
@@ -1044,7 +1053,11 @@ pub(crate) fn all_caught(root: &Path, part: Option<Part>) -> bool {
             return false;
         }
     }
-    let faults: Vec<&Fault> = FAULTS.iter().filter(|fault| wanted(fault.gate)).collect();
+    let faults = FAULTS.iter().filter(|fault| wanted(fault.gate)).enumerate();
+    let faults: Vec<&Fault> = faults
+        .filter(|(at, _)| half.is_none_or(|half| (at % 2 == 0) == (half == Half::First)))
+        .map(|(_, fault)| fault)
+        .collect();
     let work = std::env::temp_dir().join(format!("odo-drive-gates-{}", std::process::id()));
     let next = AtomicUsize::new(0);
     let missed = AtomicUsize::new(0);

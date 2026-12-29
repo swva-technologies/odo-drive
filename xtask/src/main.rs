@@ -33,7 +33,7 @@ cargo xtask <command>
   disk      the same for an NVMe disk
   lean      build the Lean side and run the audit
   gates     plant one fault for each gate and see that it is caught; with lean, program or
-            machines, only those gates
+            machines, only those gates; after machines, first or second tries one half
   ci        everything CI runs, in one go";
 
 fn main() -> ExitCode {
@@ -53,10 +53,20 @@ fn main() -> ExitCode {
         ["card", card] => machines::compare(Path::new(card)),
         ["disk", disk] => disks::compare(Path::new(disk)),
         ["lean"] => lean(&root),
-        ["gates"] => faults::all_caught(&root, None),
-        ["gates", "lean"] => faults::all_caught(&root, Some(faults::Part::Lean)),
-        ["gates", "program"] => faults::all_caught(&root, Some(faults::Part::Program)),
-        ["gates", "machines"] => faults::all_caught(&root, Some(faults::Part::Machines)),
+        ["gates"] => faults::all_caught(&root, None, None),
+        ["gates", "lean"] => faults::all_caught(&root, Some(faults::Part::Lean), None),
+        ["gates", "program"] => faults::all_caught(&root, Some(faults::Part::Program), None),
+        ["gates", "machines"] => faults::all_caught(&root, Some(faults::Part::Machines), None),
+        ["gates", "machines", "first"] => faults::all_caught(
+            &root,
+            Some(faults::Part::Machines),
+            Some(faults::Half::First),
+        ),
+        ["gates", "machines", "second"] => faults::all_caught(
+            &root,
+            Some(faults::Part::Machines),
+            Some(faults::Half::Second),
+        ),
         // For `gates`: one check alone, on another tree.
         ["tree", dir] => checks::tree(Path::new(dir)),
         ["unsafe", dir] => unsafe_places::check(Path::new(dir)),
@@ -71,7 +81,7 @@ fn main() -> ExitCode {
             image,
             machines::run,
             lean,
-            |root: &Path| faults::all_caught(root, None),
+            |root: &Path| faults::all_caught(root, None, None),
         ]
         .iter()
         .fold(true, |good, part| part(&root) && good),
