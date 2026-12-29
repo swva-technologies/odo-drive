@@ -372,6 +372,8 @@ fn life(seed: u64, memory: &mut Memory, seen: &mut Seen) -> Result<(), &'static 
     // How many bytes the port has, how many the caller has at all, how many characters were heard, and how many of them the user typed.
     let (mut sent, mut has, mut heard) = (0, 0, 0);
     let (mut place, mut losses) = (0, 0);
+    // Half of the callers have everything to say at once, when the user has been silent for long. Then nothing but the driver brings them back.
+    let at_once = dice.rarely(2);
     let mut due = Some(0);
     // A port that lies has no end that is known.
     let end = if manners.lies == 0 {
@@ -390,8 +392,17 @@ fn life(seed: u64, memory: &mut Memory, seen: &mut Seen) -> Result<(), &'static 
                 due = due.or(Some(come));
             }
             // Now and then the caller has more to say.
-            if has < TEXT && port.dice.rarely(2_000) {
-                has = (has + port.dice.below(100) as usize).min(TEXT);
+            let speaks = if at_once {
+                port.typed == TEXT && port.now > port.last + 20_000
+            } else {
+                port.dice.rarely(2_000)
+            };
+            if has < TEXT && speaks {
+                has = if at_once {
+                    TEXT
+                } else {
+                    (has + port.dice.below(100) as usize).min(TEXT)
+                };
                 due = Some(port.now);
             }
             port.now
