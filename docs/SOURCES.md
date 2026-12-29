@@ -12,6 +12,7 @@ with sources that this project did not write.
 | Linux 6.18: `sdhci.h`, `sdhci.c`, `sd.c`, `mmc.h`, `sd.h`, the drivers `sdhci-of-*`; `macb.h`, `macb_main.c`; `xhci*.h`, `xhci*.c`, `core.h` of `dwc3`; `ch9.h`, `ch11.h`, `hid.h` | all three controllers, the card's commands and USB's requests |
 | Linux 7.4: `xhci*.c`, `xhci*.h`, `sdhci*.c`, `sdhci*.h` | the list of controllers at the end |
 | Linux 6.18: `sdhci-iproc.c`, `gpio-raspberrypi-exp.c`, `bcm2835-mailbox.c`, `bcm2711*.dts*` | the Raspberry Pi 4, on 28 December 2026 |
+| Arm's manual DDI 0183G; Linux 6.18: `amba-pl011.c`, `iproc-rng200.c`; QEMU: `pl011.c`, `bcm2838_rng200.c` | serial ports and random numbers, on 28 December 2026 |
 | Raspberry Pi's Linux, branch `rpi-6.18.y`: `sdhci-brcmstb.c`, `rp1.dtsi` and what they use | the board parts |
 | QEMU at the commit that `rpi5_machine` pins: `sdhci.c`, `sd.c`, `cadence_gem.c`, `hcd-xhci.c`, `dev-hub.c`, `dev-hid.c` | in what order a controller reads, and what it writes back |
 | Linux: `include/linux/nvme.h`, `drivers/nvme/host/core.c`, `pci.c`, `nvme.h`, and for the connector of the Raspberry Pi 5 `pcie-brcmstb.c`, `reset-brcmstb.c`, `reset-brcmstb-rescal.c` and `bcm2712.dtsi` of 6.18 | NVMe, on 28 December 2026 |
@@ -60,6 +61,11 @@ was not taken as a source. A full manual of the GEM could not be read. The xHCI 
   about the size answer were compared with Linux and QEMU. No difference was found. The SCSI standards themselves cost money and were not read.
 - **The xHCI standard showed a fault that Linux and QEMU had not** (decision D92): a slot was given back while its endpoints could still be at work. The model, the driver and the tests all lacked the rule. Only the parts of the standard that
   the list above names were compared with the model. The rest rests on Linux and QEMU, as before.
+
+- **The PL011, added later:** its registers, the bits of a character, the order of the start, the levels of its queues, the formula for its speed and the length of its queues by revision were compared with Arm's manual DDI 0183 (issue G), by reading, and then with Linux and QEMU. No difference was found.
+  Linux looks at the flag "full" before each byte. The driver counts instead (decision D101).
+- **The RNG200, added later: there is no manual to compare it with.** Its registers, the order of the start and the bits for a failure are those of `iproc-rng200.c` in Linux 6.18, and the warm-up is that of the version in Raspberry Pi's Linux. There are two models of the chip, QEMU's own and one in `rpi5_machine`, which follows
+  the same Linux driver. Both agree with that. What the register for the count of bits says, and that a word is gone after it was read, is known from there only.
 
 ## Controllers that do not follow their standard
 

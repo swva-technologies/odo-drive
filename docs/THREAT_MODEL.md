@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Threat model
 
-The shared part, the four drivers with the disks on USB, the windows of a bridge and the driver of an SMMU are built. This says what the drivers protect, from whom, and where
+The shared part, the four drivers with the disks on USB, the windows of a bridge, the driver of an SMMU, and those of a serial port and a random number generator are built. This says what the drivers protect, from whom, and where
 the proofs stop.
 
 ## What is protected
@@ -22,6 +22,8 @@ for a request that was not made.
 | An SD card | its registers, its data, its silence | requests outside the card, a request that never ends | a proved reader of its size; every request has a limit |
 | An NVMe disk | every answer, its size, its silence. It is its own controller: see below | memory; requests outside the disk, a request that never ends, a wrong size of its blocks | behind the Raspberry Pi 5's bridge, windows that are proved to lead to its own memory only (A10). Behind an SMMU, tables that are proved to do the same (A11). A proved check of its size and of the size of its blocks; every request has a limit |
 | Whoever sends frames | every byte and length on the wire | a frame longer than its buffer | a proved check of the length that the controller reports |
+| Whoever is at the other end of a serial line | every character, how many come and how fast, breaks | a driver that is busy for ever, bytes that are believed though the line spoiled them, characters that vanish unseen | at most 64 characters are taken in a call. Each is told with what the port says of it, and the first one after a loss says that others are missing |
+| A random number generator that is broken or was made to be | every word and all that it says of itself | the same word twice, words that are no surprise | see below. What the chip or the driver can notice is noticed. What cannot be noticed is the reason for more than one source |
 | Shared memory that changes | every word, at any time | a check of one value and the use of another | each word is read once, copied, and then checked. Double reads of a word and of a register are planted, and the tests have to catch them |
 | A controller that reports nonsense | every register and every completion | memory; confusion between requests | the proofs take any value as an answer. A completion counts only for an open request, once |
 
@@ -46,6 +48,7 @@ Each is a named assumption and a part of the statements' meaning. None is an axi
 | A10 | The bridge of the BCM2712 lets a device reach only what `lean/OdoDrive/Hardware/Bridge/Spec.lean` says. What lies in none of its ten windows leads nowhere | a device that reaches memory outside of the windows. `docs/BOARD_TEST.md` has a test. Broadcom has published no manual, and the registers are Linux's |
 | A11 | An SMMU of version 3 lets a device reach only what `lean/OdoDrive/Hardware/Smmu/Spec.lean` says, and forgets what it kept when it says that it carried out the orders for that. A device's stream is the one that the caller names, and no other device can use it (duty C17) | a device that reaches memory that it was not lent, or that still reaches it after it was cut off |
 | A12 | A USB disk takes 31 bytes for the command that `lean/OdoDrive/Hardware/Storage/Spec.lean` says. Memory does not depend on this, only what is done to the disk | a disk that writes when it is asked to read |
+| A13 | A PL011 whose identity says r1p5 or later has queues of 32 characters, and an older one of 16. It says truthfully that its queue is empty or down to its level | a character that is lost on the way out. Memory does not depend on this |
 
 **A8 is all that is left to assume about descriptors that change.** The drivers store nothing where the controller may be
 at work (`Driver.Promise.stores_free`), so it never finds a mix of old and new words in a descriptor that is its own. What it
@@ -182,6 +185,25 @@ for the end of receiving. The driver waits for that, and then for the bit that s
 - **The part of the SMMU that belongs to the secure world** is not the driver's. Devices whose requests are secure do not pass these tables, and whoever runs there decides about them.
 - **An error that firmware left in the queue of orders** and never acknowledged can keep the queue from running. Then no device gets memory, and none gets free.
 - **Interrupts that are messages** are writes to a register, and nothing here lets a device reach one. Use the pin.
+
+## The driver of a serial port
+
+- **The port reaches no memory.** It can only ask a DMA controller beside it to move its characters. The driver turns that off and never on (`Plain.Promise`, `SetUp`), so whoever sends characters gets no further than the caller.
+- **What comes is hostile text.** The driver says what the port says: whether a character is whole, and whether others were lost around it. What the text means, and what a terminal does with it, is the caller's to judge. Take care with text of a
+  guest that goes to a real terminal: such text can give the terminal orders.
+- **Nobody is asked who they are.** Whoever holds the cable reads all that is sent and can type. A console on it has to ask for a password itself, or be trusted like the board.
+- **A sender who never stops** keeps the caller busy, 64 characters in each call. At 115,200 bits a second about 11,520 characters come in a second.
+- **A caller who comes too late loses characters,** and hears so with the next one. The port has room for 16 more after its interrupt, or 8 in an old one: at 115,200 bits a second that is 1.4 milliseconds, or 0.7.
+- **If the kernel prints on the same port,** neither knows of the other. Bytes get lost or mixed, and the promises here do not hold: duty C18.
+
+## The driver of a random number generator
+
+- **A proof cannot say that a number is random.** What is proved: each word of the chip is given out once at most, none before the chip and the driver have looked at it, and none from a chip that failed since it was last switched on.
+- **What the chip notices:** its own tests of its noise. When one fails, all words since the last answer are thrown away, and the caller hears it. Broadcom has not published how strong these tests are.
+- **What the driver notices:** two equal words in a row, and a chip that makes nothing for a second. A good chip does the first once in four billion words, and then loses at most 16 words.
+- **What nobody notices:** a chip that was made to give numbers that its maker knows, or one that somebody outside influences. So one chip must not be the only source. The caller mixes it with others, by a hash or a generator that is made for it, and uses no
+  word as a key by itself. If any one of the sources is good, the result is.
+- **Words are secret until they are used.** The driver keeps no copy of what it gave. One word that was read and not given yet stays in its memory. The registers belong to nobody else: another reader would take words, and could see none that was given here, but could switch the chip off.
 
 ## What is not covered
 

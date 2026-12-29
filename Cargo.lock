@@ -4,63 +4,79 @@ version = 4
 
 [[package]]
 name = "odo-drive-bridge"
-version = "0.1.20"
+version = "0.1.21"
 dependencies = [
  "odo-drive-core",
 ]
 
 [[package]]
 name = "odo-drive-core"
-version = "0.1.20"
+version = "0.1.21"
 
 [[package]]
 name = "odo-drive-net"
-version = "0.1.20"
+version = "0.1.21"
 dependencies = [
  "odo-drive-core",
 ]
 
 [[package]]
 name = "odo-drive-nvme"
-version = "0.1.20"
+version = "0.1.21"
+dependencies = [
+ "odo-drive-core",
+]
+
+[[package]]
+name = "odo-drive-random"
+version = "0.1.21"
 dependencies = [
  "odo-drive-core",
 ]
 
 [[package]]
 name = "odo-drive-sd"
-version = "0.1.20"
+version = "0.1.21"
+dependencies = [
+ "odo-drive-core",
+]
+
+[[package]]
+name = "odo-drive-serial"
+version = "0.1.21"
 dependencies = [
  "odo-drive-core",
 ]
 
 [[package]]
 name = "odo-drive-smmu"
-version = "0.1.20"
+version = "0.1.21"
 dependencies = [
  "odo-drive-core",
 ]
 
 [[package]]
 name = "odo-drive-test"
-version = "0.1.20"
+version = "0.1.21"
 dependencies = [
  "odo-drive-bridge",
  "odo-drive-core",
  "odo-drive-net",
  "odo-drive-nvme",
+ "odo-drive-random",
  "odo-drive-sd",
+ "odo-drive-serial",
  "odo-drive-smmu",
  "odo-drive-usb",
 ]
 
 [[package]]
 name = "odo-drive-usb"
-version = "0.1.20"
+version = "0.1.21"
 dependencies = [
  "odo-drive-core",
 ]
 
 [[package]]
 name = "xtask"
-version = "0.1.20"
+version = "0.1.21"

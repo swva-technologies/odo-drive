@@ -25,6 +25,7 @@ theorems hold only if the duties are kept.
 | C15 | For a controller on PCI, such as NVMe: bring up the bridge and the link, give the controller's registers an address, and let it reach the memory (bits 1 and 2 of the Command register of its PCI configuration). Send its interrupt to where the driver is called: the pin, or one message for all queues. If it is a message, its address is the caller's, and no theorem covers it |
 | C16 | If the bridge above such a controller has windows, as the Raspberry Pi 5's has, use them: `odo_drive_bridge::Windows::shut` before the link comes up, `open` for exactly the driver's memory before `Driver::new`, and `close` when the driver is done, when its controller did not stop (C9), and before the memory is used for anything else. Nobody else writes these registers. Without this a hostile device reaches all that the bridge lets through |
 | C17 | If there is an SMMU of version 3 above a device, use it. Nobody else has its registers or the memory for its tables. Nothing behind it is at work when `odo_drive_smmu::shut` is called, and nothing is still on its way. Name each device by the number that the SMMU sees: the board's tables say how a PCI device's number becomes a stream. Have the port above each device check that number, and send requests between devices upwards (Access Control Services of PCI Express). Start a device's driver only when `opened` says so, and stop it before the device is cut off. Give the memory to nobody else before `Returned`. `shut` alone brings no memory back: what was on its way goes on |
+| C18 | Give the registers of a serial port or of a random number generator to one driver and nobody else. **seLe4n itself prints on the debug port of a Raspberry Pi 5,** so either the kernel has it or this driver, never both. A program that prints from an error handler counts, too |
 
 ## The SD card driver
 
@@ -191,6 +192,34 @@ at the speed for which the clock is set.
 - **If an SMMU does not answer in time,** all requests fail, also those that lent memory. Stop the drivers of all devices. The memory comes back later, when the SMMU has stopped and then shown that nothing is on its way any more. The driver starts it again by itself. Memory that never comes back stays the device's until the board is reset.
 - **The depth.** The table takes 64 bytes for each stream, so 16 bits take 4 MiB. Streams beyond it are refused by the SMMU.
 - **Use a device's pin for its interrupt.** A message would need a register's address, which is not memory that can be lent.
+
+## A serial port
+
+`odo_drive_serial::Driver` is the whole interface. All times are in microseconds, from a clock of the caller's.
+
+1. Make an `Alone` of `odo-drive-core`: the 4 KiB of the port's registers with the layout `Pl011`. There is no memory to share.
+2. `Driver::new` says whether the port can be served, or why not. `Wishes` has the port's clock in Hz, the speed, and what the port is, if the board's device tree says so (`arm,primecell-periphid`). Its `Memory` of 200 words is the caller's.
+3. Call `poll` at once, then at every interrupt of the port, at the time that `wake` names, and when there is something new to send. At first the port sends what firmware left there, and then it is set up. `ready` says when.
+4. `poll` takes the bytes that are to be sent, and answers how many of them the port has now. It takes 32 at most. Offer the others again with the next call. The characters that came go to `hear`, in order.
+
+- **The format** is 8 bits without parity and one stop bit, without control of the flow.
+- **Give the port's interrupt back after each call.** While nothing is offered it comes only for characters. The driver ends it itself.
+- **Come in time.** After the interrupt there is room for 16 more characters, and for 8 in a port with short queues. What comes after that is lost, and `lost` of the next character says so.
+- **The answer 0** is no error: there is no room yet. `wake` has a time for that case, too, because a port does not interrupt for room if its queue was hardly used.
+- **What came before the port was set up** is thrown away.
+
+## Random numbers
+
+`odo_drive_random::Driver` is the whole interface.
+
+1. Make an `Alone` of `odo-drive-core`: the 40 bytes of the chip's registers with the layout `Rng200`. `Driver::new` cannot fail. Its `Memory` of 88 words is the caller's, and it is secret.
+2. `draw` puts up to 16 words into the caller's memory, and says how many. The chip has none in the first moments: it makes and throws away 262,144 bits. `wake` says when it is worth to ask again. There is no interrupt. A caller that wants
+   nothing does not have to call.
+3. `Drawn::Failed` says that the chip failed. The driver starts it again by itself, once in a second at most. If this happens again and again, tell somebody, and go on with the other sources.
+
+- **Never use these words as they are.** Mix them with what other sources give, by a hash, and feed a generator that is made for keys. NIST's SP 800-90B and 90C say how. No theorem here says how much surprise a word has.
+- **Take enough at the start.** What is drawn once can be used to seed a generator for each guest. Then no guest can empty the chip for the others.
+- **Erase the words** after use. The driver has done so on its side.
 
 ## Caches
 

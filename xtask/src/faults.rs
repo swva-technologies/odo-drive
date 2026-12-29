@@ -130,6 +130,8 @@ const NVME_JUDGE: &str = "lean/OdoDrive/Nvme/Judge/Spec.lean";
 const SMMU_DRIVER: &str = "crates/odo-drive-smmu/src/driver.rs";
 const SMMU: &str = "lean/OdoDrive/Smmu/Driver/Spec.lean";
 const GEM: &str = "lean/OdoDrive/Hardware/Gem/Spec.lean";
+const SERIAL: &str = "lean/OdoDrive/Pl011/Driver/Spec.lean";
+const RANDOM: &str = "lean/OdoDrive/Rng200/Driver/Spec.lean";
 
 const FAULTS: &[Fault] = &[
     added(
@@ -309,6 +311,62 @@ const FAULTS: &[Fault] = &[
         "",
         Gate::Build,
         "Smmu/Judge/Theorems.lean",
+    ),
+    replaced(
+        "a serial port whose queue never fills up",
+        "lean/OdoDrive/Hardware/Pl011/Spec.lean",
+        "if r = data then space depth t - 1",
+        "if r = data then space depth t",
+        Gate::Build,
+        "Examples.lean",
+    ),
+    replaced(
+        "a serial port's interrupt for room that is ended too early",
+        SERIAL,
+        "[.write clear 0x7d0, .read flags]",
+        "[.write clear 0x7f0, .read flags]",
+        Gate::Build,
+        "Pl011/Driver/",
+    ),
+    replaced(
+        "a serial port that is written to when it is half empty",
+        SERIAL,
+        "if bit v 5 then c.depth - c.depth / 8 else 0",
+        "if bit v 5 then c.depth else 0",
+        Gate::Build,
+        "Pl011/Driver/",
+    ),
+    replaced(
+        "a judge that takes a serial port's identity for granted",
+        "lean/OdoDrive/Pl011/Judge/Spec.lean",
+        "if ¬ IsPl011 id then .error .identity\n  else if w.clock",
+        "if w.clock",
+        Gate::Build,
+        "Pl011/Judge/",
+    ),
+    replaced(
+        "random words that are believed after a test failed",
+        "lean/OdoDrive/Hardware/Rng200/Spec.lean",
+        "if r = status then if Bad v then .none else health t",
+        "if r = status then health t",
+        Gate::Build,
+        "Examples.lean",
+    ),
+    replaced(
+        "a random word that is the same as the one before it",
+        RANDOM,
+        "if s.held = some v then fail s",
+        "if s.held = some v ∧ v = 0 then fail s",
+        Gate::Build,
+        "Rng200/Driver/",
+    ),
+    replaced(
+        "random words that are given out too early",
+        RANDOM,
+        "if s.skip = 0 then { s with got",
+        "if s.skip ≤ 1 then { s with got",
+        Gate::Build,
+        "Rng200/Driver/",
     ),
     replaced(
         "a register for an address that counts as known",
@@ -790,6 +848,38 @@ const FAULTS: &[Fault] = &[
         "over budget",
     ),
     replaced(
+        "a core for random numbers that differs from its specification",
+        RANDOM,
+        "abbrev filling : Nat := 500",
+        "abbrev filling : Nat := 501",
+        Gate::Host,
+        "Refinement",
+    ),
+    replaced(
+        "more to send that the driver does not hear of",
+        "crates/odo-drive-serial/src/driver.rs",
+        "(count < out.len()).into()",
+        "(count > out.len()).into()",
+        Gate::Host,
+        "a byte waits for ever",
+    ),
+    replaced(
+        "random words that the driver keeps",
+        "crates/odo-drive-random/src/driver.rs",
+        "from.fill(0);",
+        "from[..1].fill(0);",
+        Gate::Host,
+        "the driver keeps what it gave",
+    ),
+    replaced(
+        "the cores for a serial port and random numbers over their budget",
+        "crates/odo-drive-test/src/plain_measure.rs",
+        "const BUDGET: u64 = 3;",
+        "const BUDGET: u64 = 1;",
+        Gate::Emulated,
+        "over budget",
+    ),
+    replaced(
         "a register of a network controller that is missing",
         "crates/odo-drive-net/src/registers.rs",
         "0x440..=0x458 | 0x480..=0x498 |",
@@ -902,6 +992,22 @@ const FAULTS: &[Fault] = &[
         "0x98 =>",
         Gate::Machines,
         "smmu-sbsa: the program failed",
+    ),
+    replaced(
+        "a register of a serial port that is missing",
+        "crates/odo-drive-serial/src/registers.rs",
+        "0x34 | 0x38 |",
+        "0x34 |",
+        Gate::Machines,
+        "serial-virt: the program failed",
+    ),
+    replaced(
+        "a register of a random number generator that is missing",
+        "crates/odo-drive-random/src/registers.rs",
+        "0x0c | 0x10 |",
+        "0x0c |",
+        Gate::Machines,
+        "random-pi4: the program failed",
     ),
     replaced(
         "a program that expects more of the disk than was written",

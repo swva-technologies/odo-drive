@@ -6,6 +6,7 @@ mod disks;
 mod faults;
 mod machines;
 mod network;
+mod ports;
 mod unsafe_places;
 mod usb_disks;
 mod user;
@@ -138,7 +139,7 @@ fn lint(root: &Path) -> bool {
     let everything = "--workspace --all-targets".to_owned();
     // The code that only the target has.
     let there = format!(
-        "-p odo-drive-core -p odo-drive-sd -p odo-drive-usb -p odo-drive-net -p odo-drive-nvme -p odo-drive-bridge -p odo-drive-smmu -p odo-drive-test \
+        "-p odo-drive-core -p odo-drive-sd -p odo-drive-usb -p odo-drive-net -p odo-drive-nvme -p odo-drive-bridge -p odo-drive-smmu -p odo-drive-serial -p odo-drive-random -p odo-drive-test \
                  --target {TARGET}"
     );
     let board = format!("-p odo-drive-test --features usb --target {TARGET}");

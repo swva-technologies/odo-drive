@@ -5,12 +5,14 @@
 //!
 //! * replays what the specification of the action lists says against the linked cores (`lists`);
 //! * does the same for the drivers of SD cards (`sd`), of USB (`usb`), of Ethernet (`net`) and of NVMe disks
-//!   (`nvme`), with their judges, for the windows of a bridge (`bridge`) and for an SMMU (`smmu`);
+//!   (`nvme`), with their judges, for the windows of a bridge (`bridge`), for an SMMU (`smmu`), and for a serial
+//!   port and random numbers (`plain`);
 //! * carries out lists on a machine that answers each read with another value, and checks each step
 //!   (`hostile`);
 //! * runs the whole SD card driver with controllers and cards that lie, stall and go away (`sd_hostile`);
 //! * does the same with the whole USB driver, controllers and devices (`usb_hostile`), with the whole Ethernet driver
-//!   (`net_hostile`), the whole NVMe driver (`nvme_hostile`) and the whole driver of an SMMU (`smmu_hostile`);
+//!   (`net_hostile`), the whole NVMe driver (`nvme_hostile`) the whole driver of an SMMU (`smmu_hostile`),
+//!   that of a serial port (`pl011_hostile`) and that of a random number generator (`rng200_hostile`);
 //! * uses registers and shared memory in ordinary memory, and outside of it (`memory`);
 //! * reads a small device tree (`tree`).
 //!
@@ -26,6 +28,7 @@ mod constant;
 mod dice;
 mod hostile;
 mod lists;
+mod lone;
 mod memory;
 mod net;
 mod net_hostile;
@@ -45,6 +48,14 @@ mod nvme_written;
 mod pcie1;
 #[cfg(target_os = "none")]
 mod pi4;
+mod pl011_hostile;
+#[cfg(target_os = "none")]
+mod pl011_machine;
+mod plain;
+mod plain_measure;
+mod rng200_hostile;
+#[cfg(target_os = "none")]
+mod rng200_machine;
 mod sd;
 mod sd_hostile;
 #[cfg(target_os = "none")]
@@ -71,8 +82,8 @@ mod written;
 
 /// Runs everything that both forms do. The answer is how many vectors agreed: of lists, of the SD card driver, of
 /// the driver of an xHCI controller, of USB devices, of a USB disk, of the Ethernet driver, of the NVMe driver, of the
-/// windows of a bridge and of the driver of an SMMU.
-fn all() -> Result<[usize; 9], vectors::Failure> {
+/// windows of a bridge, of the driver of an SMMU, of that of a serial port and of that of a random number generator.
+fn all() -> Result<[usize; 11], vectors::Failure> {
     let agreed = lists::replay::<lists::Linked>()?;
     lists::replay::<lists::Written>()?;
     hostile::check()?;
@@ -83,6 +94,8 @@ fn all() -> Result<[usize; 9], vectors::Failure> {
     net_hostile::check()?;
     nvme_hostile::check()?;
     smmu_hostile::check()?;
+    pl011_hostile::check()?;
+    rng200_hostile::check()?;
     Ok([
         agreed,
         sd::replay()?,
@@ -93,11 +106,13 @@ fn all() -> Result<[usize; 9], vectors::Failure> {
         nvme::replay()?,
         bridge::replay()?,
         smmu::replay()?,
+        plain::replay()?,
+        plain::random()?,
     ])
 }
 
 /// Says how many vectors agreed.
-fn say(out: &mut impl core::fmt::Write, agreed: [usize; 9]) {
+fn say(out: &mut impl core::fmt::Write, agreed: [usize; 11]) {
     let of = [
         "lists of actions",
         "SD card driver",
@@ -108,6 +123,8 @@ fn say(out: &mut impl core::fmt::Write, agreed: [usize; 9]) {
         "NVMe driver",
         "windows of a bridge",
         "driver of an SMMU",
+        "driver of a serial port",
+        "driver of a random number generator",
     ];
     for (of, agreed) in of.into_iter().zip(agreed) {
         let _ = writeln!(out, "{of}: {agreed} vectors agree with the specification");
@@ -126,6 +143,7 @@ fn main() -> Result<(), vectors::Failure> {
     nvme_measure::measure(&mut String::new(), || 0)?;
     bridge::measure(&mut String::new(), || 0)?;
     smmu_measure::measure(&mut String::new(), || 0)?;
+    plain_measure::measure(&mut String::new(), || 0)?;
     println!("hostile devices, registers and shared memory: as they should be");
     Ok(())
 }

@@ -6,6 +6,8 @@ import OdoDrive.Hardware.Nvme.Spec
 import OdoDrive.Hardware.Bridge.Spec
 import OdoDrive.Hardware.Smmu.Spec
 import OdoDrive.Hardware.Storage.Spec
+import OdoDrive.Hardware.Pl011.Spec
+import OdoDrive.Hardware.Rng200.Spec
 
 /-!
 # What odo-drive promises
@@ -1660,5 +1662,370 @@ structure Closing.Promise (next : (Nat → Nat) → Closing) : Prop where
       register = bypass ∧ value = 2 ^ 31 + 2 ^ 20 ∧ ¬ bit (registers bypass) 31 ∧ bits (registers bypass) 20 12 ≠ 1
 
 end Smmu
+
+/-! ## 10. Drivers of devices that reach no memory
+
+Some devices are registers and nothing else. No address goes to them, so nothing has to be lent and there are no tickets. The caller calls such a driver, and during
+the call the driver asks for registers, one after the other, until it has none to ask for.
+-/
+
+/-- What such a driver is told. -/
+inductive Told (Request : Type) where
+  /-- The caller calls, at this time, and wants this. -/
+  | call (now : Nat) (request : Request)
+  /-- The register that the driver asked for held this value. -/
+  | value (register value : Nat)
+
+/-- A driver of a device that reaches no memory. -/
+structure Plain where
+  /-- What it is told at the start. -/
+  Config : Type
+  /-- The configurations it accepts. -/
+  Valid : Config → Prop
+  /-- The registers that it may use. -/
+  registers : List Nat
+  /-- The most registers that it reads in one call. -/
+  questions : Nat
+  /-- What the caller can want. -/
+  Request : Type
+  /-- What it tells the caller. -/
+  News : Type
+  /-- What it remembers. -/
+  State : Type
+  /-- How it starts. -/
+  start : Config → State
+  /-- One step. -/
+  step : Config → State → Told Request → State × List Action × List News
+
+namespace Plain
+
+/-- All that happened to such a driver. -/
+structure History (d : Plain) where
+  /-- What it remembers. -/
+  state : d.State
+  /-- What happened between it and the device, and when, the newest first. The time is that of the call. -/
+  log : List (Nat × Event)
+  /-- The time of the last call. -/
+  now : Nat
+  /-- The register that it asked for and was not told yet. -/
+  asked : Option Nat
+  /-- What the caller wanted last. -/
+  request : Option d.Request
+  /-- How many registers were read since the last call. -/
+  reads : Nat
+  /-- All news so far, the oldest first. -/
+  said : List d.News
+
+/-- What happened, without the times. -/
+def History.trace {d : Plain} (h : History d) : Trace := h.log.map (·.2)
+
+/-- What the driver asks for with a list of actions. -/
+def question (actions : List Action) : Option Nat := match actions.getLast? with
+  | some (.read r) => some r
+  | _ => none
+
+/-- One more step. -/
+def History.next {d : Plain} (c : d.Config) (h : History d) (i : Told d.Request) : History d :=
+  let (state, actions, news) := d.step c h.state i
+  let now := match i with
+    | .call now _ => now
+    | _ => h.now
+  let log := match i with
+    | .value r v => (now, .read r v) :: h.log
+    | _ => h.log
+  { state, now
+    log := ((actions.filterMap Action.event).map (now, ·)).reverse ++ log
+    asked := question actions
+    request := match i with
+      | .call _ q => some q
+      | _ => h.request
+    reads := match i with
+      | .call _ _ => 0
+      | _ => h.reads + 1
+    said := h.said ++ news }
+
+/-- What can come next. The Rust part answers a question with what that register held, and before the next call. -/
+def History.Takes {d : Plain} (h : History d) : Told d.Request → Prop
+  | .call _ _ => h.asked = none
+  | .value r _ => h.asked = some r
+
+/-- Everything that can happen to such a driver. The device may answer anything, and calls may come at any time. -/
+inductive Happens (d : Plain) (c : d.Config) : History d → Prop where
+  /-- Nothing happened yet. -/
+  | start : d.Happens c ⟨d.start c, [], 0, none, none, 0, []⟩
+  /-- One more step. -/
+  | next {h : History d} (i : Told d.Request) : d.Happens c h → h.Takes i → d.Happens c (h.next c i)
+
+/-- From the first history the second can come about by one call, with some answers or all of them. -/
+inductive Calls (d : Plain) (c : d.Config) (h : History d) (now : Nat) (q : d.Request) : History d → Prop where
+  /-- The call. -/
+  | call : d.Calls c h now q (h.next c (.call now q))
+  /-- An answer. -/
+  | value {h' : History d} (r v : Nat) : d.Calls c h now q h' → h'.asked = some r → d.Calls c h now q (h'.next c (.value r v))
+
+/-- What every such driver promises, whatever the device answers. -/
+structure Promise (d : Plain) : Prop where
+  /-- **The device is given no address.** The driver writes and reads the registers in its list and does nothing else. None of them takes an address. -/
+  registers_only : ∀ c h i, d.Valid c → d.Happens c h → h.Takes i → ∀ a ∈ (d.step c h.state i).2.1,
+    (∃ r ∈ d.registers, a = .read r) ∨ ∃ r ∈ d.registers, ∃ v, a = .write r v
+  /-- It asks for one thing at a time, and at the end of its list. -/
+  asks_last : ∀ c h i, d.Valid c → d.Happens c h → h.Takes i → ∀ a ∈ (d.step c h.state i).2.1.dropLast, a.asks = false
+  /-- A call ends after so many answers, whatever they are. -/
+  ends : ∀ c h, d.Valid c → d.Happens c h → h.reads ≤ d.questions
+
+end Plain
+
+namespace Pl011
+
+/-- What the driver has to know of a serial port. All times are in microseconds. -/
+structure Config where
+  /-- How many characters each queue holds. -/
+  depth : Nat
+  /-- By what the clock is divided: the whole part. -/
+  whole : Nat
+  /-- And 64ths of one. -/
+  fraction : Nat
+  /-- How long the port may go on to send what firmware left in its queue. -/
+  drain : Nat
+  /-- How long a character lasts at the speed that firmware chose. -/
+  settle : Nat
+  /-- How long a full queue takes to become empty at the new speed. -/
+  refill : Nat
+  deriving DecidableEq
+
+/-- The configurations that the driver accepts. -/
+structure Config.Valid (c : Config) : Prop where
+  /-- There are two kinds of ports. -/
+  depth : c.depth = 16 ∨ c.depth = 32
+  /-- The port can divide by this. -/
+  divisor : 1 ≤ c.whole ∧ c.fraction < 64 ∧ 64 * c.whole + c.fraction ≤ 64 * 65535
+  /-- The times are such that no sum overflows. -/
+  times : c.drain < 2 ^ 62 ∧ c.settle < 2 ^ 62 ∧ c.refill < 2 ^ 62
+
+/-- What the caller says of a port beside its registers. -/
+structure Wishes where
+  /-- The clock of the port, in Hz. -/
+  clock : Nat
+  /-- How many bits it shall move in a second. -/
+  speed : Nat
+  /-- What the port is, if the caller knows that better than the port does. Some device trees say so. -/
+  identity : Option Nat
+
+/-- Why a port cannot be served. -/
+inductive Refusal where
+  /-- It is no PL011 of Arm's. A port that is not there says that too. -/
+  | identity
+  /-- Its clock cannot be divided so that it has this speed. -/
+  | speed
+  deriving DecidableEq, Repr
+
+/-- The registers that are read before the start. -/
+def described : List Nat := [identity, identity + 4, identity + 8, identity + 12, whole]
+
+/-- What the port is, by the caller or by itself. -/
+def Wishes.identified (w : Wishes) (registers : Nat → Nat) : Nat :=
+  w.identity.getD (identityOf (registers Pl011.identity) (registers (Pl011.identity + 4)) (registers (Pl011.identity + 8)) (registers (Pl011.identity + 12)))
+
+/-- What the function promises that judges a port. -/
+structure Judge.Promise (judge : Wishes → (Nat → Nat) → Except Refusal Config) : Prop where
+  /-- It accepts only what the driver can serve. -/
+  valid : ∀ w registers c, judge w registers = .ok c → c.Valid
+  /-- The queues are taken to be as long as the port or the caller says, and no longer. -/
+  depth : ∀ w registers c, judge w registers = .ok c → IsPl011 (w.identified registers) ∧ c.depth = depthOf (w.identified registers)
+  /-- **The speed is the nearest that the port has.** A bit lasts 16 steps of the divided clock, so 64ths are to be `4 * clock / speed`, and they are off by a
+  half at most. -/
+  speed : ∀ w registers c, judge w registers = .ok c →
+    2 * (4 * w.clock) ≤ (2 * (64 * c.whole + c.fraction) + 1) * w.speed ∧ (2 * (64 * c.whole + c.fraction)) * w.speed ≤ 2 * (4 * w.clock) + w.speed
+  /-- A character that was under way at the old speed is over after `settle`, and all that can be in the queue after `drain`. The longest character has 12 bits. -/
+  settle : ∀ w registers c, judge w registers = .ok c →
+    12 * 16 * (bits (registers whole) 0 16 + 1) * 10 ^ 6 ≤ c.settle * w.clock ∧ (c.depth + 1) * c.settle ≤ c.drain
+  /-- And at the new one, where a character has 10 bits, after `refill`. -/
+  refill : ∀ w registers c, judge w registers = .ok c → (c.depth + 1) * 10 * (64 * c.whole + c.fraction) * 10 ^ 6 ≤ c.refill * (4 * w.clock)
+
+/-- What the caller wants with a call. -/
+structure Offer where
+  /-- The next bytes to send. -/
+  bytes : List Nat
+  /-- Whether there are more after these. -/
+  more : Bool
+
+/-- What the driver says. -/
+inductive News where
+  /-- This character came. -/
+  | heard (character : Heard)
+  /-- The port has taken so many of the bytes that were offered with this call, from the first on. -/
+  | sent (count : Nat)
+  deriving DecidableEq
+
+/-- How many bytes were taken, by the news. -/
+def taken (news : List News) : Nat := (news.map fun | .sent n => n | _ => 0).sum
+
+/-- The characters in the news. -/
+def came (news : List News) : List Heard := news.filterMap fun | .heard x => some x | _ => none
+
+/-- The bytes that a list of actions sends. -/
+def sends (actions : List Action) : List Nat := actions.filterMap fun
+  | .write r v => if r = data then some v else none
+  | _ => none
+
+/-- The interrupts for characters that came: bit 4 when the queue is half full, bit 6 when nothing more came for a while. -/
+abbrev receiving : Nat := 0x50
+/-- These, and bit 5 for when there is room again. -/
+abbrev both : Nat := 0x70
+
+/-- The driver of a serial port. -/
+structure Line where
+  /-- What it remembers. -/
+  State : Type
+  /-- How it starts. -/
+  start : Config → State
+  /-- One step. -/
+  step : Config → State → Told Offer → State × List Action × List News
+  /-- Whether the port is set up. -/
+  ready : State → Bool
+  /-- When the caller has to call again, if no interrupt comes before. -/
+  wake : State → Nat
+
+/-- As one of the drivers above. In a call it may take in as many characters as two queues of 32 hold. -/
+abbrev Line.driver (line : Line) : Plain where
+  Config := Config
+  Valid := Config.Valid
+  registers := registers
+  questions := 130
+  Request := Offer
+  News := News
+  State := line.State
+  start := line.start
+  step := line.step
+
+/-- The value of `flags` that was read last. -/
+def seen : Trace → Option Nat
+  | [] => none
+  | .read r v :: t => if r = flags then some v else seen t
+  | _ :: t => seen t
+
+/-- The port is set up for the configuration: 8 bits without parity and one stop bit, the queues in use, and everything runs. It asks no DMA controller for
+anything. -/
+def SetUp (c : Config) (t : Trace) : Prop :=
+  last control t = some 0xf01 ∧ last shape t = some 0x70 ∧ last whole t = some c.whole ∧ last fraction t = some c.fraction ∧ last dma t = some 0
+
+/-- What the driver of a serial port promises beside `Plain.Promise`. -/
+structure Line.Promise (line : Line) : Prop where
+  /-- **No byte is written to a full queue,** where it would be lost. What is written to `data` is a byte, and the port is set up. -/
+  room : ∀ (c : Config) (h : Plain.History line.driver), c.Valid → line.driver.Happens c h → ∀ v t, (.write data v :: t) <:+ h.trace →
+    0 < space c.depth t ∧ v < 256 ∧ SetUp c t
+  /-- **The bytes that the driver says are sent are those that it sent.** They are the first of what was offered with this call, in order, and the news comes
+  once, at the end of the call. -/
+  sent : ∀ (c : Config) (h : Plain.History line.driver) i, c.Valid → line.driver.Happens c h → h.Takes i →
+    let n := taken (line.step c h.state i).2.2
+    sends (line.step c h.state i).2.1 = match (h.next c i).request with
+        | some q => (q.bytes.take n).map (· % 256)
+        | none => []
+  /-- The news about bytes comes once, at the end of a call. -/
+  sent_once : ∀ (c : Config) (h : Plain.History line.driver) i n, c.Valid → line.driver.Happens c h → h.Takes i → .sent n ∈ (line.step c h.state i).2.2 →
+    (line.step c h.state i).2.2 = [.sent n] ∧ (h.next c i).asked = none ∧ ∀ q, (h.next c i).request = some q → n ≤ q.bytes.length
+  /-- **Every character that is taken from the port is told, as it came, and no other is.** -/
+  heard : ∀ (c : Config) (h : Plain.History line.driver) i, c.Valid → line.driver.Happens c h → h.Takes i →
+    came (line.step c h.state i).2.2 = match i with
+      | .value r v => if r = data then [Pl011.heard v] else []
+      | _ => []
+  /-- A character is taken only when the port has just said that there is one. -/
+  there : ∀ (c : Config) (h : Plain.History line.driver), c.Valid → line.driver.Happens c h → ∀ v t, (.read data v :: t) <:+ h.trace →
+    ∃ f t', t = .read flags f :: t' ∧ ¬ bit f 4 ∧ SetUp c t
+  /-- **No character is forgotten.** When a call ends, the port has said that no more are there, or the driver wants to be called again at once. -/
+  attentive : ∀ (c : Config) (h : Plain.History line.driver) i, c.Valid → line.driver.Happens c h → h.Takes i → (h.next c i).asked = none → line.ready h.state = true →
+    (∃ f, seen (h.next c i).trace = some f ∧ bit f 4) ∨ line.wake (h.next c i).state ≤ (h.next c i).now
+  /-- An interrupt is ended before the driver looks, so none that comes later gets lost. That there is room is never ended once the port is set up. -/
+  looks_after : ∀ (c : Config) (h : Plain.History line.driver) i v, c.Valid → line.driver.Happens c h → h.Takes i → .write clear v ∈ (line.step c h.state i).2.1 →
+    ((h.next c i).asked = some flags ∧ ¬ bit v 5) ∨ line.ready h.state = false ∧ line.wake (h.next c i).state ≤ (h.next c i).now
+  /-- **The port interrupts when it is needed.** At the end of a call, the interrupts for characters that come are on, and the one for room is on exactly while bytes
+  are left. Then the driver also asks to be called when the queue has to be empty, because the port does not interrupt if the queue was never fuller
+  than its level. -/
+  interrupts : ∀ (c : Config) (h : Plain.History line.driver) i q, c.Valid → line.driver.Happens c h → h.Takes i → (h.next c i).asked = none → line.ready h.state = true →
+    (h.next c i).request = some q →
+      let left := q.more = true ∨ taken (line.step c h.state i).2.2 < q.bytes.length
+      (left → last Pl011.interrupts (h.next c i).trace = some both ∧ line.wake (h.next c i).state ≤ (h.next c i).now + c.refill) ∧
+      (¬ left → last Pl011.interrupts (h.next c i).trace = some receiving)
+  /-- The speed and the shape of a character change only while the port is off, and has been for as long as a character lasts. -/
+  settled : ∀ (c : Config) (h : Plain.History line.driver), c.Valid → line.driver.Happens c h → ∀ n r v t, ((n, .write r v) :: t) <:+ h.log →
+    r = whole ∨ r = fraction ∨ r = shape →
+      ∃ n' later before, t = later ++ (n', .write control 0) :: before ∧ (∀ x v, (x, .write control v) ∉ later) ∧ n' + c.settle ≤ n
+  /-- **The port gets ready, whatever it says.** `n` is the time of the first call. One call after `drain` is over, and another one when `settle` is over too, are
+  enough, if time does not run backwards. -/
+  soon : ∀ (c : Config) (h h' h'' : Plain.History line.driver) n e n' q' n'' q'', c.Valid → line.driver.Happens c h → h.asked = none →
+    h.log.getLast? = some (n, e) → (∀ x ∈ h.log, x.1 ≤ n') → n + c.drain ≤ n' → n' + c.settle ≤ n'' →
+      line.driver.Calls c h n' q' h' → h'.asked = none → line.driver.Calls c h' n'' q'' h'' → line.ready h''.state = true
+
+end Pl011
+
+namespace Rng200
+
+/-- What the driver says. -/
+inductive News where
+  /-- These words are random, as far as the chip and the driver can tell. -/
+  | given (words : List Nat)
+  /-- The chip failed a test, or made nothing for a second. What it gave last was thrown away, and it is started anew. -/
+  | failed
+  deriving DecidableEq
+
+/-- The words in the news. -/
+def News.words : News → List Nat
+  | .given ws => ws
+  | .failed => []
+
+/-- How many words the driver throws away after a start. -/
+abbrev skipped : Nat := 32
+
+/-- How long the chip may give nothing, in microseconds. -/
+abbrev patience : Nat := 1000000
+
+/-- The driver of a random number generator. -/
+structure Source where
+  /-- What it remembers. -/
+  State : Type
+  /-- How it starts. -/
+  start : State
+  /-- One step. The caller says for how many words it has room. -/
+  step : State → Told Nat → State × List Action × List News
+  /-- When the caller has to call again if it wants more. The chip does not interrupt. -/
+  wake : State → Nat
+
+/-- As one of the drivers above. There is nothing to tell it at the start, and the caller has room for 16 words at most. -/
+abbrev Source.driver (source : Source) : Plain where
+  Config := Unit
+  Valid _ := True
+  registers := registers
+  questions := 20
+  Request := Nat
+  News := News
+  State := source.State
+  start _ := source.start
+  step _ := source.step
+
+/-- What the driver of a random number generator promises beside `Plain.Promise`. -/
+structure Source.Promise (source : Source) : Prop where
+  /-- **Each word is given out once.** The words that were given are words from the chip, in order, each taken from another reading. -/
+  once : ∀ (h : Plain.History source.driver), source.driver.Happens () h → (h.said.flatMap News.words).Sublist (drawn h.trace)
+  /-- **Only tested words are given out.** The chip has just said that its tests found nothing. Since it was switched on it never said anything else, its source
+  is past its begin, the first 32 words were thrown away, and no word was the same as the one before it. This holds for the word after the last one that is given
+  too. -/
+  tested : ∀ (h : Plain.History source.driver) i ws, source.driver.Happens () h → h.Takes i → .given ws ∈ (source.step h.state i).2.2 →
+    (∃ v, i = .value status v ∧ h.asked = some status ∧ ¬ Bad v) ∧ (health h.trace).on = true ∧ (health h.trace).warm = true ∧
+      ws.Sublist ((health h.trace).words.drop skipped).dropLast ∧ ∀ a b before after, (health h.trace).words = before ++ a :: b :: after → a ≠ b
+  /-- The caller gets no more words than it has room for. -/
+  fits : ∀ (h : Plain.History source.driver) i ws q, source.driver.Happens () h → h.Takes i → .given ws ∈ (source.step h.state i).2.2 →
+    (h.next () i).request = some q → ws.length ≤ q
+  /-- **A chip that says that its noise is bad is believed,** and the caller hears it. -/
+  believed : ∀ (h : Plain.History source.driver) v, source.driver.Happens () h → h.asked = some status → Bad v →
+    (source.step h.state (.value status v)).2.2 = [.failed]
+  /-- So is one that makes nothing for too long. -/
+  silence : ∀ (h : Plain.History source.driver) v, source.driver.Happens () h → h.asked = some count → bits v 0 8 = 0 →
+    (∀ n e, (n, e) ∈ h.log → (∃ v, e = .read data v ∨ e = .write control v) → n + patience ≤ h.now) →
+    (source.step h.state (.value count v)).2.2 = [.failed]
+  /-- **The driver never gives up:** after each call it asks for the next one within a second. -/
+  tireless : ∀ (h : Plain.History source.driver), source.driver.Happens () h → h.asked = none → h.request ≠ none →
+    source.wake h.state ≤ h.now + patience
+
+end Rng200
 
 end OdoDrive
