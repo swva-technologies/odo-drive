@@ -77,7 +77,7 @@ def judge (w : Wishes) (m : Memory) (registers : Nat → Nat) : Except Refusal C
           (m.grant.rings.start + 64 * 2 ^ w.depth) % (4096 * roots) = 0) then .error .room
       else .ok
         { memory := m
-          chip := ⟨reach, bit can 10⟩
+          chip := ⟨reach, bit can 10, w.depth, 2, false⟩
           depth := w.depth
           devices := w.devices
           cached := w.cached

@@ -131,7 +131,7 @@ fn run(machine: &Machine, program: &Path, work: &Path) -> Result<(), String> {
     large.set_len(LARGE).map_err(said)?;
     let room = fs::metadata(&one).map_err(said)?;
     let mut command = Command::new("timeout");
-    command.arg("60").arg(if machine.built {
+    command.arg(crate::EMULATED_SECONDS).arg(if machine.built {
         raspi5b()
     } else {
         "qemu-system-aarch64".into()

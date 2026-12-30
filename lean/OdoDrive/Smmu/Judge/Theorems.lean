@@ -50,12 +50,13 @@ theorem judge_keeps : Judge.Promise Config.Valid Config.memory Config.Agrees jud
     exact ⟨⟨{ memory := Grant.sound_valid hb (Decidable.not_not.mp h7)
               bits := Decidable.not_not.mp h5
               reach := r.1
+              chip := ⟨rfl, Nat.le_refl _, Nat.le_refl _⟩
               depth := d1
               devices := Decidable.not_not.mp h3
               room := m1
               aligned := m2
               buffers := ⟨data, hb⟩ }, rfl⟩,
-      ⟨a1.1, a1.2.1, a1.2.2.1, a1.2.2.2, id, fun x => Decidable.not_not.mp fun y => h4 ⟨x, y⟩⟩, ⟨d2, a2⟩, ⟨a3, r.2⟩, Decidable.not_not.mp h6⟩
+      ⟨a1.1, a1.2.1, a1.2.2.1, a1.2.2.2, id, fun x => Decidable.not_not.mp fun y => h4 ⟨x, y⟩⟩, ⟨d2, a2.1, a2.2, d2, a2.1⟩, ⟨a3, r.2⟩, Decidable.not_not.mp h6⟩
   exact ⟨fun w m r c h => (all w m r c h).1, fun w m r c h => (all w m r c h).2⟩
 
 end OdoDrive.Smmu

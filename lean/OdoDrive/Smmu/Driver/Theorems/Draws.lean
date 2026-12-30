@@ -18,12 +18,12 @@ theorem Stage.busy (g : Stage c s t) (hp : s.phase = running ∨ s.phase = drawi
   refine ⟨by unfold Live; rcases hp with h | h <;> rw [h] <;> decide, g.aimed ?_, g.idle (by omega)⟩ <;> rcases hp with h | h <;> rw [h] <;> decide
 
 /-- A state in which nothing goes on. -/
-theorem stage_running (a : Aimed c t ∧ Orders c t) (sd : Steady t) (sr : Sure c t) (i : Idle t s.bell) (h : Fixed t control (c.queue + 1)) (m : Mapped c s t)
+theorem stage_running (a : Aimed c t ∧ Orders c t) (sd : Calm c.chip t ∧ Settled t) (sr : Sure c t) (i : Idle t s.bell) (h : Fixed t control (c.queue + 1)) (m : Mapped c s t)
     (o : ∀ key, Linked c s key → (s.slots key).link = 2 → t.Wrote (c.entry (s.slots key).stream) valid) (hp : s.phase = running) : Stage c s t := by
   have no : ∀ x, x ≠ running → s.phase ≠ x := fun x hx h => hx (h.symm.trans hp)
   exact {
     phases := by rw [hp]; decide
-    patient := sd.1, settled := fun _ => sd.2
+    past := sd.1, settled := fun _ => sd.2
     off := fun h => (h.elim (no _ (by decide)) (·.elim (no _ (by decide)) (no _ (by decide)))).elim
     away := fun h => absurd h (no _ (by decide)), fill := fun h => absurd h (no _ (by decide)), aimed := fun _ => a, sure := sr
     quiet := fun h => by rcases h with h | h | h | h <;> exact absurd h (no _ (by decide))
@@ -38,13 +38,13 @@ theorem stage_running (a : Aimed c t ∧ Orders c t) (sd : Steady t) (sr : Sure 
     open_ := fun h => absurd h (no _ (by decide)), cut := fun h => absurd h (no _ (by decide)) }
 
 /-- A state in which the tables of a device are drawn. -/
-theorem stage_drawing (a : Aimed c t ∧ Orders c t) (sd : Steady t) (sr : Sure c t) (i : Idle t s.bell) (h : Fixed t control (c.queue + 1)) (m : Mapped c s t)
+theorem stage_drawing (a : Aimed c t ∧ Orders c t) (sd : Calm c.chip t ∧ Settled t) (sr : Sure c t) (i : Idle t s.bell) (h : Fixed t control (c.queue + 1)) (m : Mapped c s t)
     (o : ∀ key, Linked c s key → (s.slots key).link = 2 → t.Wrote (c.entry (s.slots key).stream) valid) (hp : s.phase = drawing)
     (d : Owned c s s.key ∧ (s.slots s.key).link = 0 ∧ s.step ≤ c.pieces ∧ Drawn c t s.key (s.slots s.key) s.step) : Stage c s t := by
   have no : ∀ x, x ≠ drawing → s.phase ≠ x := fun x hx h => hx (h.symm.trans hp)
   exact {
     phases := by rw [hp]; decide
-    patient := sd.1, settled := fun _ => sd.2
+    past := sd.1, settled := fun _ => sd.2
     off := fun h => (h.elim (no _ (by decide)) (·.elim (no _ (by decide)) (no _ (by decide)))).elim
     away := fun h => absurd h (no _ (by decide)), fill := fun h => absurd h (no _ (by decide)), aimed := fun _ => a, sure := sr
     quiet := fun h => by rcases h with h | h | h | h <;> exact absurd h (no _ (by decide))
@@ -59,12 +59,12 @@ theorem stage_drawing (a : Aimed c t ∧ Orders c t) (sd : Steady t) (sr : Sure 
     open_ := fun h => absurd h (no _ (by decide)), cut := fun h => absurd h (no _ (by decide)) }
 
 /-- A state in which the SMMU has forgotten everything and has to stop. -/
-theorem stage_resting (a : Aimed c t ∧ Orders c t) (pt : ¬ Hasty t) (o : Fixed t control 0) (q : Quiet t) (l : ∀ p, (hardware c.chip).At t p → p = .orders c.orders)
+theorem stage_resting (a : Aimed c t ∧ Orders c t) (pt : Calm c.chip t) (o : Fixed t control 0) (q : Quiet c.chip t) (l : ∀ p, (hardware c.chip).At t p → p = .orders c.orders)
     (n : ∀ key, ¬ Owned c s key) (hp : s.phase = resting) : Stage c s t := by
   have no : ∀ x, x ≠ resting → s.phase ≠ x := fun x hx h => hx (h.symm.trans hp)
   exact {
     phases := by rw [hp]; decide
-    patient := pt, settled := fun h => absurd (by rw [hp]; decide) h
+    past := pt, settled := fun h => absurd (by rw [hp]; decide) h
     off := fun _ => o, away := fun h => absurd h (no _ (by decide)), fill := fun h => absurd h (no _ (by decide)), aimed := fun _ => a
     sure := q.sure, quiet := fun _ => q
     again := fun h => (h.elim (no _ (by decide)) (no _ (by decide))).elim
@@ -105,7 +105,7 @@ theorem Base.draws (z : c.Sizes) (b : Base c s t) (hp : s.phase = drawing) (hs :
     cases he; unfold Config.entry; omega
   have same : Same c s { s with step := s.step + 1, now, rest, due } := .of_eq rfl rfl
   have keeps := store_keeps (a := c.spot s.key s.step) (ws := ws) (l := 0) ⟨ao, i, l1⟩ (by omega)
-  refine b.step z (stage_drawing keeps.1 ((g.steady (by rw [hp]; decide)).stays nofun) (g.sure.stays keeps.1.1) keeps.2.1 keeps.2.2 ?_ ?_ hp ⟨d1, d2, hs, dm⟩) ⟨b.slots.placed, b.slots.clear⟩ nofun (fun a ws' l he => ?_)
+  refine b.step z (stage_drawing keeps.1 (g.steps z (by rw [hp]; decide) nofun) (g.sure.stays keeps.1.1) keeps.2.1 keeps.2.2 ?_ ?_ hp ⟨d1, d2, hs, dm⟩) ⟨b.slots.placed, b.slots.clear⟩ nofun (fun a ws' l he => ?_)
     fun p _ h _ => same.ours h
   · refine l2.stays same (fun key l _ _ _ _ i tb hi => ?_) ents b.slots
     have := tabs key l _ _ _ _ tb
@@ -138,7 +138,7 @@ theorem Base.settles (z : c.Sizes) (b : Base c s t) (hb : s.bell = 0 ∨ s.bell 
   have same : Same c s s := .of_eq rfl rfl
   have keeps := store_keeps (a := c.entry (s.slots s.key).stream) (ws := c.words s.key void) (l := 0) ⟨ao, i, l1⟩ (by omega)
   have b1 : Base c s (.store (c.entry (s.slots s.key).stream) (c.words s.key void) 0 :: t) := by
-    refine b.step z (stage_drawing keeps.1 ((g.steady (by rw [hp]; decide)).stays nofun) (g.sure.stays keeps.1.1) keeps.2.1 keeps.2.2 ?_ ?_ hp ⟨d1, d2, d3, d4.stays fun n hn' j hj a ws l he => ?_⟩) b.slots nofun (fun a ws l he => ?_)
+    refine b.step z (stage_drawing keeps.1 (g.steps z (by rw [hp]; decide) nofun) (g.sure.stays keeps.1.1) keeps.2.1 keeps.2.2 ?_ ?_ hp ⟨d1, d2, d3, d4.stays fun n hn' j hj a ws l he => ?_⟩) b.slots nofun (fun a ws l he => ?_)
       fun p _ h _ => h
     · refine ⟨fun key l => ?_, fun key l v hv => ?_, fun key l => ?_, fun n h1 h2 => ?_⟩
       · exact (l2.entry key l).stays fun k _ hk => entry_miss (by omega) hk (.inl (nst key l))
@@ -198,7 +198,7 @@ theorem Base.opens (z : c.Sizes) (b : Base c s t) (hb : s.bell = 0 ∨ s.bell = 
     Base c { s.relink s.key 1 with phase := opening, bell := 4 - s.bell, now, rest, due }
       (.write ordersEnd (4 - s.bell) :: .store (c.entry (s.slots s.key).stream) [valid] 0 :: .read ordersDone s.bell :: t) := by
   have g := b.stage
-  have fl : Flushes (.read ordersDone s.bell) t := ⟨_, rfl, g.ordered (.inr (.inl hp))⟩
+  have fl : Flushes (.read ordersDone s.bell) t := (g.ordered (.inr (.inl hp))).flushes
   have i := (g.ordered (.inr (.inl hp))).idle
   obtain ⟨d1, d2, d3, d4⟩ := g.settle hp
   have b1 := b.told z (e := .read ordersDone s.bell) trivial
@@ -225,7 +225,7 @@ theorem Base.opens (z : c.Sizes) (b : Base c s t) (hb : s.bell = 0 ∨ s.bell = 
   have ln : ∀ k, Linked c s k → Linked c { s.relink s.key 1 with phase := running } k ∧ Like (s.slots k) (({ s.relink s.key 1 with phase := running } : State).slots k) :=
     fun k l => ⟨⟨relinked_owned.mpr l.1, by rw [ot (Ne.symm (ne k l))]; exact l.2⟩, (relinked_slots s s.key 1 k).1⟩
   have b2 : Base c { s.relink s.key 1 with phase := running } (.store (c.entry (s.slots s.key).stream) [valid] 0 :: .read ordersDone s.bell :: t) := by
-    refine b1.step z (stage_running keeps.1 ((g1.steady (by rw [hp]; decide)).stays nofun) (g1.sure.stays keeps.1.1) keeps.2.1 keeps.2.2 ?_ ?_ rfl) (b.slots.like fun k o => ⟨relinked_owned.mp o, (relinked_slots s s.key 1 k).1⟩) nofun
+    refine b1.step z (stage_running keeps.1 (g1.steps z (by rw [hp]; decide) nofun) (g1.sure.stays keeps.1.1) keeps.2.1 keeps.2.2 ?_ ?_ rfl) (b.slots.like fun k o => ⟨relinked_owned.mp o, (relinked_slots s s.key 1 k).1⟩) nofun
       (fun a ws l he => ?_) fun p _ h _ => h.mono ln
     · refine ⟨fun key l => ?_, fun key l v hv => ?_, fun key l => ?_, fun n h1 h2 => ?_⟩
       · rcases lk key l with rfl | ⟨x, l'⟩
@@ -297,7 +297,7 @@ theorem Base.cuts (z : c.Sizes) (b : Base c s t) (hb : s.bell = 0 ∨ s.bell = 4
     · subst x; exact ⟨fun _ => lself, fun _ => ⟨relinked_owned.mpr o, by rw [sf]; exact Nat.one_ne_zero⟩⟩
     · exact ⟨fun l => ⟨relinked_owned.mp l.1, by have := l.2; rwa [ot x] at this⟩, fun l => ⟨relinked_owned.mpr l.1, by rw [ot x]; exact l.2⟩⟩
   have b2 : Base c { s.relink key 1 with key } (.store (c.entry (s.slots key).stream) [void] 0 :: t) := by
-    refine b.step z (stage_running keeps.1 ((g.steady (by rw [hp]; decide)).stays nofun) (g.sure.stays keeps.1.1) keeps.2.1 keeps.2.2 ?_ ?_ hp) (b.slots.like fun k o => ⟨relinked_owned.mp o, (relinked_slots s key 1 k).1⟩) nofun
+    refine b.step z (stage_running keeps.1 (g.steps z (by rw [hp]; decide) nofun) (g.sure.stays keeps.1.1) keeps.2.1 keeps.2.2 ?_ ?_ hp) (b.slots.like fun k o => ⟨relinked_owned.mp o, (relinked_slots s key 1 k).1⟩) nofun
       (fun a ws l he => ?_) fun p _ h _ => same.ours h
     · refine ⟨fun k l => ?_, fun k l v hv => ?_, fun k l => ?_, fun n h1 h2 => ?_⟩
       · have l := (same k).1.mp l

@@ -631,27 +631,30 @@ example (plan : Nat → Span → Span → Bool × List Action) (hp : Bridge.Prom
 /-! ## What an SMMU follows, and what it keeps -/
 
 /-- An SMMU that is told to translate, and not where its table of streams is. Then it may be at any address. -/
-example : ¬ (Smmu.hardware ⟨44, false⟩).Confined grant [.write Smmu.control 1] := fun h =>
-  absurd (h ⟨0, 64⟩ ⟨.streams 0 1, .begins (.streams (low := 0) (high := 0) (size := 0) (.inl ⟨1, by simp [Trace.Register, Smmu.control], by decide,
-    by simp [Trace.Register, Smmu.control, Smmu.streamsLow], by simp [Trace.Register, Smmu.control, Smmu.streamsHigh],
-    by simp [Trace.Register, Smmu.control, Smmu.streamsSize]⟩)), .inl rfl⟩) (by decide)
+example : ¬ (Smmu.hardware ⟨44, false, 8, 8, false⟩).Confined grant [.write Smmu.control 1] := fun h =>
+  absurd (h ⟨0, 64⟩ ⟨.streams 0 1, .begins (.begins (.streams (low := 0) (high := 0) (size := 0) (.inl ⟨1, by simp [Trace.Register, Smmu.control],
+    by decide, by simp [Trace.Register, Smmu.control, Smmu.streamsLow], by simp [Trace.Register, Smmu.control, Smmu.streamsHigh],
+    by simp [Trace.Register, Smmu.control, Smmu.streamsSize]⟩))), .inl rfl⟩) (by decide)
 
 /-- **An SMMU that says that it is off can still be at a walk that it began before,** and devices at what they reached through it. -/
-example : (Smmu.hardware ⟨44, false⟩).At [.read Smmu.controlDone 0, .write Smmu.control 0, .read Smmu.controlDone 1, .write Smmu.control 1] (.streams 0 1) := by
-  have not : ∀ (r v : Nat) (t : Trace), r ≠ Smmu.ordersDone → ¬ Smmu.Flushes (.read r v) t := fun r v t h ⟨_, e, _⟩ => by cases e; exact h rfl
-  have nor : ∀ (r v : Nat) (t : Trace), ¬ Smmu.Flushes (.write r v) t := fun _ _ _ ⟨_, e, _⟩ => by cases e
-  exact .begins (.streams (low := 0) (high := 0) (size := 0) (.inr ⟨not _ _ _ (by decide), .inr ⟨nor _ _ _, .inl ⟨1, by simp [Trace.Register, Smmu.control],
-    by decide, by simp [Trace.Register, Smmu.control, Smmu.streamsLow], by simp [Trace.Register, Smmu.control, Smmu.streamsHigh],
-    by simp [Trace.Register, Smmu.control, Smmu.streamsSize]⟩⟩⟩))
+example : (Smmu.hardware ⟨44, false, 8, 8, false⟩).At [.read Smmu.controlDone 0, .write Smmu.control 0, .read Smmu.controlDone 1, .write Smmu.control 1]
+    (.streams 0 1) := by
+  have not : ∀ (r v : Nat) (t : Trace), r ≠ Smmu.ordersDone → ¬ Smmu.ForgetsTable (.read r v) t :=
+    fun r v t h ⟨_, _, ⟨_, _, _, e, _⟩, _⟩ => by cases e; exact h rfl
+  have nor : ∀ (r v : Nat) (t : Trace), ¬ Smmu.ForgetsTable (.write r v) t := fun _ _ _ ⟨_, _, ⟨_, _, _, e, _⟩, _⟩ => by cases e
+  exact .begins (.begins (.streams (low := 0) (high := 0) (size := 0) (.inr ⟨not _ _ _ (by decide), .inr ⟨nor _ _ _, .inl ⟨1,
+    by simp [Trace.Register, Smmu.control], by decide, by simp [Trace.Register, Smmu.control, Smmu.streamsLow],
+    by simp [Trace.Register, Smmu.control, Smmu.streamsHigh], by simp [Trace.Register, Smmu.control, Smmu.streamsSize]⟩⟩⟩)))
 
 /-- One that is told to stop before it said that it began can still begin, whatever it says in between. -/
-example : ¬ (Smmu.hardware ⟨44, false⟩).Confined grant [.read Smmu.controlDone 0, .write Smmu.control 0, .write Smmu.control 8] := fun h =>
-  absurd (h ⟨0, 64⟩ ⟨.orders 0, .begins (.strange (.inr (.inr (.inr (.inl ⟨rfl, fun x => x.1 rfl⟩))))), .inl rfl⟩) (by decide)
+example : ¬ (Smmu.hardware ⟨44, false, 8, 8, false⟩).Confined grant [.read Smmu.controlDone 0, .write Smmu.control 0, .write Smmu.control 8] := fun h =>
+  absurd (h ⟨0, 64⟩ ⟨.orders 0, .begins (.begins (.strange (.inr (.inl (.inl ⟨rfl, fun x => x.1 rfl⟩))))), .inl rfl⟩) (by decide)
 
 /-- If devices may say that they have translated an address already, and the SMMU was not told to check that, they are free. -/
 example (t : Trace) (h : Smmu.Register t Smmu.control 9) (g : Grant) (s : Span) (hs : ¬ g.Covers s) :
-    ¬ (Smmu.hardware ⟨44, true⟩).Confined g t := fun c =>
-  hs (c s ⟨.page 0 0 s.start s.length, .begins (.strange (.inl ⟨9, h, by decide, .inr (.inr ⟨by decide, rfl, by decide⟩)⟩)), .inl rfl⟩)
+    ¬ (Smmu.hardware ⟨44, true, 8, 8, false⟩).Confined g t := fun c =>
+  hs (c s ⟨.page 0 0 s.start s.length false, .begins (.begins (.strange (.inl ⟨[], t, rfl,
+    .inr (.inr (.inl ⟨9, h, by decide, .inr (.inr ⟨by decide, rfl, by decide⟩)⟩))⟩))), .inl rfl⟩)
 
 /-- A word that was changed counts with both of its values, until the SMMU has shown that it forgot the old one. -/
 example : Smmu.Held [.store 4096 [12] 0, .store 4096 [13] 0] 4096 12 ∧ Smmu.Held [.store 4096 [12] 0, .store 4096 [13] 0] 4096 13 :=
@@ -659,7 +662,7 @@ example : Smmu.Held [.store 4096 [12] 0, .store 4096 [13] 0] 4096 12 ∧ Smmu.He
 
 /-- What the SMMU says of its orders is no such sign if none were given. -/
 example (v : Nat) : ¬ Smmu.Flushes (.read Smmu.ordersDone v) [.store 4096 [12] 0, .store 4096 [13] 0] := by
-  rintro ⟨new, -, old, l, t, base, h, -⟩
+  rintro ⟨new, -, -, -, old, -, l, t, base, h, -⟩
   have : Event.write Smmu.ordersEnd new ∈ ([.store 4096 [12] 0, .store 4096 [13] 0] : Trace) := h ▸ by simp
   simp at this
 

@@ -83,7 +83,7 @@ fn run(name: &str, machine: &str, disk: &str, program: &Path, work: &Path) -> Re
     make(&image).map_err(said)?;
     let room = fs::metadata(&image).map_err(said)?;
     let mut command = Command::new("timeout");
-    command.arg("60").arg(raspi5b());
+    command.arg(crate::EMULATED_SECONDS).arg(raspi5b());
     command.args(machine.split(' ')).args(["-nic", "none"]);
     command.arg("-drive");
     command.arg(format!(

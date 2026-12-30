@@ -22,7 +22,7 @@ const BOARD: &str = "net-rp1-as-on-a-board";
 /// Runs the program on one machine.
 fn run(name: &str, machine: &str, program: &Path, work: &Path) -> Result<(), String> {
     let mut command = Command::new("timeout");
-    command.arg("60").arg(if machine == PI {
+    command.arg(crate::EMULATED_SECONDS).arg(if machine == PI {
         raspi5b()
     } else {
         "qemu-system-aarch64".into()

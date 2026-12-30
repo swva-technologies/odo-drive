@@ -375,7 +375,7 @@ fn one(run: &Run<'_>, work: &Path) -> Result<(), String> {
     let room = fs::metadata(&card).map_err(said)?;
     let program = program.display();
     let mut command = Command::new("timeout");
-    command.arg("60").arg(&qemu);
+    command.arg(crate::EMULATED_SECONDS).arg(&qemu);
     command.args(["-machine", machine, "-m", memory, "-display", "none"]);
     command.args(["-chardev", "stdio,id=out", "-monitor"]);
     command.arg(format!("unix:{},server=on,wait=off", monitor.display()));

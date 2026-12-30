@@ -215,7 +215,7 @@ def Config.piece (c : Config) (key : Nat) (x : Slot) (n : Nat) : Action :=
     .store (c.below key + 64 * m) (c.eight key x (levelOf (m / 64)) (x.first (m / 64) + 8 * span (levelOf (m / 64)) * (m % 64))) 0
 
 /-- How an entry says how many bits addresses have, up to 48. -/
-def Chip.code (chip : Chip) : Nat :=
+def _root_.DmaIsolation.Arm.SmmuV3.Chip.code (chip : Chip) : Nat :=
   if chip.reach = 32 then 0 else if chip.reach = 36 then 1 else if chip.reach = 40 then 2 else if chip.reach = 42 then 3
   else if chip.reach = 44 then 4 else 5
 
@@ -444,7 +444,7 @@ def configOf (words : Nat → UInt64) : Config where
       addressBits := (words 12).toNat
       rings := sharingOf (words 10).toNat
       buffers := sharingOf (words 11).toNat }
-  chip := ⟨(words 13).toNat, decide ((words 14).toNat = 1)⟩
+  chip := ⟨(words 13).toNat, decide ((words 14).toNat = 1), (words 15).toNat, 2, false⟩
   depth := (words 15).toNat
   devices := (words 16).toNat
   cached := decide ((words 17).toNat = 1)
@@ -527,5 +527,7 @@ def stepped (words : Nat → UInt64) : Option (Config × Answer) :=
 /-- Whether the device with the stream in word 65 has its memory. -/
 def openedIn (words : Nat → UInt64) : Bool :=
   decide ((configOf words).devices ≤ 16) && opened (configOf words) (stateOf words) (words 65).toNat
+
+export DmaIsolation.Arm.SmmuV3 (Chip.code)
 
 end OdoDrive.Smmu

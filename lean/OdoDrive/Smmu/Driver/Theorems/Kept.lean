@@ -21,22 +21,12 @@ theorem begins_good (z : c.Sizes) (registers : Nat → Nat) :
   have none : ∀ key, ¬ (start c).Taken key := fun key h => absurd h (Nat.lt_irrefl 0)
   have b0 : Base c (start c) [] := {
     kept := trivial, careful := trivial
-    where_ := fun p f => by
-      generalize ht : ([] : Trace) = t at f
-      induction f with
-      | begins w => subst ht; exact (walks_off id fixed_first quiet_first w).elim
-      | moves _ m => exact m.elim
-      | stays => cases ht
+    where_ := fun p f => absurd (at_walks.mp f) (nowhere_first z p)
     stage := {
-      phases := Nat.zero_le _, patient := id, settled := fun _ => trivial, off := fun _ => fixed_first
-      away := fun _ p f => by
-        generalize ht : ([] : Trace) = t at f
-        induction f with
-        | begins w => subst ht; exact (walks_off id fixed_first quiet_first w).elim
-        | moves _ m => exact m.elim
-        | stays => cases ht
+      phases := Nat.zero_le _, past := calm_first, settled := fun _ => trivial, off := fun _ => fixed_first
+      away := fun _ p f => absurd (at_walks.mp f) (nowhere_first z p)
       fill := fun _ => ⟨Nat.zero_le _, fun i h => absurd h (Nat.not_lt_zero _), fun h => absurd h.symm (Nat.succ_ne_zero _)⟩
-      aimed := fun h => absurd rfl h, sure := quiet_first.sure, quiet := fun _ => quiet_first
+      aimed := fun h => absurd rfl h, sure := (quiet_first (chip := c.chip)).sure, quiet := fun _ => quiet_first
       again := by rintro (h | h) <;> cases h
       ending := fun h => absurd h.1 (show ¬ 9 ≤ 0 by decide), left := nofun
       queue := by rintro (h | h) <;> cases h
@@ -167,8 +157,10 @@ theorem Inv.waits {said : List (Said Job)} (inv : Inv c s t time said loans) {t0
 theorem Inv.at_page {said : List (Said Job)} (inv : Inv c s t time said loans) {stream from_ to : Nat} (r : Reaches c.chip t stream from_ to) :
     to = from_ ∧ ∃ key, Linked c s key ∧ (s.slots key).stream = stream ∧
       ((s.slots key).start ≤ to ∧ to < (s.slots key).start + (s.slots key).length ∨ (s.slots key).data ≤ to ∧ to < (s.slots key).data + (s.slots key).size) := by
-  obtain ⟨first, base, size, i, f, hi, rfl, rfl⟩ := r
-  obtain ⟨key, l, e, rfl, cv⟩ := inv.good.base.where_ _ f
+  obtain ⟨address, name, first, base, size, write, i, fe, fp, hi, rfl, rfl⟩ := r
+  obtain ⟨key, l, e, -, rfl⟩ := inv.good.base.where_ _ fe
+  obtain ⟨key', l', hn, rfl, cv⟩ := inv.good.base.where_ _ fp
+  obtain rfl : key = key' := by omega
   unfold Slot.Covers at cv
   exact ⟨rfl, key, l, e, by omega⟩
 
@@ -264,7 +256,7 @@ theorem guard_keeps : guard.Promise where
     obtain ⟨l1, l2, l3⟩ := st.live live
     have ai := st.aimed fun e => nn (.inl e)
     have px := inv.good.base.slots.placed key l.1
-    exact reaches_all v.sizes ai.1 l1 l2 l px.toFits px.stream (word_held (l3 key l h3).word) ha
+    exact reaches_all v.sizes ai.1 l1 l2 l px.toFits px.stream (l3 key l h3).word ha
   cut_off c h i stream k moved t n v p ha hf from_ to r := by
     obtain ⟨_, inv⟩ := always (c := c) v p
     obtain ⟨_, inv'⟩ := always (c := c) v (p.next i)

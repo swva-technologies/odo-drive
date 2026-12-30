@@ -119,13 +119,19 @@ fn on_host(root: &Path) -> bool {
     run(root, "cargo", &["run", "--locked", "-p", "odo-drive-test"])
 }
 
+/// How long a run of a test program on an emulated machine may take, in seconds, before it counts as hung. Each run
+/// replays every driver's vectors first, which alone can come close to a minute on a busy runner; a program
+/// that hangs still fails.
+pub(crate) const EMULATED_SECONDS: &str = "180";
+
 /// Runs the test program on an emulated Cortex-A76 that counts its instructions.
 fn emulated(root: &Path) -> bool {
     let build = format!("build --locked --release -p odo-drive-test --target {TARGET}");
     let program = format!("target/{TARGET}/release/odo-drive-test");
-    let machine = "60 qemu-system-aarch64 -machine virt -cpu cortex-a76 -m 128M -icount shift=0 \
+    let machine = "qemu-system-aarch64 -machine virt -cpu cortex-a76 -m 128M -icount shift=0 \
                    -nodefaults -nographic -semihosting-config enable=on,target=native -kernel";
-    let mut arguments: Vec<&str> = machine.split_whitespace().collect();
+    let mut arguments: Vec<&str> = vec![EMULATED_SECONDS];
+    arguments.extend(machine.split_whitespace());
     arguments.push(&program);
     run(root, "cargo", &build.split(' ').collect::<Vec<_>>()) && run(root, "timeout", &arguments)
 }

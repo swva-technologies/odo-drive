@@ -50,8 +50,8 @@ def Live (s : State) : Prop := 3 ≤ s.phase ∧ s.phase ≤ 8
 structure Stage (c : Config) (s : State) (t : Trace) : Prop where
   /-- There are no other phases. -/
   phases : s.phase ≤ 12
-  /-- What runs was never changed too early. -/
-  patient : ¬ Hasty t
+  /-- What runs was never changed too early, no register was written when it must not be, and what the SMMU did was always described. -/
+  past : Calm c.chip t
   /-- And in most phases the last change has taken effect. -/
   settled : ¬ Changing s.phase → Settled t
   /-- The SMMU is off, or was told to be. -/
@@ -65,13 +65,13 @@ structure Stage (c : Config) (s : State) (t : Trace) : Prop where
   /-- A walk that is still on its way began where the driver wanted. -/
   sure : Sure c t
   /-- None is, before the SMMU translates, and after it forgot everything again. -/
-  quiet : s.phase = filling ∨ s.phase = starting ∨ s.phase = clearing ∨ s.phase = resting → Quiet t
+  quiet : s.phase = filling ∨ s.phase = starting ∨ s.phase = clearing ∨ s.phase = resting → Quiet c.chip t
   /-- At first it takes only orders. -/
   queue : s.phase = starting ∨ s.phase = clearing → Fixed t control c.queue ∧ Zeroed c t (2 ^ c.depth)
   /-- After it stopped it takes only orders, too. -/
   again : s.phase = resuming ∨ s.phase = emptying → Fixed t control c.queue
   /-- **Until it has forgotten everything,** walks may still be on their way. They lead through the same tables as before. -/
-  ending : halting ≤ s.phase ∧ s.phase ≤ emptying → Quiet t ∨ Mapped c s t
+  ending : halting ≤ s.phase ∧ s.phase ≤ emptying → Quiet c.chip t ∨ Mapped c s t
   /-- Then it has only the queue. -/
   left : s.phase = resting → ∀ p, (hardware c.chip).At t p → p = .orders c.orders
   /-- No device has anything then. -/
@@ -178,14 +178,14 @@ theorem Ours.mono (h : ∀ key, Linked c s key → Linked c s' key ∧ Like (s.s
     obtain ⟨key, l, h1, h2, h3⟩ := o
     obtain ⟨l', m, k, e⟩ := h key l
     exact ⟨key, l', by rw [e]; exact h1, h2, h3⟩
-  | table stream level first base count =>
+  | table name level first base count =>
     obtain ⟨key, l, h1, h2⟩ := o
     obtain ⟨l', m, k, e⟩ := h key l
-    exact ⟨key, l', by rw [e]; exact h1, by rw [e]; exact h2⟩
-  | page stream first base size =>
+    exact ⟨key, l', h1, by rw [e]; exact h2⟩
+  | page name first base size write =>
     obtain ⟨key, l, h1, h2, h3⟩ := o
     obtain ⟨l', m, k, e⟩ := h key l
-    exact ⟨key, l', by rw [e]; exact h1, h2, by rw [e]; exact h3⟩
+    exact ⟨key, l', h1, h2, by rw [e]; exact h3⟩
 
 theorem Same.ours (h : Same c s s') {p : Place} (o : Ours c s p) : Ours c s' p := o.mono fun key l => ⟨(h key).1.mpr l, (h key).2 l⟩
 
@@ -247,30 +247,57 @@ theorem Zeroed.stays {n : Nat} (o : Zeroed c t n) (h : NoStore e) : Zeroed c (e 
 
 /-! ## One event -/
 
-/-- Where a walk leads in each phase. -/
-theorem Stage.walks (z : c.Sizes) (g : Stage c s t) (sl : Slots c s) {p : Place} (w : Walk c.chip t p) : Ours c s p := by
+theorem Stage.patient (g : Stage c s t) : ¬ Hasty t := g.past.1
+
+/-- The register that says what runs, in each phase. -/
+theorem Stage.register (g : Stage c s t) : ∃ w, Fixed t control w ∧ (w = 0 ∨ w = c.queue ∨ w = c.queue + 1) := by
   have ph := g.phases
+  by_cases h1 : s.phase = filling ∨ s.phase = halting ∨ s.phase = resting
+  · exact ⟨0, g.off h1, .inl rfl⟩
+  by_cases h2 : s.phase = starting ∨ s.phase = clearing
+  · exact ⟨_, (g.queue h2).1, .inr (.inl rfl)⟩
+  by_cases h3 : s.phase = resuming ∨ s.phase = emptying
+  · exact ⟨_, g.again h3, .inr (.inl rfl)⟩
+  · exact ⟨_, (g.live (by unfold Live; simp only [filling, starting, clearing, halting, resuming, emptying, resting] at *; omega)).1, .inr (.inr rfl)⟩
+
+/-- **In every phase what the SMMU does now is described.** -/
+theorem Stage.now (z : c.Sizes) (g : Stage c s t) : ¬ StrangeNow c.chip t := by
+  obtain ⟨w, f, hw⟩ := g.register
+  refine calm_now z f hw fun x => ?_
+  by_cases h : s.phase = filling
+  · have f0 := g.off (.inl h)
+    have se := g.settled (by rw [h]; decide)
+    exact (x.elim (fun ⟨v, hv, b⟩ => by rw [(f0 v).mp hv] at b; cases b) (fun n => n se)).elim
+  · exact g.aimed h
+
+theorem Stage.plain (z : c.Sizes) (g : Stage c s t) : ¬ Strange c.chip t := g.past.plain (g.now z)
+
+theorem Stage.next (z : c.Sizes) (g : Stage c s t) (pt : ¬ Hasty (e :: t)) (w : ¬ Wrong t e) : Calm c.chip (e :: t) := g.past.next (g.now z) pt w
+
+/-- While the driver fills its tables, nothing changes what runs, and the SMMU stays nowhere. -/
+theorem Stage.off_next (z : c.Sizes) (g : Stage c s t) (hp : s.phase = filling) (o : Fixed (e :: t) control 0) (sd : Steady (e :: t))
+    (qt : Quiet c.chip (e :: t)) (w : ¬ Wrong t e) : Calm c.chip (e :: t) ∧ (hardware c.chip).Away (e :: t) :=
+  have cm := g.next z sd.1 w
+  ⟨cm, fun p a => off_away (cm.plain (off_now z o sd.2)) o sd.2 qt (fun p a => absurd (at_walks.mpr a) (g.away hp p)) p (at_walks.mp a)⟩
+
+/-- **Where the SMMU comes in each phase,** if it stays only where it may. -/
+theorem Stage.walks (z : c.Sizes) (g : Stage c s (e :: t)) (sl : Slots c s)
+    (old : ∀ p, (walks c.chip).At t p → ¬ (walks c.chip).Leaves e t p → Ours c s p) : ∀ p, (walks c.chip).At (e :: t) p → Ours c s p := by
+  have ph := g.phases
+  have ns := g.plain z
   by_cases h1 : s.phase = filling
-  · exact (walks_off g.patient (g.off (.inl h1)) (g.quiet (.inl h1)) w).elim
-  obtain ⟨a, o⟩ := g.aimed h1
-  by_cases h3 : s.phase = starting ∨ s.phase = clearing
-  · rw [walks_queue z g.patient a o (g.queue h3).1 (g.quiet (by omega)) w]; exact rfl
-  by_cases h4 : s.phase = resting
-  · exact (walks_off g.patient (g.off (by omega)) (g.quiet (by omega)) w).elim
-  by_cases h5 : halting ≤ s.phase
-  · have r : Fixed t control 0 ∨ Fixed t control c.queue := by
-      by_cases h6 : s.phase = halting
-      · exact .inl (g.off (by omega))
-      · exact .inr (g.again (by simp only [halting, resuming, emptying, resting] at *; omega))
-    rcases g.ending ⟨h5, by simp only [halting, emptying, resting] at *; omega⟩ with q | m
-    · rcases r with r | r
-      · exact (walks_off g.patient r q w).elim
-      · rw [walks_queue z g.patient a o r q w]; exact rfl
-    · rcases r with r | r
-      · exact Smmu.walks z g.patient a o r (.inl rfl) g.sure m (fun _ l => sl.fits l) sl.sole w
-      · exact Smmu.walks z g.patient a o r (.inr (.inl rfl)) g.sure m (fun _ l => sl.fits l) sl.sole w
-  · obtain ⟨r, m, -⟩ := g.live (by unfold Live; simp only [filling, starting, clearing, halting] at *; omega)
-    exact Smmu.walks z g.patient a o r (.inr (.inr rfl)) g.sure m (fun _ l => sl.fits l) sl.sole w
+  · exact fun p w => absurd (at_walks.mpr w) (g.away h1 p)
+  obtain ⟨a, -⟩ := g.aimed h1
+  have qm : Quiet c.chip (e :: t) ∨ Mapped c s (e :: t) := by
+    by_cases h3 : s.phase = starting ∨ s.phase = clearing ∨ s.phase = resting
+    · exact .inl (g.quiet (by omega))
+    by_cases h5 : halting ≤ s.phase
+    · exact g.ending ⟨h5, by simp only [halting, emptying, resting] at *; omega⟩
+    · exact .inr (g.live (by unfold Live; simp only [filling, starting, clearing, halting] at *; omega)).2.1
+  refine walks_ours z ns a g.sure ?_ old
+  rcases qm with q | m
+  · exact quiet_steps ns q
+  · exact fun p q _ o st => mapped_steps z m (fun _ l => sl.fits l) (fun key l => (sl.placed key l.1).stream) o st
 
 /-- The registers keep a walk where it was. -/
 theorem sure_told (g : Sure c t) (h : Asked e) : Sure c (e :: t) := by
@@ -284,24 +311,26 @@ theorem Base.step (z : c.Sizes) (b : Base c s t) (g : Stage c s' (e :: t)) (sl :
     (stores : ∀ a ws l, e = .store a ws l → Stores c a ws l ∧ ∀ p, (hardware c.chip).At t p → ∀ u, (hardware c.chip).Uses t p u →
       Span.Apart ⟨a, 4 * ws.length⟩ u)
     (old : ∀ p, (hardware c.chip).At t p → Ours c s p → ¬ (hardware c.chip).Leaves e t p → Ours c s' p) : Base c s' (e :: t) := by
-  refine ⟨⟨⟨fun p w => (g.walks z sl w).fine z fun key l => sl.placed key l.1, fun a ws l h => (stores a ws l h).1⟩, b.kept⟩, ⟨?_, b.careful⟩, ?_, g, sl⟩
-  · cases e with
-    | write r v => exact known r v rfl
-    | store a ws l => exact fun p u f h => (stores a ws l rfl).2 p f u h
-    | read | load | board => trivial
-  · exact Hardware.at_next (h := hardware c.chip) (I := Ours c s') (fun p w => g.walks z sl w) (fun p f l => old p f (b.where_ p f) l)
-      fun _ _ _ _ m => m.elim
+  have w := g.walks z sl fun p f l => old p (at_walks.mpr f) (b.where_ p (at_walks.mpr f)) l
+  refine ⟨⟨⟨fun p f => (w p f).fine z fun key l => sl.placed key l.1, fun a ws l h => (stores a ws l h).1⟩, b.kept⟩, ⟨?_, b.careful⟩,
+    fun p f => w p (at_walks.mp f), g, sl⟩
+  cases e with
+  | write r v => exact known r v rfl
+  | store a ws l => exact fun p u f h => (stores a ws l rfl).2 p f u h
+  | read | load | board => trivial
 
-theorem Asked.noStore (h : Asked e) : NoStore e := by rintro a ws l rfl; exact h
-theorem Asked.noWrite (h : Asked e) (r v : Nat) : e ≠ .write r v := by rintro rfl; exact h
-theorem Asked.silent (h : Asked e) : Silent e := fun r v he => absurd he (h.noWrite r v)
+theorem _root_.DmaIsolation.Arm.SmmuV3.Asked.noStore (h : Asked e) : NoStore e := by rintro a ws l rfl; exact h
+theorem _root_.DmaIsolation.Arm.SmmuV3.Asked.noWrite (h : Asked e) (r v : Nat) : e ≠ .write r v := by rintro rfl; exact h
+theorem _root_.DmaIsolation.Arm.SmmuV3.Asked.silent (h : Asked e) : Silent e := fun r v he => absurd he (h.noWrite r v)
+
+export DmaIsolation.Arm.SmmuV3 (Asked.noStore Asked.noWrite Asked.silent)
 
 /-- **An answer to a question,** or a value that nobody asked for. It changes nothing that the driver knows. -/
-theorem Stage.told (g : Stage c s t) (sl : Slots c s) (h : Asked e) : Stage c s (e :: t) := by
+theorem Stage.told (z : c.Sizes) (g : Stage c s t) (sl : Slots c s) (h : Asked e) : Stage c s (e :: t) := by
   have w := h.noStore
   have f : ∀ {r v}, Fixed t r v → Fixed (e :: t) r v := fun f => f.stays fun x => h.noWrite _ x
   have o := fun {a v : Nat} => (still_wrote (t := t) w (x := a) (v := v))
-  have qu : s.phase = filling ∨ s.phase = starting ∨ s.phase = clearing ∨ s.phase = resting → Quiet (e :: t) := fun x => by
+  have qu : s.phase = filling ∨ s.phase = starting ∨ s.phase = clearing ∨ s.phase = resting → Quiet c.chip (e :: t) := fun x => by
     rcases x with x | x | x | x
     · exact (g.quiet (.inl x)).stays (f (g.off (.inl x))) rfl
     · exact (g.quiet (.inr (.inl x))).stays (f (g.queue (.inl x)).1) (queue_off c)
@@ -309,9 +338,19 @@ theorem Stage.told (g : Stage c s t) (sl : Slots c s) (h : Asked e) : Stage c s 
     · exact (g.quiet (.inr (.inr (.inr x)))).stays (f (g.off (.inr (.inr x)))) rfl
   have pt := patient_stays g.patient (e := e) fun v => h.noWrite _ v
   have dr : ∀ {key x m}, Drawn c t key x m → Drawn c (e :: t) key x m := fun d => d.stays fun _ _ _ _ => w.misses _
+  have cm := g.next z pt (silent_right fun r v x => h.noWrite r v x)
+  have se := fun x => (g.settled x).stays fun v => h.noWrite _ v
+  have ns : ¬ Strange c.chip (e :: t) := by
+    obtain ⟨x, fx, hx⟩ := g.register
+    refine cm.plain (calm_now z (f fx) hx fun y => ?_)
+    by_cases hf : s.phase = filling
+    · have f0 := f (g.off (.inl hf))
+      exact (y.elim (fun ⟨v, hv, b⟩ => by rw [(f0 v).mp hv] at b; cases b) (fun n => n (se (by rw [hf]; decide)))).elim
+    · exact ⟨(g.aimed hf).1.stays fun r v he => absurd he (h.noWrite r v), (g.aimed hf).2.stays fun _ _ => w.misses _⟩
   exact {
-    phases := g.phases, patient := pt, settled := fun x => (g.settled x).stays fun v => h.noWrite _ v, off := fun x => f (g.off x)
-    away := fun x => Hardware.away_next (h := hardware c.chip) (fun p b => walks_off pt (f (g.off (.inl x))) (qu (.inl x)) b) fun p a => absurd a (g.away x p)
+    phases := g.phases, past := cm, settled := se, off := fun x => f (g.off x)
+    away := fun x p a => off_away ns (f (g.off (.inl x))) (se (by rw [x]; decide)) (qu (.inl x)) (fun p a => absurd (at_walks.mpr a) (g.away x p)) p
+      (at_walks.mp a)
     fill := fun x => ⟨(g.fill x).1, (g.fill x).2.1.stays w, fun y => ((g.fill x).2.2 y).stays fun _ _ => w.misses _⟩
     aimed := fun x => ⟨(g.aimed x).1.stays fun r v he => absurd he (h.noWrite r v), (g.aimed x).2.stays fun _ _ => w.misses _⟩
     sure := sure_told g.sure h
@@ -321,8 +360,8 @@ theorem Stage.told (g : Stage c s t) (sl : Slots c s) (h : Asked e) : Stage c s 
       by_cases y : s.phase = halting
       · exact q.stays (f (g.off (.inr (.inl y)))) rfl
       · exact q.stays (f (g.again (by simp only [halting, resuming, emptying] at *; omega))) (queue_off c)) fun m => m.quiet (.of_eq rfl rfl) w sl
-    left := fun x => Hardware.at_next (h := hardware c.chip) (I := fun p => p = .orders c.orders) (fun p b => (walks_off pt (f (g.off (.inr (.inr x))))
-      (qu (.inr (.inr (.inr x)))) b).elim) (fun p a _ => g.left x p a) fun _ _ _ _ m => m.elim
+    left := fun x p a => quiet_left z ns ((g.aimed (by rw [x]; decide)).1.stays fun r v he => absurd he (h.noWrite r v)) (qu (.inr (.inr (.inr x))))
+      (fun p a _ => g.left x p (at_walks.mpr a)) p (at_walks.mp a)
     queue := fun x => ⟨f (g.queue x).1, (g.queue x).2.stays w⟩
     none := g.none, idle := fun x => (g.idle x).stays h.silent, ordered := fun x => (g.ordered x).stays h
     live := fun x => ⟨f (g.live x).1, (g.live x).2.1.quiet (.of_eq rfl rfl) w sl, fun key l y => o.mpr ((g.live x).2.2 key l y)⟩
@@ -333,8 +372,16 @@ theorem Stage.told (g : Stage c s t) (sl : Slots c s) (h : Asked e) : Stage c s 
 
 theorem Stage.steady (g : Stage c s t) (h : ¬ Changing s.phase) : Steady t := ⟨g.patient, g.settled h⟩
 
+/-- In a phase in which what runs does not change, all is calm and settled. -/
+theorem Stage.still (g : Stage c s t) (h : ¬ Changing s.phase) : Calm c.chip t ∧ Settled t := ⟨g.past, g.settled h⟩
+
+/-- And it stays so after an event that writes no register. -/
+theorem Stage.steps (z : c.Sizes) (g : Stage c s t) (h : ¬ Changing s.phase) (he : ∀ r v, e ≠ .write r v) : Calm c.chip (e :: t) ∧ Settled (e :: t) :=
+  have sd := (g.steady h).stays fun _ x => he _ _ x
+  ⟨g.next z sd.1 (silent_right he), sd.2⟩
+
 theorem Base.told (z : c.Sizes) (b : Base c s t) (h : Asked e) : Base c s (e :: t) :=
-  b.step z (b.stage.told b.slots h) b.slots (fun r v he => absurd he (h.noWrite r v)) (fun a ws l he => absurd he (h.noStore a ws l)) fun _ _ o _ => o
+  b.step z (b.stage.told z b.slots h) b.slots (fun r v he => absurd he (h.noWrite r v)) (fun a ws l he => absurd he (h.noStore a ws l)) fun _ _ o _ => o
 
 theorem Lent.more {key : Nat} {y : Loan Job} (h : Lent c s t key y) (m : t <:+ t') : Lent c s t' key y := ⟨h.ticket, h.before.trans m, h.request⟩
 
@@ -368,7 +415,7 @@ theorem Still.eq (h : Still s s') : s' = { s with now := s'.now, rest := s'.rest
 
 theorem Stage.calm (g : Stage c s t) (now rest due : Nat) : Stage c { s with now, rest, due } t :=
   have m : Mapped c s t → Mapped c { s with now, rest, due } t := fun m => ⟨m.entry, m.first, m.tables, m.blank⟩
-  ⟨g.phases, g.patient, g.settled, g.off, g.away, g.fill, g.aimed, g.sure, g.quiet, g.queue, g.again, fun x => (g.ending x).imp id m, g.left, g.none, g.idle, g.ordered,
+  ⟨g.phases, g.past, g.settled, g.off, g.away, g.fill, g.aimed, g.sure, g.quiet, g.queue, g.again, fun x => (g.ending x).imp id m, g.left, g.none, g.idle, g.ordered,
     fun x => ⟨(g.live x).1, m (g.live x).2.1, (g.live x).2.2⟩,
     g.draw, g.settle, g.open_, g.cut⟩
 
