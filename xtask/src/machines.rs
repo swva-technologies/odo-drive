@@ -340,11 +340,6 @@ fn firmware_of_a_pi4() -> Vec<u8> {
         .collect()
 }
 
-/// How long one run of the SD card's test program may take, in seconds, before it counts as hung. It replays every
-/// driver's vectors and then starts the card three times, with a removal between, without a counted clock, so on a busy
-/// runner it can take more than a minute; a program that hangs still fails.
-const SD_RUN_SECONDS: u32 = 180;
-
 /// A run of the test program on one machine.
 struct Run<'a> {
     /// What it is called here.
@@ -380,7 +375,7 @@ fn one(run: &Run<'_>, work: &Path) -> Result<(), String> {
     let room = fs::metadata(&card).map_err(said)?;
     let program = program.display();
     let mut command = Command::new("timeout");
-    command.arg(SD_RUN_SECONDS.to_string()).arg(&qemu);
+    command.arg(crate::EMULATED_SECONDS).arg(&qemu);
     command.args(["-machine", machine, "-m", memory, "-display", "none"]);
     command.args(["-chardev", "stdio,id=out", "-monitor"]);
     command.arg(format!("unix:{},server=on,wait=off", monitor.display()));

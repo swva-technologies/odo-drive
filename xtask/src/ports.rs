@@ -37,11 +37,13 @@ fn answer(mut line: UnixStream) -> std::io::Result<()> {
 /// Runs the program on one machine.
 fn run(name: &str, machine: &str, program: &Path, work: &Path) -> Result<(), String> {
     let mut command = Command::new("timeout");
-    command.arg("60").arg(if name == "serial-virt" {
-        "qemu-system-aarch64".into()
-    } else {
-        raspi5b()
-    });
+    command
+        .arg(crate::EMULATED_SECONDS)
+        .arg(if name == "serial-virt" {
+            "qemu-system-aarch64".into()
+        } else {
+            raspi5b()
+        });
     command.args(machine.split(' '));
     let line = work.join(format!("{name}-line"));
     if name.starts_with("serial") {

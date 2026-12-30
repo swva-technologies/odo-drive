@@ -112,7 +112,7 @@ impl Machine {
     /// Runs the program on it.
     fn run(&self, program: &Path, work: &Path) -> Result<(), String> {
         let mut command = Command::new("timeout");
-        command.arg("60").arg(if self.pi {
+        command.arg(crate::EMULATED_SECONDS).arg(if self.pi {
             raspi5b()
         } else {
             "qemu-system-aarch64".into()
