@@ -485,7 +485,7 @@ theorem kind_toNat (h : Is w m s e l n) (k : (configOf w).Shaped) : (kind m).toN
   have t2 : (if m.words 17 = 1 then (0x3500 : UInt64) else 0).toNat = (if (configOf w).cached = true then 0x3500 else 0) := by
     simp only [h.c_cached]; exact pick_toNat rfl rfl
   have b2 : (if (configOf w).cached = true then 0x3500 else 0) ≤ 0x3500 := by split <;> decide
-  unfold Config.kind OdoDrive.Smmu.Chip.code
+  unfold Config.kind DmaIsolation.Arm.SmmuV3.Chip.code
   have cd := cd (configOf w).chip.reach
   have t3 : (if m.words 13 = 32 then (0 : UInt64) else if m.words 13 = 36 then 1 else if m.words 13 = 40 then 2 else if m.words 13 = 42 then 3
       else if m.words 13 = 44 then 4 else 5).toNat = (if (configOf w).chip.reach = 32 then 0 else if (configOf w).chip.reach = 36 then 1

@@ -18,6 +18,8 @@ structure Config.Sizes (c : Config) : Prop where
   bits : (32 ≤ c.memory.addressBits ∧ c.memory.addressBits ≤ 43) ∧ c.memory.addressBits ≤ c.chip.reach
   /-- What an entry can say. -/
   reach : c.chip.reach ∈ [32, 36, 40, 42, 44, 48]
+  /-- What the SMMU is. -/
+  chip : c.chip.preset = false ∧ 2 ≤ c.chip.orderBits ∧ c.depth ≤ c.chip.streamBits
   /-- How many streams there are. -/
   depth : 6 ≤ c.depth ∧ c.depth ≤ 20
   /-- How many devices. -/
@@ -67,7 +69,7 @@ theorem Config.Valid.sizes {c : Config} (v : c.Valid) : c.Sizes := by
     have : n = 32 ∨ n = 33 ∨ n = 34 ∨ n = 35 ∨ n = 36 ∨ n = 37 ∨ n = 38 ∨ n = 39 ∨ n = 40 ∨ n = 41 ∨ n = 42 ∨ n = 43 := by omega
     rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> exact Nat.dvd_of_mod_eq_zero (by simp)
   have room := v.room
-  refine ⟨⟨⟨b1, b2.1⟩, b2.2⟩, v.reach, hdep, v.devices, base, v.aligned.1, whole, fun key => ?_, ⟨Nat.le_of_dvd (by omega) cnt.1, cnt.2⟩, ?_,
+  refine ⟨⟨⟨b1, b2.1⟩, b2.2⟩, v.reach, v.chip, hdep, v.devices, base, v.aligned.1, whole, fun key => ?_, ⟨Nat.le_of_dvd (by omega) cnt.1, cnt.2⟩, ?_,
     ⟨r1, Nat.pow_le_pow_right (by decide) b2.1, Nat.pow_le_pow_right (by decide) b2.2⟩, by rw [hd]; exact ⟨hb, r2, ap⟩⟩
   · refine Nat.mod_eq_zero_of_dvd (Nat.dvd_add (Nat.dvd_trans cnt.1 (Nat.dvd_of_mod_eq_zero v.aligned.2)) ?_)
     rw [← Nat.mul_assoc]; exact Nat.dvd_mul_right_of_dvd cnt.1 key
@@ -214,6 +216,32 @@ theorem says (z : c.Sizes) {key level p : Nat} (hk : key < c.devices) (hl : 1 �
     · have e : d = 0 := by show c.descriptor _ _ _ _ = _; unfold Config.descriptor; rw [ite_eq_right h, ite_eq_right h']
       rw [e]
       exact ⟨by decide, .inr (.inr ⟨h, fun x y => h' ⟨x, y⟩, by decide⟩)⟩
+
+/-- A descriptor of the driver has no bits that are not described. -/
+theorem tame (z : c.Sizes) {key level p : Nat} (hk : key < c.devices) (hl : 1 ≤ level ∧ level ≤ 3) (hp : p % span level = 0)
+    (ht : p + span level ≤ 2 ^ 43) : ¬ Odd level (low (c.descriptor key x level p)) (high (c.descriptor key x level p)) := by
+  have pl := z.places hk
+  have hh := (says (x := x) z hk hl hp ht).1
+  unfold Odd Tame
+  simp only [bit_eq, decide_eq_true_eq, decide_eq_false_iff_not]
+  by_cases h1 : x.Covers p (span level)
+  · have e : c.descriptor key x level p = p + (if level = 3 then 0x7ff else 0x7fd) := by unfold Config.descriptor; rw [ite_eq_left h1]
+    rw [e] at hh ⊢
+    rcases level_cases hl with rfl | rfl | rfl <;> simp only [spans] at hp ht hh ⊢ <;> unfold low high bits at * <;>
+      simp only [Nat.reduceEqDiff, ite_true, ite_false] at * <;> omega
+  · by_cases h2 : level < 3 ∧ x.hit p (span level) < 4
+    · have e : c.descriptor key x level p = c.below key + 4096 * (4 * (level - 1) + x.hit p (span level)) + 3 := by
+        unfold Config.descriptor; rw [ite_eq_right h1, ite_eq_left h2]
+      have hb : c.below key % 4096 = 0 := by omega
+      rw [e] at hh ⊢
+      have hd : (c.below key + 4096 * (4 * (level - 1) + x.hit p (span level))) % 4096 = 0 := by omega
+      generalize c.below key + 4096 * (4 * (level - 1) + x.hit p (span level)) = d at *
+      clear pl
+      unfold low high bits at *
+      omega
+    · have e : c.descriptor key x level p = 0 := by unfold Config.descriptor; rw [ite_eq_right h1, ite_eq_right h2]
+      rw [e]
+      simp [low, high, bits]
 
 /-! ## The pieces -/
 

@@ -6,13 +6,13 @@ NVMe disks, serial ports, and random numbers. Two more crates keep a disk to its
 
 ## What to pin
 
-The commit on `main` that merges version 0.1.21. Lean 4.37.1, Rust 1.94.1, no dependencies. It holds the drivers for SD
+The commit on `main` that merges version 0.1.22. Lean 4.37.1, Rust 1.94.1. One Lean package, `dma-isolation`, pinned (decision D105); no other dependency. It holds the drivers for SD
 cards, USB, Ethernet, NVMe, serial ports and random numbers.
 
 | | |
 |---|---|
 | Crates | `odo-drive-core`, `odo-drive-sd`, `odo-drive-usb`, `odo-drive-net`, `odo-drive-nvme`, `odo-drive-bridge`, `odo-drive-smmu`, `odo-drive-serial`, `odo-drive-random` |
-| Lean library | `OdoDrive`. It imports only Lean core and `Std` |
+| Lean library | `OdoDrive`. It imports only Lean core, `Std` and the package `DmaIsolation` at the commit in `lakefile.toml` |
 
 ## Theorems to import: SD card
 
@@ -99,6 +99,16 @@ All in the module `OdoDrive.Sdhci.Driver.Theorems.Promises`, unless another is n
 
 All of these use only `propext`, `Classical.choice` and `Quot.sound`. The list with their exact statements is
 `lean/OdoDriveAudit/Kept.lean`, and the words they use are defined in `lean/OdoDrive/Promises/Spec.lean`.
+
+## New in 0.1.22
+
+**The model of the SMMU and of the bus is the package [`dma-isolation`](https://github.com/swva-technologies/arm-smmu-model)** (decision D105), which seLe4n uses too. `Hardware/Bus/Spec.lean` and
+`Hardware/Smmu/Spec.lean` only pass its names on, so `OdoDrive.Smmu.*` and `OdoDrive.Bus.*` still work. The model is stricter and the driver keeps every promise against it. No linked code and no Rust interface changed.
+
+What Odo has to do:
+
+- **Pin the package's commit as well** when Lake fetches `OdoDrive`; it comes with it. Odo's dependency gate has to allow it.
+- **Two SMMU promises say more:** `Config.Valid` now holds the chip's facts (no preset, a queue of four orders or more, enough streams), and `Config.Agrees` that the SMMU's registers say at least that. The judge already refused less.
 
 ## New in 0.1.21
 

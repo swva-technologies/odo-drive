@@ -65,7 +65,7 @@ theorem store_free (z : c.Sizes) (sl : Slots c s) {a n : Nat} (h1 : c.table ≤ 
     obtain ⟨key, l, -, tb⟩ := o
     cases hu
     exact .inr (.inr (hT key l _ _ _ _ tb))
-  | page stream first base size =>
+  | page stream first base size write =>
     cases hu
     have f := o.fine z fun key l => sl.placed key l.1
     have f : c.data.start ≤ base ∧ _ := f
@@ -88,11 +88,12 @@ theorem Base.fills (z : c.Sizes) (b : Base c s t) (hp : s.phase = filling) {a : 
   have o := (g.off (.inl hp)).stays (e := .store a ws 0) nofun
   have qt := (g.quiet (.inl hp)).stays o rfl
   have sd := sd.stays (e := .store a ws 0) nofun
+  have on := g.off_next z hp o sd qt (silent_right nofun)
   refine b.step z ?_ ⟨b.slots.placed, b.slots.clear⟩ nofun (fun a' ws' l he => ?_) fun p f => absurd f (aw p)
   · have no : ∀ x, x ≠ filling → s.phase ≠ x := fun x hx h => hx (h.symm.trans hp)
     exact {
-      phases := g.phases, patient := sd.1, settled := fun _ => sd.2, off := fun _ => o
-      away := fun _ => Hardware.away_next (h := hardware c.chip) (fun p w => walks_off sd.1 o qt w) fun p a => absurd a (aw p)
+      phases := g.phases, past := on.1, settled := fun _ => sd.2, off := fun _ => o
+      away := fun _ => on.2
       fill := fun _ => hf, aimed := fun h => absurd hp h
       sure := qt.sure, quiet := fun _ => qt, again := fun h => (h.elim (no _ (by decide)) (no _ (by decide))).elim
       ending := fun h => absurd (Nat.le_trans h.1 (Nat.le_of_eq hp)) (by decide), left := fun h => absurd h (no _ (by decide))
@@ -120,18 +121,21 @@ theorem orders_written (t : Trace) : Orders c (.store c.orders flush 0 :: t) := 
 /-! ## Writing registers -/
 
 /-- A register while the SMMU is off. -/
-theorem Base.aims (z : c.Sizes) (b : Base c s t) (hp : s.phase = filling) {r v : Nat} (hr : r ≠ control) (hk : Known r) : Base c s (.write r v :: t) := by
+theorem Base.aims (z : c.Sizes) (b : Base c s t) (hp : s.phase = filling) {r v : Nat} (hr : r ≠ control) (hk : Known r) (hb : r ≠ bypass)
+    (hi : r ≠ interrupts) : Base c s (.write r v :: t) := by
   have g := b.stage
   have aw := g.away hp
   have sd := g.steady (by rw [hp]; decide)
   have o := (g.off (.inl hp)).stays (e := .write r v) fun x h => by cases h; exact hr rfl
   have qt := (g.quiet (.inl hp)).stays o rfl
+  have wr := off_right (g.steady (by rw [hp]; decide)).2 (fun x hx => ((g.off (.inl hp)) x).mp hx) hb hi v
   have sd := sd.stays (e := .write r v) fun x h => by cases h; exact hr rfl
+  have on := g.off_next z hp o sd qt wr
   refine b.step z ?_ b.slots (fun r' v' he => by cases he; exact hk) nofun fun p f => absurd f (aw p)
   have no : ∀ x, x ≠ filling → s.phase ≠ x := fun x hx h => hx (h.symm.trans hp)
   exact {
-    phases := g.phases, patient := sd.1, settled := fun _ => sd.2, off := fun _ => o
-    away := fun _ => Hardware.away_next (h := hardware c.chip) (fun p w => walks_off sd.1 o qt w) fun p a => absurd a (aw p)
+    phases := g.phases, past := on.1, settled := fun _ => sd.2, off := fun _ => o
+    away := fun _ => on.2
     fill := fun h => ⟨(g.fill h).1, (g.fill h).2.1.stays nofun, fun y => ((g.fill h).2.2 y).stays nofun⟩, aimed := fun h => absurd hp h
     sure := qt.sure, quiet := fun _ => qt, again := fun h => (h.elim (no _ (by decide)) (no _ (by decide))).elim
     ending := fun h => absurd (Nat.le_trans h.1 (Nat.le_of_eq hp)) (by decide), left := fun h => absurd h (no _ (by decide))
@@ -145,15 +149,15 @@ theorem Base.aims (z : c.Sizes) (b : Base c s t) (hp : s.phase = filling) {r v :
 /-- **The SMMU takes orders.** -/
 theorem Base.begins (z : c.Sizes) (b : Base c s t) (hp : s.phase = filling) (hs : ¬ s.step < 2 ^ c.depth) (hs' : s.step ≠ 2 ^ c.depth) (now rest due : Nat) :
     Base c { s with phase := starting, bell := 0, now, rest, due } (added (begin_ c s).2.1 ++ t) := by
-  have b1 := b.aims z hp (r := attributes) (v := if c.cached then 0xd75 else 0) (by decide) (by decide)
-  have b2 := b1.aims z hp (r := options) (v := 4) (by decide) (by decide)
-  have b3 := b2.aims z hp (r := streamsLow) (v := low c.table) (by decide) (by decide)
-  have b4 := b3.aims z hp (r := streamsHigh) (v := high c.table) (by decide) (by decide)
-  have b5 := b4.aims z hp (r := streamsSize) (v := c.depth) (by decide) (by decide)
-  have b6 := b5.aims z hp (r := ordersLow) (v := low c.orders + 2) (by decide) (by decide)
-  have b7 := b6.aims z hp (r := ordersHigh) (v := high c.orders) (by decide) (by decide)
-  have b8 := b7.aims z hp (r := ordersEnd) (v := 0) (by decide) (by decide)
-  have b9 := b8.aims z hp (r := ordersDone) (v := 0) (by decide) (by decide)
+  have b1 := b.aims z hp (r := attributes) (v := if c.cached then 0xd75 else 0) (by decide) (by decide) (by decide) (by decide)
+  have b2 := b1.aims z hp (r := options) (v := 4) (by decide) (by decide) (by decide) (by decide)
+  have b3 := b2.aims z hp (r := streamsLow) (v := low c.table) (by decide) (by decide) (by decide) (by decide)
+  have b4 := b3.aims z hp (r := streamsHigh) (v := high c.table) (by decide) (by decide) (by decide) (by decide)
+  have b5 := b4.aims z hp (r := streamsSize) (v := c.depth) (by decide) (by decide) (by decide) (by decide)
+  have b6 := b5.aims z hp (r := ordersLow) (v := low c.orders + 2) (by decide) (by decide) (by decide) (by decide)
+  have b7 := b6.aims z hp (r := ordersHigh) (v := high c.orders) (by decide) (by decide) (by decide) (by decide)
+  have b8 := b7.aims z hp (r := ordersEnd) (v := 0) (by decide) (by decide) (by decide) (by decide)
+  have b9 := b8.aims z hp (r := ordersDone) (v := 0) (by decide) (by decide) (by decide) (by decide)
   have g := b9.stage
   have f := g.fill hp
   show Base c _ (.write control c.queue :: .write ordersDone 0 :: .write ordersEnd 0 :: .write ordersHigh (high c.orders) :: .write ordersLow (low c.orders + 2) ::
@@ -161,7 +165,7 @@ theorem Base.begins (z : c.Sizes) (b : Base c s t) (hp : s.phase = filling) (hs 
     .write attributes (if c.cached then 0xd75 else 0) :: t)
   have id8 : Idle (.write ordersDone 0 :: .write ordersEnd 0 :: .write ordersHigh (high c.orders) :: .write ordersLow (low c.orders + 2) ::
       .write streamsSize c.depth :: .write streamsHigh (high c.table) :: .write streamsLow (low c.table) :: .write options 4 ::
-      .write attributes (if c.cached then 0xd75 else 0) :: t) 0 := ⟨[], _, .inl rfl, (set_write _ _).is, nofun⟩
+      .write attributes (if c.cached then 0xd75 else 0) :: t) 0 := ⟨[], _, 0, .inl rfl, (set_write _ _).is, nofun⟩
   have ne : ∀ {r r' v : Nat}, r' ≠ r → ∀ x, Event.write r' v ≠ .write r x := fun h x he => by cases he; exact h rfl
   have aimed : Aimed c (.write control c.queue :: .write ordersDone 0 :: .write ordersEnd 0 :: .write ordersHigh (high c.orders) :: .write ordersLow (low c.orders + 2) ::
       .write streamsSize c.depth :: .write streamsHigh (high c.table) :: .write streamsLow (low c.table) :: .write options 4 ::
@@ -177,7 +181,7 @@ theorem Base.begins (z : c.Sizes) (b : Base c s t) (hp : s.phase = filling) (hs 
   refine b9.step z ?_ ⟨b.slots.placed, b.slots.clear⟩ (fun r v he => by cases he; decide) nofun fun p a => absurd a (g.away hp p)
   exact {
     phases := by show 1 ≤ 12; decide
-    patient := (g.steady (by rw [hp]; decide)).changes _, settled := fun h => absurd (.inl rfl) h
+    past := g.next z ((g.steady (by rw [hp]; decide)).changes _) (control_right _), settled := fun h => absurd (.inl rfl) h
     off := nofun, away := nofun, fill := nofun
     aimed := fun _ => ⟨aimed, (f.2.2 (by have := f.1; omega)).stays nofun⟩
     sure := qt.sure, quiet := fun _ => qt, again := nofun, ending := fun h => absurd h.1 (show ¬ 9 ≤ 1 by decide), left := nofun
@@ -191,7 +195,11 @@ theorem Base.begins (z : c.Sizes) (b : Base c s t) (hp : s.phase = filling) (hs 
 /-- The driver gives the orders of a flush. -/
 theorem rings (z : c.Sizes) (a : Aimed c t) (o : Orders c t) (i : Idle t s.bell) (hb : s.bell = 0 ∨ s.bell = 4) {v : Nat} (h : Register t control v) (b : bit v 3) :
     Ordered (.write ordersEnd (4 - s.bell) :: t) (4 - s.bell) :=
-  ⟨s.bell, [], t, c.orders, rfl, nofun, i, by rcases hb with h | h <;> rw [h], a.queue z h b, o⟩
+  ⟨s.bell, by rcases hb with h | h <;> rw [h], [], t, c.orders, rfl, nofun, i, by rcases hb with h | h <;> rw [h] <;> decide, by decide, Nat.le_refl _,
+    by rcases hb with h | h <;> rw [h], a.queue z h b, fun k hk j hj => by
+      have hk' : (s.bell + k) % 4 = k := by rcases hb with h | h <;> rw [h] <;> omega
+      rw [hk', show c.orders + 16 * k + 4 * j = c.orders + 4 * (4 * k + j) by omega]
+      exact o _ (by omega)⟩
 
 /-- **The doorbell for a flush.** The new phase is one that waits for it. -/
 theorem Base.rings (z : c.Sizes) (b : Base c s t) (hb : s.bell = 0 ∨ s.bell = 4) (hi : Idle t s.bell) (se : Settled t) (now rest due : Nat) {phase : Nat}
@@ -223,11 +231,15 @@ theorem Base.rings (z : c.Sizes) (b : Base c s t) (hb : s.bell = 0 ∨ s.bell = 
   refine b.step z ?_ ⟨b.slots.placed, b.slots.clear⟩ (fun r v he => by cases he; decide) nofun fun p _ h _ => same.ours h
   have sr := g.sure.stays a'
   have sd := Steady.stays ⟨g.patient, se⟩ (ne control (by decide))
+  have wr : ¬ Wrong t (.write ordersEnd (4 - s.bell)) := by
+    rw [show 4 - s.bell = (s.bell + 4) % 8 by rcases hb with h | h <;> rw [h]]
+    exact adds_right hi (by rcases hb with h | h <;> rw [h] <;> decide) (by decide) (Nat.le_refl _)
+  have pa := g.next z sd.1 wr
   rcases hp with ⟨h, rfl⟩ | ⟨h, h'⟩ | ⟨h, rfl⟩
   · obtain ⟨q1, q2⟩ := g.queue (.inl h)
     exact {
       phases := by show 2 ≤ 12; decide
-      patient := sd.1, settled := fun _ => sd.2
+      past := pa, settled := fun _ => sd.2
       off := by rintro (h | h | h) <;> cases h
       away := nofun, fill := nofun, aimed := fun _ => ⟨a', o'⟩
       sure := sr, quiet := fun _ => (g.quiet (.inr (.inl h))).stays (q1.stays (ne _ (by decide))) (queue_off c)
@@ -247,7 +259,7 @@ theorem Base.rings (z : c.Sizes) (b : Base c s t) (hb : s.bell = 0 ∨ s.bell = 
     have r2 : phase ≠ emptying := Nat.ne_of_lt (Nat.lt_trans no.2.2.2.2.2.2.2 (by decide))
     exact {
       phases := by show phase ≤ 12; omega
-      patient := sd.1, settled := fun _ => sd.2
+      past := pa, settled := fun _ => sd.2
       off := fun h => (h.elim no.1 (·.elim no.2.1 rs)).elim
       away := fun h => absurd h no.1, fill := fun h => absurd h no.1, aimed := fun _ => ⟨a', o'⟩
       sure := sr, quiet := fun h => (h.elim no.1 (·.elim no.2.2.1 (·.elim no.2.2.2.1 rs))).elim
@@ -264,7 +276,7 @@ theorem Base.rings (z : c.Sizes) (b : Base c s t) (hb : s.bell = 0 ∨ s.bell = 
   · have q := (g.again (.inl h)).stays (ne _ (by decide))
     exact {
       phases := by show 11 ≤ 12; decide
-      patient := sd.1, settled := fun _ => sd.2
+      past := pa, settled := fun _ => sd.2
       off := by rintro (h | h | h) <;> cases h
       away := nofun, fill := nofun, aimed := fun _ => ⟨a', o'⟩
       sure := sr, quiet := by rintro (h | h | h | h) <;> cases h
@@ -282,7 +294,7 @@ theorem Base.rings (z : c.Sizes) (b : Base c s t) (hb : s.bell = 0 ∨ s.bell = 
 theorem Base.enables (z : c.Sizes) (b : Base c s t) (hp : s.phase = clearing) (now rest due : Nat) :
     Base c { s with phase := enabling, now, rest, due } (.write control (c.queue + 1) :: .read ordersDone s.bell :: t) := by
   have g := b.stage
-  have fl : Flushes (.read ordersDone s.bell) t := ⟨_, rfl, g.ordered (.inl hp)⟩
+  have fl : Flushes (.read ordersDone s.bell) t := (g.ordered (.inl hp)).flushes
   have i := (g.ordered (.inl hp)).idle
   have b1 := b.told z (e := .read ordersDone s.bell) trivial
   have g1 := b1.stage
@@ -298,7 +310,7 @@ theorem Base.enables (z : c.Sizes) (b : Base c s t) (hp : s.phase = clearing) (n
   refine b1.step z ?_ ⟨b.slots.placed, b.slots.clear⟩ (fun r v he => by cases he; decide) nofun fun p _ h _ => same.ours h
   exact {
     phases := by show 3 ≤ 12; decide
-    patient := (g1.steady (by rw [hp]; decide)).changes _, settled := fun h => absurd (.inr (.inl rfl)) h
+    past := g1.next z ((g1.steady (by rw [hp]; decide)).changes _) (control_right _), settled := fun h => absurd (.inr (.inl rfl)) h
     off := by rintro (h | h | h) <;> cases h
     away := nofun, fill := nofun, aimed := fun _ => ⟨a2, o.stays nofun⟩
     sure := g1.sure.stays a2, quiet := by rintro (h | h | h | h) <;> cases h

@@ -62,6 +62,17 @@ def Role.mayImport : Role → Role → Bool
 /-- Whether a module says what a controller follows. It rests on nothing else of this repository. -/
 def isHardware (module : Name) : Bool := (`OdoDrive.Hardware).isPrefixOf module
 
+/-- The package `dma-isolation`, which describes the bus and the Arm SMMU (decision D105). Only `Hardware` imports it. -/
+def hardwarePackage : Name := `DmaIsolation
+
+/-- The role of a module of the package: its last part, which is a role in this layout too. -/
+def packageRole? (module : Name) : Option Role :=
+  if module.getRoot == hardwarePackage then
+    match module.components.getLast? with
+    | some last => roleNamed? last
+    | none => none
+  else none
+
 /-- What is wrong with where the modules lie and with what they import. -/
 def layoutFaults (env : Environment) : Array String := Id.run do
   let mut faults : Array String := #[]
@@ -80,6 +91,14 @@ def layoutFaults (env : Environment) : Array String := Id.run do
       unless data.constNames.isEmpty && data.imports.all fun i => i.module == `Init || i.module.getPrefix == name do
         faults := faults.push s!"{name} may only import its own parts"
     for imported in data.imports.map (·.module) do
+      if imported.getRoot == hardwarePackage then
+        unless isHardware name do
+          faults := faults.push s!"{name} imports {imported}, and only hardware imports the package"
+        match packageRole? imported with
+        | some other =>
+          unless role.mayImport other do faults := faults.push s!"{name} may not import {imported}"
+        | none => faults := faults.push s!"{name} imports {imported}, which has no role"
+        continue
       unless unitLibraries.contains imported.getRoot do continue
       if isHardware name && !isHardware imported then
         faults := faults.push s!"{name} imports {imported}, which is not about hardware"

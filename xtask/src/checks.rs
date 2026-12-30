@@ -148,9 +148,55 @@ fn dependency_faults(root: &Path) -> Vec<String> {
         ),
         _ => faults.push("Cargo.lock has no packages".to_owned()),
     }
-    match std::fs::read_to_string(root.join("lake-manifest.json")) {
-        Ok(manifest) if manifest.contains("\"packages\": []") => {}
-        _ => faults.push("lake-manifest.json does not say that there are no packages".to_owned()),
+    match (
+        std::fs::read_to_string(root.join("lake-manifest.json")),
+        std::fs::read_to_string(root.join("lakefile.toml")),
+    ) {
+        (Ok(manifest), Ok(lakefile)) => faults.extend(package_faults(&manifest, &lakefile)),
+        _ => faults.push("lake-manifest.json or lakefile.toml cannot be read".to_owned()),
+    }
+    faults
+}
+
+/// The one package that Lake may use: the model of the Arm SMMU (decision D105).
+const PACKAGE_URL: &str = "https://github.com/swva-technologies/arm-smmu-model.git";
+
+/// Lake uses one package, the model of the Arm SMMU, at the one commit that `lakefile.toml` names, and nothing
+/// that package needs in turn.
+fn package_faults(manifest: &str, lakefile: &str) -> Vec<String> {
+    let values = |text: &str, key: &str| -> Vec<String> {
+        text.lines()
+            .filter_map(|line| {
+                line.trim_start()
+                    .trim_start_matches(['[', '{'])
+                    .trim_start()
+                    .strip_prefix(key)
+            })
+            .map(|rest| {
+                rest.trim()
+                    .trim_end_matches([',', '}', ']'])
+                    .trim_matches('"')
+                    .to_owned()
+            })
+            .collect()
+    };
+    let mut faults = Vec::new();
+    let urls = values(manifest, "\"url\":");
+    if urls != [PACKAGE_URL] {
+        faults.push(format!(
+            "lake-manifest.json: the packages are {urls:?}, not only {PACKAGE_URL}"
+        ));
+    }
+    let pinned = values(lakefile, "rev =");
+    let revs = values(manifest, "\"rev\":");
+    let commit = |rev: &String| rev.len() == 40 && rev.bytes().all(|b| b.is_ascii_hexdigit());
+    if pinned.len() != 1 || !pinned.iter().all(commit) || revs != pinned {
+        faults.push(format!(
+            "lake-manifest.json: the package is at {revs:?}, and lakefile.toml pins {pinned:?}"
+        ));
+    }
+    if values(manifest, "\"inherited\":") != ["false"] {
+        faults.push("lake-manifest.json: a package comes in through another".to_owned());
     }
     faults
 }

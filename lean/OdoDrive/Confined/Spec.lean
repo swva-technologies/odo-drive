@@ -19,12 +19,12 @@ cannot choose them, so its rules have to allow them all, or its steps could not 
 namespace OdoDrive
 
 /-- Each event was allowed when it happened. -/
-def Trace.Kept (allows : Event → Trace → Prop) : Trace → Prop
+def _root_.DmaIsolation.Trace.Kept (allows : Event → Trace → Prop) : Trace → Prop
   | [] => True
-  | e :: t => allows e t ∧ Trace.Kept allows t
+  | e :: t => allows e t ∧ DmaIsolation.Trace.Kept allows t
 
 /-- What a driver shows of the way it uses its controller. -/
-structure Hardware.Rules (h : Hardware) (g : Grant) where
+structure _root_.DmaIsolation.Hardware.Rules (h : Hardware) (g : Grant) where
   /-- This event may happen after this trace. -/
   Allows : Event → Trace → Prop
   /-- The driver has prepared this place: whatever the controller may find there keeps to the grant. -/
@@ -43,12 +43,17 @@ structure Hardware.Rules (h : Hardware) (g : Grant) where
 
 /-- What a driver shows of each event besides: a store is where the controller is not at work, and a register that is
 written is known. With `Trace.Kept` this gives `Driver.Promise.stores_free` and `Driver.Promise.writes_known`. -/
-def Hardware.Careful (h : Hardware) : Event → Trace → Prop
+def _root_.DmaIsolation.Hardware.Careful (h : Hardware) : Event → Trace → Prop
   | .store a words _, t => ∀ p s, h.At t p → h.Uses t p s → Span.Apart ⟨a, 4 * words.length⟩ s
   | .write r _, _ => h.Known r
   | _, _ => True
 
 /-- The controller is nowhere: it never began, or it left. -/
-def Hardware.Away (h : Hardware) (t : Trace) : Prop := ∀ p, ¬ h.At t p
+def _root_.DmaIsolation.Hardware.Away (h : Hardware) (t : Trace) : Prop := ∀ p, ¬ h.At t p
+
+/-! The words above extend the package's; these names let `OdoDrive` call them as before. -/
+
+export DmaIsolation (Trace.Kept Hardware.Rules Hardware.Rules.mk Hardware.Rules.Allows Hardware.Rules.Prepared Hardware.Rules.begins
+  Hardware.Rules.moves Hardware.Rules.stays Hardware.Rules.touches Hardware.Rules.stores Hardware.Careful Hardware.Away)
 
 end OdoDrive

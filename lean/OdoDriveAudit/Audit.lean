@@ -14,7 +14,8 @@ from source text:
 
 * **Axioms.** Every declaration in an `OdoDrive` module rests on `propext`, `Classical.choice` and
   `Quot.sound` at most. That rules out `sorry`, a stray `axiom` and `native_decide`.
-* **Imports.** Everything an `OdoDrive` module reaches is `Init`, `Std` or `OdoDrive`.
+* **Imports.** Everything an `OdoDrive` module reaches is `Init`, `Std`, `OdoDrive` or the pinned package `DmaIsolation`,
+  which only `Hardware` imports.
 * **Layout.** Every module is the `Spec`, `Impl`, `Refinement` or `Theorems` file of a unit. A specification
   imports only specifications, so none can be written in terms of the code that runs or of what is proved about
   it. Only `Theorems` imports `Theorems`. What a controller follows (`Hardware`) imports nothing else. The rules
@@ -122,7 +123,7 @@ run_cmd do
     unless mine || reached.contains name do continue
     for imp in data.imports do
       reached := reached.insert imp.module
-    unless [`Init, `Std, `OdoDrive].contains name.getRoot do
+    unless [`Init, `Std, `OdoDrive, hardwarePackage].contains name.getRoot do
       violations := violations.push s!"{name} is reachable from OdoDrive"
     unless mine do continue
     decls := decls ++ data.constNames

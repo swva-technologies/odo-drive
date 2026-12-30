@@ -115,7 +115,7 @@ theorem because_leaves (m1 : M) (r : Refusal) {n : UInt64} (h : n.toNat = r.numb
 /-- The SMMU can be served. -/
 theorem start_ends {reach ats : UInt64} {R : Nat} {A : Bool} (hr : reach.toNat = R) (ha : decide (ats.toNat = 1) = A) (sh : (configOf m.words).Shaped) :
     Leaves (clean (prepared m reach ats)) ((.ok
-        { memory := memoryOf m.words, chip := ⟨R, A⟩, depth := (m.words 15).toNat, devices := (m.words 16).toNat, cached := decide ((m.words 17).toNat = 1),
+        { memory := memoryOf m.words, chip := ⟨R, A, (m.words 15).toNat, 2, false⟩, depth := (m.words 15).toNat, devices := (m.words 16).toNat, cached := decide ((m.words 17).toNat = 1),
           limit := (m.words 18).toNat } : Except Refusal Config).map fun c => (c, OdoDrive.Smmu.start c)) ∧
       (clean (prepared m reach ats)).rounds ≤ m.rounds + 136 := by
   subst hr ha
@@ -134,7 +134,7 @@ theorem start_ends {reach ats : UInt64} {R : Nat} {A : Bool} (hr : reach.toNat =
   have w13 : m'.words 13 = reach := at_ 13 (by decide)
   have w14 : m'.words 14 = ats := at_ 14 (by decide)
   have cf : configOf m'.words =
-      { memory := memoryOf m.words, chip := ⟨reach.toNat, decide (ats.toNat = 1)⟩, depth := (m.words 15).toNat, devices := (m.words 16).toNat,
+      { memory := memoryOf m.words, chip := ⟨reach.toNat, decide (ats.toNat = 1), (m.words 15).toNat, 2, false⟩, depth := (m.words 15).toNat, devices := (m.words 16).toNat,
         cached := decide ((m.words 17).toNat = 1), limit := (m.words 18).toNat } := by
     unfold configOf memoryOf
     rw [keep 8 (by omega), keep 9 (by omega), keep 10 (by omega), keep 11 (by omega), keep 12 (by omega), w13, w14, keep 15 (by omega),

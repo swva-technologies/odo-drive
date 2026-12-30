@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 name = "OdoDrive"
-version = "0.1.21"
+version = "0.1.22"
 defaultTargets = ["OdoDrive", "OdoDriveAudit"]
 srcDir = "lean"
 
@@ -20,3 +20,9 @@ leanOptions = { autoImplicit = false, relaxedAutoImplicit = false, warningAsErro
 name = "OdoDriveAudit"
 roots = ["OdoDriveAudit.Audit", "OdoDriveAudit.Compiled", "OdoDriveAudit.Examples", "OdoDriveAudit.Kept", "OdoDriveAudit.Layout", "OdoDriveAudit.Mailbox"]
 leanOptions = { autoImplicit = false, relaxedAutoImplicit = false, warningAsError = true, linter.missingDocs = true }
+
+# The words a device model is written in, and the model of the Arm SMMU (decision D105).
+[[require]]
+name = "DmaIsolation"
+git = "https://github.com/swva-technologies/arm-smmu-model.git"
+rev = "37259e3451f805126ad96c29f4f6a737492dcce7"

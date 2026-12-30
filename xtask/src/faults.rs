@@ -39,6 +39,10 @@ enum Gate {
     Machines,
 }
 
+/// The model of the SMMU, in the package that Lake fetched (decision D105). A fault planted there shows that the examples
+/// of this repository still notice a weaker model at the commit that is pinned.
+const PACKAGE_SMMU: &str = ".lake/packages/DmaIsolation/DmaIsolation/Arm/SmmuV3/Spec.lean";
+
 /// Every gate.
 const GATES: [Gate; 7] = [
     Gate::Build,
@@ -241,7 +245,7 @@ const FAULTS: &[Fault] = &[
     ),
     replaced(
         "an SMMU that lets no device say what it has translated",
-        "lean/OdoDrive/Hardware/Smmu/Spec.lean",
+        PACKAGE_SMMU,
         "∨ bit v 0 ∧ chip.ats ∧ ¬ bit v 4)",
         "∨ bit v 0 ∧ chip.ats ∧ ¬ bit v 4 ∧ v = 1)",
         Gate::Build,
@@ -265,17 +269,17 @@ const FAULTS: &[Fault] = &[
     ),
     replaced(
         "an SMMU that is done with everything once it says that it is off",
-        "lean/OdoDrive/Hardware/Smmu/Spec.lean",
-        "Register (e :: t) streamsSize size) ∨ ¬ Flushes e t ∧",
-        "Register (e :: t) streamsSize size) ∨ e ≠ .read controlDone 0 ∧ ¬ Flushes e t ∧",
+        PACKAGE_SMMU,
+        "∨ ¬ ForgetsTable e t ∧ Streams t low high size",
+        "∨ e ≠ .read controlDone 0 ∧ ¬ ForgetsTable e t ∧ Streams t low high size",
         Gate::Build,
         "Examples.lean",
     ),
     replaced(
         "an SMMU that can be told anything at any time",
-        "lean/OdoDrive/Hardware/Smmu/Spec.lean",
-        " ∨ Hasty t\n\n",
-        "\n\n",
+        PACKAGE_SMMU,
+        "StrangeNow chip t') ∨ Hasty t ∨ Unruly t",
+        "StrangeNow chip t') ∨ Unruly t",
         Gate::Build,
         "Examples.lean",
     ),
@@ -421,6 +425,31 @@ const FAULTS: &[Fault] = &[
         "a package from elsewhere",
     ),
     replaced(
+        "a Lean package from elsewhere",
+        "lake-manifest.json",
+        " \"packages\":\n [{",
+        " \"packages\":\n [{\"url\": \"https://example.org/x.git\", \"rev\": \"0\", \"inherited\": true},\n  {",
+        Gate::Tree,
+        "lake-manifest.json: the packages are",
+    ),
+    replaced(
+        "a package at another commit",
+        "lake-manifest.json",
+        "\"rev\": \"",
+        "\"rev\": \"0",
+        Gate::Tree,
+        "lakefile.toml pins",
+    ),
+    Fault {
+        name: "a promise that imports the package",
+        file: "lean/OdoDrive/Promises/Spec.lean",
+        replaces: Some("import OdoDrive.Hardware.Rng200.Spec\n"),
+        text: "import OdoDrive.Hardware.Rng200.Spec\nimport DmaIsolation.Arm.SmmuV3.Spec\n",
+        imported: None,
+        gate: Gate::Audit,
+        says: "only hardware imports the package",
+    },
+    replaced(
         "a specification that imports a core",
         "lean/OdoDrive/Actions/Spec.lean",
         "import OdoDrive.Promises.Spec\n",
@@ -457,7 +486,7 @@ const FAULTS: &[Fault] = &[
         "import OdoDrive.Words.Impl\n",
         RUNS_A_SPECIFICATION,
         Gate::Build,
-        "runs OdoDrive.bits, which does not lie in an Impl module",
+        "DmaIsolation.bits is linked, and does not lie in an Impl module",
     ),
     added(
         "a core that no theorem is about",

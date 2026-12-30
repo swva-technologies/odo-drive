@@ -54,6 +54,10 @@ was not taken as a source. A full manual of the GEM could not be read. The xHCI 
     memory came back too early.
   - *What runs must not be changed again before the last change has taken effect* (section 6.3.9). Otherwise any of the values can be the one that counts. The driver told an SMMU to stop that had not begun yet, and
     `shut` did not look whether firmware's last change was over.
+- **The SMMU, from 0.1.22, in a package of its own.** The model of the SMMU and of the bus moved to
+  [`dma-isolation`](https://github.com/swva-technologies/arm-smmu-model), which seLe4n uses too (decision D105). There it was
+  checked a second time against IHI 0070 H.a, fact by fact, with a table that an independent reader went over: its
+  `docs/SOURCES.md`. Edition H.a is dated 6 March 2026, not 9 March as the row above says.
 
   Both are corrected (decision D91), and the model is stricter now. One smaller thing is, too: an entry has to say no shorter address than the SMMU can use, because older SMMUs may cut the size off there.
 

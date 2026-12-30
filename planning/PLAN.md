@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Plan
 
-The order of work for version 0.1.21 and after. Steps run in order, and each starts when the one before is
+The order of work for version 0.1.22 and after. Steps run in order, and each starts when the one before is
 merged. The numbers are the order.
 
-**Status: step 20 is merged, and step 21 is under review. The maintainer paused steps 12 to 16 on 28 December 2026: other kinds of
+**Status: step 21 is merged, and step 22 is under review. The maintainer paused steps 12 to 16 on 28 December 2026: other kinds of
 controllers come before more hardware of the Raspberry Pi. All drivers are proved, and each runs on at least two emulated
 machines, one of them the emulated Raspberry Pi 5. That for SD cards also runs on an emulated Raspberry Pi 4. None has run on a real board.**
 
@@ -30,7 +30,8 @@ machines, one of them the emulated Raspberry Pi 5. That for SD cards also runs o
 | 18 | A disk behind the Raspberry Pi 5's bridge reaches its own memory and nothing else | merged |
 | 19 | The same with an SMMU, on boards that have one | merged, with its correction |
 | 20 | Disks and sticks on USB, whose controller is not the disk's own | merged |
-| 21 | Serial ports (PL011) and random numbers (RNG200), for a console and for keys | in review |
+| 21 | Serial ports (PL011) and random numbers (RNG200), for a console and for keys | merged |
+| 22 | The model of the SMMU from a package of its own, which seLe4n shares | in review |
 
 ## The three layers
 
@@ -538,6 +539,15 @@ The test fails if a core takes more than half as many again as the Rust version.
 
 - **Without memory a driver is small, but its promises are not.** Here they are about what the caller gets: that no byte is lost on the way out, that each character is told once, that a random word is never given twice.
 - **An interrupt that does not come is the main risk of a serial port.** The one for "there is room" comes only if the queue was fuller than its level before. So the driver also names a time, and the test calls it only for a reason.
+
+## Step 22: the model of the SMMU, shared with seLe4n
+
+seLe4n will drive an SMMU for its guests' devices (its rows VZ8.1 and VZ8.2), and needs the same model. The maintainer chose a package of its own (decision D105).
+
+| Row | Work | Needs |
+|---|---|---|
+| 22.1 | `dma-isolation`: the model of the bus and of the SMMU, in a package for any hardware that limits a device's DMA, checked against IHI 0070 H.a with a second reader, and made stricter | |
+| 22.2 | odo-drive takes the package, pinned. `Hardware/Bus` and `Hardware/Smmu` pass its names on, the proofs of the SMMU's driver hold again, the audit and the dependency gate allow exactly the package | 22.1 |
 
 ## Machines for the tests
 

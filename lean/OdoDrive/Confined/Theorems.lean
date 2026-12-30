@@ -12,7 +12,7 @@ two promises of a driver.
 namespace OdoDrive
 
 /-- What was kept at the end was kept at every moment before. -/
-theorem Trace.Kept.suffix {allows : Event → Trace → Prop} {t t' : Trace} (h : t.Kept allows)
+theorem _root_.DmaIsolation.Trace.Kept.suffix {allows : Event → Trace → Prop} {t t' : Trace} (h : t.Kept allows)
     (hs : t' <:+ t) : t'.Kept allows := by
   induction t with
   | nil => rw [List.suffix_nil.mp hs]; trivial
@@ -21,7 +21,11 @@ theorem Trace.Kept.suffix {allows : Event → Trace → Prop} {t t' : Trace} (h 
     · exact h
     · exact ih h.2 hs
 
-namespace Hardware.Rules
+end OdoDrive
+
+namespace DmaIsolation.Hardware.Rules
+
+open OdoDrive
 
 variable {h : Hardware} {g : Grant}
 
@@ -46,11 +50,17 @@ theorem stores_inside (r : h.Rules g) {t : Trace} (k : t.Kept r.Allows) {a last 
   obtain ⟨later, before, rfl⟩ := List.append_of_mem hs
   exact r.stores (k.suffix (List.suffix_append later _)).1
 
-end Hardware.Rules
+end DmaIsolation.Hardware.Rules
+
+namespace OdoDrive
 
 /-! ## Where the controller may be right now -/
 
-namespace Hardware
+end OdoDrive
+
+namespace DmaIsolation.Hardware
+
+open OdoDrive
 
 variable {h : Hardware} {t : Trace} {e : Event}
 
@@ -90,7 +100,9 @@ theorem writes_known (k : t.Kept h.Careful) {r v : Nat} (hs : .write r v ∈ t) 
   obtain ⟨later, before, rfl⟩ := List.append_of_mem hs
   exact (k.suffix (List.suffix_append later _)).1
 
-end Hardware
+end DmaIsolation.Hardware
+
+namespace OdoDrive
 
 /-- **A driver whose every step keeps the rules keeps its first two promises.** `Good` is what it knows of
 its own state. -/
@@ -117,13 +129,13 @@ theorem Driver.confined_of_rules (d : Driver)
 /-! ## What a store changes -/
 
 /-- After a store, a word of the descriptor holds what was stored. -/
-theorem Trace.word_stored {t : Trace} {a last k v : Nat} {words : List Nat} (hk : k < words.length) :
+theorem _root_.DmaIsolation.Trace.word_stored {t : Trace} {a last k v : Nat} {words : List Nat} (hk : k < words.length) :
     Trace.Word (.store a words last :: t) (a + 4 * k) v ↔ words[k]? = some v := by
   unfold Trace.Word
   rw [ite_eq_left (by omega), show (a + 4 * k - a) / 4 = k by omega]
 
 /-- A word outside of the descriptor holds what it held. -/
-theorem Trace.word_apart {t : Trace} {a last x v : Nat} {words : List Nat}
+theorem _root_.DmaIsolation.Trace.word_apart {t : Trace} {a last x v : Nat} {words : List Nat}
     (hx : x < a ∨ a + 4 * words.length ≤ x) :
     Trace.Word (.store a words last :: t) x v ↔ Trace.Word t x v := by
   rw [Trace.Word, ite_eq_right (by omega)]
@@ -178,7 +190,7 @@ theorem wrote_word {t : Trace} {x v w : Nat} (h : t.Wrote x v) (h' : t.Word x w)
     | write | read | load | board => exact ih h h'
 
 /-- What was written is there. -/
-theorem Trace.Wrote.word {t : Trace} {x v : Nat} (h : t.Wrote x v) : t.Word x v := by
+theorem _root_.DmaIsolation.Trace.Wrote.word {t : Trace} {x v : Nat} (h : t.Wrote x v) : t.Word x v := by
   obtain ⟨w, hw⟩ := word_exists t x
   exact wrote_word h hw ▸ hw
 
@@ -194,5 +206,11 @@ theorem added_cons (a : Action) (l : List Action) : added (a :: l) = added l ++ 
 
 theorem added_append (l l' : List Action) : added (l ++ l') = added l' ++ added l := by
   unfold added; rw [List.filterMap_append, List.reverse_append]
+
+/-! The theorems above are about the package's words; these names let `OdoDrive` call them as before. -/
+
+export DmaIsolation (Trace.Kept.suffix Hardware.Rules.follows Hardware.Rules.confined Hardware.Rules.stores_inside Hardware.At.follows
+  Hardware.at_next Hardware.away_next Hardware.Away.careful Hardware.stores_free Hardware.writes_known Trace.word_stored
+  Trace.word_apart Trace.Wrote.word)
 
 end OdoDrive

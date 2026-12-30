@@ -15,9 +15,11 @@ A unit is a directory for one thing that is specified, such as `lean/OdoDrive/Sd
 | `Refinement.lean` | the proof that the code is the specification | `Spec`, `Impl`, `Refinement` |
 | `Theorems.lean` | all other proofs | anything |
 
-- A unit leaves out the files that it has nothing for. `Promises` and what is under `Hardware` have only a `Spec`.
+- A unit leaves out the files that it has nothing for. `Promises` and what is under `Hardware` have only a `Spec`, except
+  `Hardware/Smmu`, whose `Theorems` passes on the lemmas of the package `DmaIsolation`.
 - A proof about several units is a unit of its own, with a `Spec` for what it states. `Confined` is one.
-- `Hardware` imports nothing of this repository but `Hardware`.
+- `Hardware` imports nothing of this repository but `Hardware`. It alone imports the package `DmaIsolation` (decision D105),
+  whose modules end in a role as these do, under the same rules: `Hardware/Smmu/Spec` imports only `DmaIsolation.Arm.SmmuV3.Spec`.
 - A file of more than about 2,000 lines becomes a directory of the same name, with one file for each part. The file
   beside it then only imports the parts, as `Sdhci/Driver/Refinement.lean` does.
 

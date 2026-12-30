@@ -9,7 +9,7 @@ order of work are in `planning/PLAN.md`, decisions in `docs/DECISIONS.md`.
 odo-drive holds proved device drivers for Odo, a virtual machine monitor for the seLe4n microkernel:
 SD cards on SDHCI controllers, USB on xHCI controllers, Ethernet on the Cadence GEM family, NVMe disks, PL011 serial ports and the RNG200 random number generator, and what a device reaches through a PCI Express bridge or an Arm SMMU. They are
 libraries that know neither Odo nor seLe4n. Their cores are proved in Lean, compiled to C and linked
-into Rust. Lean 4.37.1, workspace version `0.1.21`.
+into Rust. Lean 4.37.1, workspace version `0.1.22`.
 
 **The theorem above all:** every address and length that a driver gives its device lies inside the
 memory that the driver was given for that device, on every input.
@@ -51,7 +51,8 @@ cargo xtask gates     # plant a fault for each gate and see that it is caught
   something open, take the side of the device: it may touch more.
 - That hardware does what its registers are documented to do is a named assumption in
   `docs/THREAT_MODEL.md`, never an axiom.
-- **`OdoDrive` imports only Lean core and `Std`.** A specification never imports a core or a proof.
+- **`OdoDrive` imports only Lean core, `Std` and the package `DmaIsolation`,** at the one commit that `lakefile.toml` pins
+  (decision D105). Only `Hardware/` imports the package. A specification never imports a core or a proof.
 - **Every Lean file of `OdoDrive` and `OdoDriveTest` is the `Spec`, `Impl`, `Refinement` or `Theorems` file of a
   unit,** a directory for one thing that is specified. `Spec` imports only `Spec`. Only `Theorems` imports
   `Theorems`. All code that is linked lies in `Impl`. `docs/LEAN_LAYOUT.md` has the rules. If a declaration fits

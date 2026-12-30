@@ -563,3 +563,27 @@ worked on by it, so a test on them would show little.
 
 The driver gives raw words and says so. To mix them with other sources, by a hash and a generator that is made for keys, is the caller's part, for three reasons: only the caller has other sources, Odo has a proved SHA-256 already (`lean-sha256`), and
 a driver that gave "good" numbers would invite its caller to rely on one chip.
+
+## D105: the model of the SMMU is a package of its own
+
+seLe4n will own an SMMU itself, for the devices of its guests. Two models of one piece of hardware would drift apart, so the
+maintainer decided on 29 December 2026 that the model lives in a small package of its own,
+[`dma-isolation`](https://github.com/swva-technologies/arm-smmu-model), and that seLe4n and odo-drive both use it. It is written for any
+hardware that limits which memory a device reaches by DMA, with one shared part and one folder for each hardware; today it describes the
+Arm SMMU of version 3 (`DmaIsolation.Arm.SmmuV3`). Its repository is to be renamed `dma-isolation`; the pinned URL follows then. It is MIT,
+in Lean's core only, holds no code that runs, and its every fact cites its section of IHI 0070.
+
+- **Pinned to one commit** in `lakefile.toml`. `cargo xtask lint` refuses any other package, another commit in the manifest, and
+  a package that comes in through it. The audit lets `OdoDrive` reach the package's modules, and only `Hardware/` import them.
+- **What moved:** `Hardware/Bus/Spec.lean` and `Hardware/Smmu/Spec.lean`, which now only pass the package's names on, and the
+  lemmas the driver uses about what an SMMU keeps (`Hardware/Smmu/Theorems.lean`). **What stays:** the driver, its judge, its
+  cores, `odo_drive_smmu::shut` and every promise. seLe4n writes its own shutdown.
+- **The package is stricter than the old model,** in what the standard says and the old model did not: an order in any of the
+  four places of a running queue must be one that is described; a write to a register that the standard guards, to GBPA, or
+  of an end of the queue that adds nothing or too much, is strange; the number of streams and the size of the queue come from
+  the SMMU's own registers; a page carries whether it may be written; and a stale table that the SMMU walked can no longer be
+  followed through memory that was written since (version 0.1.1 of the package). The driver keeps all its promises against
+  it, with its linked code unchanged.
+- **Two promises say more** (section 9 of `Promises/Spec.lean`): `Config.Valid` holds that the chip has no preset, a queue of
+  at least four orders and no fewer streams than the driver uses, and `Config.Agrees` that the SMMU's registers say at least
+  as many. The judge already refused an SMMU that says less; now the statement says it too.

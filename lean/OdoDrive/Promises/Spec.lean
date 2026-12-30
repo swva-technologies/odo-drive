@@ -259,9 +259,11 @@ def History.returned {d : Driver} (h : History d) : List Nat :=
 
 /-- Between two moments the controller showed that it was done with this range, and the driver has
 told it nothing since. -/
-def Hardware.Released (h : Hardware) (from_ to : Trace) (s : Span) : Prop :=
+def _root_.DmaIsolation.Hardware.Released (h : Hardware) (from_ to : Trace) (s : Span) : Prop :=
   ∃ later e t, to = later ++ e :: t ∧ from_ <:+ t ∧ h.Done e t s ∧
     ∀ x ∈ later, ∀ r v a words last, x ≠ .write r v ∧ x ≠ .store a words last
+
+export DmaIsolation (Hardware.Released)
 
 /-- What every driver promises, for every configuration it accepts and everything that can happen,
 lies of the device, the cable, the card and the network included. -/
@@ -1548,6 +1550,8 @@ structure Config.Valid (c : Config) : Prop where
   bits : c.memory.addressBits ≤ 43 ∧ c.memory.addressBits ≤ c.chip.reach
   /-- How many bits its addresses have is one of the numbers that an entry can say. -/
   reach : c.chip.reach ∈ [32, 36, 40, 42, 44, 48]
+  /-- Its tables and queue have no fixed place, its queue of orders can have four places, and it takes in every stream of the table. -/
+  chip : c.chip.preset = false ∧ 2 ≤ c.chip.orderBits ∧ c.depth ≤ c.chip.streamBits
   /-- The table of streams is whole pages. -/
   depth : 6 ≤ c.depth ∧ c.depth ≤ 20
   /-- There are places for some devices. -/
@@ -1560,12 +1564,13 @@ structure Config.Valid (c : Config) : Prop where
   buffers : ∃ data, c.memory.grant.buffers = [data]
 
 /-- What the SMMU has to say of itself. It has stage 2, tables for 64 bits and pages of 4 KiB, little-endian, and does not hold requests that
-fail. Its streams and its queue can be so large, and its tables have no fixed place. If its devices can ask for translations, the driver knows.
+fail. Its streams and its queue can be so large, at least as large as the driver takes them to be, and its tables have no fixed place. If its devices can ask for translations, the driver knows.
 **And it is shut:** it translates nothing and has no queue, it refuses every request meanwhile, and it sends no interrupts. -/
 def Config.Agrees (c : Config) (registers : Nat → Nat) : Prop :=
   (bit (registers abilities) 0 ∧ bit (registers abilities) 3 ∧ bits (registers abilities) 21 2 ≠ 3 ∧ bits (registers abilities) 24 2 ≠ 2 ∧
     (bit (registers abilities) 10 → c.chip.ats) ∧ (c.cached → bit (registers abilities) 4)) ∧
-  (c.depth ≤ bits (registers sizes) 0 6 ∧ 2 ≤ bits (registers sizes) 21 5 ∧ bits (registers sizes) 29 2 = 0) ∧
+  (c.depth ≤ bits (registers sizes) 0 6 ∧ 2 ≤ bits (registers sizes) 21 5 ∧ bits (registers sizes) 29 2 = 0 ∧
+    c.chip.streamBits ≤ bits (registers sizes) 0 6 ∧ c.chip.orderBits ≤ bits (registers sizes) 21 5) ∧
   (bit (registers addresses) 4 ∧ c.chip.reach ≤ [32, 36, 40, 42, 44, 48].getD (bits (registers addresses) 0 3) 48) ∧
   registers control = 0 ∧ registers controlDone = 0 ∧ bits (registers bypass) 20 12 = 1 ∧ registers interrupts = 0 ∧ registers interruptsDone = 0
 
