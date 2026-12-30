@@ -568,9 +568,9 @@ a driver that gave "good" numbers would invite its caller to rely on one chip.
 
 seLe4n will own an SMMU itself, for the devices of its guests. Two models of one piece of hardware would drift apart, so the
 maintainer decided on 29 December 2026 that the model lives in a small package of its own,
-[`dma-isolation`](https://github.com/swva-technologies/arm-smmu-model), and that seLe4n and odo-drive both use it. It is written for any
+[`dma-isolation`](https://github.com/swva-technologies/dma-isolation), and that seLe4n and odo-drive both use it. It is written for any
 hardware that limits which memory a device reaches by DMA, with one shared part and one folder for each hardware; today it describes the
-Arm SMMU of version 3 (`DmaIsolation.Arm.SmmuV3`). Its repository is to be renamed `dma-isolation`; the pinned URL follows then. It is MIT,
+Arm SMMU of version 3 (`DmaIsolation.Arm.SmmuV3`). It is MIT,
 in Lean's core only, holds no code that runs, and its every fact cites its section of IHI 0070.
 
 - **Pinned to one commit** in `lakefile.toml`. `cargo xtask lint` refuses any other package, another commit in the manifest, and

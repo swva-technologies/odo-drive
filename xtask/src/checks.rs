@@ -159,7 +159,7 @@ fn dependency_faults(root: &Path) -> Vec<String> {
 }
 
 /// The one package that Lake may use: the model of the Arm SMMU (decision D105).
-const PACKAGE_URL: &str = "https://github.com/swva-technologies/arm-smmu-model.git";
+const PACKAGE_URL: &str = "https://github.com/swva-technologies/dma-isolation.git";
 
 /// Lake uses one package, the model of the Arm SMMU, at the one commit that `lakefile.toml` names, and nothing
 /// that package needs in turn.

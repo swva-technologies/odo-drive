@@ -24,5 +24,5 @@ leanOptions = { autoImplicit = false, relaxedAutoImplicit = false, warningAsErro
 # The words a device model is written in, and the model of the Arm SMMU (decision D105).
 [[require]]
 name = "DmaIsolation"
-git = "https://github.com/swva-technologies/arm-smmu-model.git"
-rev = "37259e3451f805126ad96c29f4f6a737492dcce7"
+git = "https://github.com/swva-technologies/dma-isolation.git"
+rev = "cc68a2650965b708c0ece4f240df14fe8f0c5f12"

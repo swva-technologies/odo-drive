@@ -102,7 +102,7 @@ All of these use only `propext`, `Classical.choice` and `Quot.sound`. The list w
 
 ## New in 0.1.22
 
-**The model of the SMMU and of the bus is the package [`dma-isolation`](https://github.com/swva-technologies/arm-smmu-model)** (decision D105), which seLe4n uses too. `Hardware/Bus/Spec.lean` and
+**The model of the SMMU and of the bus is the package [`dma-isolation`](https://github.com/swva-technologies/dma-isolation)** (decision D105), which seLe4n uses too. `Hardware/Bus/Spec.lean` and
 `Hardware/Smmu/Spec.lean` only pass its names on, so `OdoDrive.Smmu.*` and `OdoDrive.Bus.*` still work. The model is stricter and the driver keeps every promise against it. No linked code and no Rust interface changed.
 
 What Odo has to do:
